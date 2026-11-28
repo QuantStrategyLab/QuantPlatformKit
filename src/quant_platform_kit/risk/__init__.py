@@ -92,6 +92,15 @@ from quant_platform_kit.risk.twr_capital_ladder import (
     evaluate_twr_and_capital_ladder,
     resolve_capital_ladder_tier,
 )
+from quant_platform_kit.risk.benchmark_dca_and_regime import (
+    BenchmarkDcaResult,
+    DcaCashFlowPoint,
+    MatchedCashflowDcaReport,
+    SmaHysteresisRegimeConfig,
+    SmaHysteresisRegimeDecision,
+    evaluate_matched_cashflow_dca_benchmark,
+    evaluate_sma_hysteresis_regime,
+)
 from quant_platform_kit.risk.policy_v0_sizing import (
     BETA_SOXL,
     DEFAULT_SLEEVE_BETA_SHARES,
@@ -279,4 +288,11 @@ __all__ = [
     "TwrCapitalLadderReport",
     "evaluate_twr_and_capital_ladder",
     "resolve_capital_ladder_tier",
+    "BenchmarkDcaResult",
+    "DcaCashFlowPoint",
+    "MatchedCashflowDcaReport",
+    "SmaHysteresisRegimeConfig",
+    "SmaHysteresisRegimeDecision",
+    "evaluate_matched_cashflow_dca_benchmark",
+    "evaluate_sma_hysteresis_regime",
 ]
