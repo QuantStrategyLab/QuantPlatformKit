@@ -73,6 +73,26 @@ def test_matched_cashflow_dca_fails_closed_on_bad_inputs() -> None:
             benchmark_symbols=("SPY",),
         )
 
+    with pytest.raises(ValueError, match="strictly increasing by session_date"):
+        evaluate_matched_cashflow_dca_benchmark(
+            actual_ending_equity_usd=1000.0,
+            observations=[
+                DcaCashFlowPoint("2026-02-02", 0.0, {"SPY": 200.0}),
+                DcaCashFlowPoint("2026-01-02", 100.0, {"SPY": 100.0}),
+            ],
+            benchmark_symbols=("SPY",),
+        )
+
+    with pytest.raises(ValueError, match="exceeds available"):
+        evaluate_matched_cashflow_dca_benchmark(
+            actual_ending_equity_usd=0.0,
+            observations=[
+                DcaCashFlowPoint("2026-01-02", 100.0, {"SPY": 100.0}),
+                DcaCashFlowPoint("2026-02-02", -200.0, {"SPY": 100.0}),
+            ],
+            benchmark_symbols=("SPY",),
+        )
+
 
 def test_sma_hysteresis_regime_state_transitions() -> None:
     cfg = SmaHysteresisRegimeConfig(

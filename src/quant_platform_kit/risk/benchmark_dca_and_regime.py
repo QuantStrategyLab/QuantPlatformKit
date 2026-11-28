@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 import math
 
 
@@ -123,10 +124,15 @@ def _simulate_single_benchmark_dca(
         if flow > 0.0:
             shares += flow / (price * (1.0 + cost_rate))
         elif flow < 0.0:
-            shares -= (-flow) / (price * (1.0 - cost_rate))
+            shares_to_sell = (-flow) / (price * (1.0 - cost_rate))
+            if shares_to_sell > shares + 1e-12:
+                raise ValueError(
+                    f"withdrawal on {obs.session_date!r} exceeds available {symbol!r} benchmark value"
+                )
+            shares = max(0.0, shares - shares_to_sell)
         last_price = price
 
-    ending_value = max(0.0, shares * last_price)
+    ending_value = shares * last_price
     multiple = ending_value / total_invested_usd if total_invested_usd > 0.0 else 0.0
     alpha_usd = actual_ending_equity_usd - ending_value
     alpha_pct = (actual_ending_equity_usd / ending_value - 1.0) if ending_value > 0.0 else 0.0
@@ -138,6 +144,28 @@ def _simulate_single_benchmark_dca(
         alpha_vs_benchmark_usd=alpha_usd,
         alpha_vs_benchmark_pct=alpha_pct,
     )
+
+
+def _validate_chronological_sessions(observations: Sequence[DcaCashFlowPoint]) -> float:
+    prev_day: date | None = None
+    total_invested = 0.0
+    for obs in observations:
+        try:
+            parsed_day = date.fromisoformat(obs.session_date)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid ISO session_date: {obs.session_date!r}") from exc
+        if prev_day is not None and parsed_day <= prev_day:
+            raise ValueError(
+                f"observations must be strictly increasing by session_date: "
+                f"{prev_day.isoformat()} >= {parsed_day.isoformat()}"
+            )
+        prev_day = parsed_day
+        total_invested += _finite_number(
+            obs.net_cash_flow_usd,
+            f"net_cash_flow_usd@{obs.session_date}",
+            allow_negative=True,
+        )
+    return total_invested
 
 
 def evaluate_matched_cashflow_dca_benchmark(
@@ -158,10 +186,7 @@ def evaluate_matched_cashflow_dca_benchmark(
         raise ValueError("cost_bps_oneway must be < 5000 bps")
     cost_rate = cost_bps / 10_000.0
 
-    total_invested = math.fsum(
-        _finite_number(obs.net_cash_flow_usd, f"net_cash_flow_usd@{obs.session_date}", allow_negative=True)
-        for obs in observations
-    )
+    total_invested = _validate_chronological_sessions(observations)
 
     benchmarks: dict[str, BenchmarkDcaResult] = {}
     for raw_sym in benchmark_symbols:
