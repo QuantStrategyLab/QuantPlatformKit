@@ -79,6 +79,39 @@ def test_matched_cashflow_dca_zero_cashflow_is_not_comparable_or_false_win() -> 
     assert spy.alpha_vs_benchmark_pct is None
     assert spy.comparable is False
 
+    # Full withdrawal with floating-point rounding dust must zero out and not report a false win
+    full_wd = evaluate_matched_cashflow_dca_benchmark(
+        actual_ending_equity_usd=1.0,
+        observations=[
+            DcaCashFlowPoint("2026-01-02", 103.0, {"SPY": 100.0}),
+            DcaCashFlowPoint("2026-01-05", 200.0, {"SPY": 100.0}),
+            DcaCashFlowPoint("2026-01-06", -303.0, {"SPY": 100.0}),
+        ],
+        benchmark_symbols=("SPY",),
+        cost_bps_oneway=0.0,
+    )
+    assert full_wd.comparable is False
+    assert full_wd.beats_all_benchmarks is False
+    assert full_wd.benchmarks["SPY"].ending_value_usd == pytest.approx(0.0)
+    assert full_wd.benchmarks["SPY"].alpha_vs_benchmark_pct is None
+
+    # Zero net invested (0.10 + 0.20 - 0.30) after price doubling: ending_multiple is None, still comparable
+    zero_net = evaluate_matched_cashflow_dca_benchmark(
+        actual_ending_equity_usd=0.35,
+        observations=[
+            DcaCashFlowPoint("2026-01-02", 0.10, {"SPY": 100.0}),
+            DcaCashFlowPoint("2026-01-05", 0.20, {"SPY": 100.0}),
+            DcaCashFlowPoint("2026-01-06", -0.30, {"SPY": 200.0}),
+        ],
+        benchmark_symbols=("SPY",),
+        cost_bps_oneway=0.0,
+    )
+    assert zero_net.total_invested_usd == pytest.approx(0.0)
+    assert zero_net.comparable is True
+    assert zero_net.benchmarks["SPY"].ending_multiple is None
+    assert zero_net.benchmarks["SPY"].ending_value_usd == pytest.approx(0.30)
+    assert zero_net.beats_all_benchmarks is True
+
 
 def test_matched_cashflow_dca_fails_closed_on_bad_inputs() -> None:
     with pytest.raises(ValueError, match="observations must not be empty"):

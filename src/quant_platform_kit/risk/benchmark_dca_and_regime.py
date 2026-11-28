@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 import math
 
 
@@ -132,14 +133,18 @@ def _simulate_single_benchmark_dca(
             shares += flow / (price * (1.0 + cost_rate))
         elif flow < 0.0:
             shares_to_sell = (-flow) / (price * (1.0 - cost_rate))
-            if shares_to_sell > shares + 1e-12:
+            tol = 1e-12 * max(1.0, shares)
+            if shares_to_sell > shares + tol:
                 raise ValueError(
                     f"withdrawal on {obs.session_date!r} exceeds available {symbol!r} benchmark value"
                 )
-            shares = max(0.0, shares - shares_to_sell)
+            remaining = shares - shares_to_sell
+            shares = 0.0 if remaining <= tol else remaining
         last_price = price
 
     ending_value = shares * last_price
+    if ending_value <= 1e-12:
+        ending_value = 0.0
     multiple = ending_value / total_invested_usd if total_invested_usd > 0.0 else None
     alpha_usd = actual_ending_equity_usd - ending_value
     alpha_pct = (actual_ending_equity_usd / ending_value - 1.0) if ending_value > 0.0 else None
@@ -157,8 +162,8 @@ def _simulate_single_benchmark_dca(
 
 def _validate_chronological_sessions(observations: Sequence[DcaCashFlowPoint]) -> tuple[float, float, float]:
     prev_day: date | None = None
-    total_deposits = 0.0
-    total_withdrawals = 0.0
+    total_deposits = Decimal("0")
+    total_withdrawals = Decimal("0")
     for obs in observations:
         try:
             parsed_day = date.fromisoformat(obs.session_date)
@@ -175,11 +180,12 @@ def _validate_chronological_sessions(observations: Sequence[DcaCashFlowPoint]) -
             f"net_cash_flow_usd@{obs.session_date}",
             allow_negative=True,
         )
-        if flow > 0.0:
-            total_deposits += flow
-        elif flow < 0.0:
-            total_withdrawals += -flow
-    return total_deposits, total_withdrawals, total_deposits - total_withdrawals
+        flow_dec = Decimal(str(flow))
+        if flow_dec > 0:
+            total_deposits += flow_dec
+        elif flow_dec < 0:
+            total_withdrawals += -flow_dec
+    return float(total_deposits), float(total_withdrawals), float(total_deposits - total_withdrawals)
 
 
 def evaluate_matched_cashflow_dca_benchmark(
