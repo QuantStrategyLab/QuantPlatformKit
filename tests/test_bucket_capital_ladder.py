@@ -159,3 +159,15 @@ def test_bucket_ladder_rejects_invalid_inputs_and_bare_halted_string() -> None:
             prices_usd={"HALT": 100.0},
             current_shares={"halt": 1, "HALT": 0},
         )
+
+
+def test_zero_share_diagnostics_derived_after_affordability() -> None:
+    plan = compute_merged_whole_share_orders(
+        target_dollar_allocations={"SPY": 100.0},
+        total_available_nav_usd=100.0,
+        prices_usd={"SPY": 100.0},
+        slippage_bps=0.0,
+    )
+    assert plan.target_shares["SPY"] == 0
+    assert plan.idle_cash_usd == pytest.approx(100.0)
+    assert plan.zero_share_target_symbols == ("SPY",)

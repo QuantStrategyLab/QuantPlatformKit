@@ -311,11 +311,10 @@ def _compute_desired_shares(
     halted: set[str],
     caps: dict[str, Decimal],
     slip_dec: Decimal,
-) -> tuple[dict[str, int], list[str], list[str], list[str]]:
+) -> tuple[dict[str, int], list[str], list[str]]:
     desired: dict[str, int] = {}
     halted_retained: list[str] = []
     passive_breached: list[str] = []
-    zero_share_targets: list[str] = []
 
     for sym in all_syms:
         held_q = cur.get(sym, 0)
@@ -349,11 +348,9 @@ def _compute_desired_shares(
             buy_px = px * (Decimal("1") + slip_dec)
             add_q = int(inc_usd // buy_px)
             q = held_q + add_q
-        if q == 0:
-            zero_share_targets.append(sym)
         desired[sym] = q
 
-    return desired, halted_retained, passive_breached, zero_share_targets
+    return desired, halted_retained, passive_breached
 
 
 def compute_merged_whole_share_orders(
@@ -388,7 +385,7 @@ def compute_merged_whole_share_orders(
         raise ValueError("current holdings market value exceeds total_available_nav_usd")
     cash = max(Decimal("0"), nav_dec - held_val)
 
-    desired, halted_retained, passive_breached, zero_share_targets = _compute_desired_shares(
+    desired, halted_retained, passive_breached = _compute_desired_shares(
         all_syms=all_syms,
         merged_dollars=merged_dollars,
         px_map=px_map,
@@ -440,6 +437,9 @@ def compute_merged_whole_share_orders(
     delta_out = {s: target_out[s] - cur.get(s, 0) for s in all_syms if target_out[s] != cur.get(s, 0)}
     ending_eq = cash + sum((Decimal(target_out[s]) * px_map[s] for s in all_syms), Decimal("0"))
     idle_ratio = float(cash / ending_eq) if ending_eq > 0 else 0.0
+    final_zero_share_targets = tuple(
+        sorted(s for s in all_syms if merged_dollars.get(s, Decimal("0")) > Decimal("0") and target_out[s] == 0)
+    )
 
     return MergedWholeSharePlan(
         target_shares=target_out,
@@ -447,7 +447,7 @@ def compute_merged_whole_share_orders(
         estimated_fees_usd=float(total_fees),
         idle_cash_usd=float(cash),
         idle_cash_ratio=idle_ratio,
-        zero_share_target_symbols=tuple(sorted(zero_share_targets)),
+        zero_share_target_symbols=final_zero_share_targets,
         halted_retained_symbols=tuple(sorted(halted_retained)),
         passive_breach_blocked_adds=tuple(sorted(passive_breached)),
     )
