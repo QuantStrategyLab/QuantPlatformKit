@@ -101,6 +101,19 @@ from quant_platform_kit.risk.benchmark_dca_and_regime import (
     evaluate_matched_cashflow_dca_benchmark,
     evaluate_sma_hysteresis_regime,
 )
+from quant_platform_kit.risk.bucket_capital_ladder import (
+    TIER_1,
+    TIER_2,
+    TIER_3,
+    TIER_BELOW,
+    BucketAllocationPlan,
+    BucketLadderConfig,
+    MergedWholeSharePlan,
+    classify_capital_tier,
+    compute_merged_whole_share_orders,
+    evaluate_bucket_allocation,
+    modeled_ibkr_tiered_fee,
+)
 from quant_platform_kit.risk.policy_v0_sizing import (
     BETA_SOXL,
     DEFAULT_SLEEVE_BETA_SHARES,
@@ -295,4 +308,15 @@ __all__ = [
     "SmaHysteresisRegimeDecision",
     "evaluate_matched_cashflow_dca_benchmark",
     "evaluate_sma_hysteresis_regime",
+    "TIER_BELOW",
+    "TIER_1",
+    "TIER_2",
+    "TIER_3",
+    "BucketAllocationPlan",
+    "BucketLadderConfig",
+    "MergedWholeSharePlan",
+    "classify_capital_tier",
+    "compute_merged_whole_share_orders",
+    "evaluate_bucket_allocation",
+    "modeled_ibkr_tiered_fee",
 ]
