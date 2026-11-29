@@ -16,6 +16,7 @@ from quant_platform_kit.risk.v2_policy import (
     V2PolicySpecError,
     V2SpecNotFrozenError,
 )
+from quant_platform_kit.risk import verify_v2_shadow_envelope
 
 
 def _risk_on_returns(months: int = 12) -> dict[str, list[float]]:
@@ -262,3 +263,85 @@ def test_genesis_previous_hash_is_used_by_default() -> None:
         prior_regime_risk_on=True,
     ).as_dict()
     assert record["prev_record_sha256"] == GENESIS_PREV_RECORD_SHA256
+
+
+def test_envelope_has_no_floats_and_verifies() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    envelope = candidate.to_ledger_envelope()
+    assert not any(isinstance(value, float) for value in _walk(envelope.envelope))
+    verify_v2_shadow_envelope(envelope.envelope)
+    assert envelope.envelope["payload_sha256"] == candidate.record_sha256
+    assert envelope.envelope["orders_placed"] == 0
+    assert envelope.envelope["clock_started"] is False
+
+
+def _walk(value: object):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _walk(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk(item)
+    else:
+        yield value
+
+
+def test_envelope_weights_are_decimal_strings() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    weights = candidate.to_ledger_envelope().envelope["target_weights"]
+    assert all(isinstance(value, str) for value in weights.values())
+    assert weights["QUAL"] == "0.3"
+
+
+def test_envelope_tamper_is_detected() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    envelope = candidate.to_ledger_envelope().as_dict()
+    envelope["target_weights"]["QUAL"] = "0.9"
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_envelope(envelope)
+
+
+def test_envelope_rejects_floats() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    envelope = candidate.to_ledger_envelope().as_dict()
+    envelope["bucket_b"]["weight"] = 0.3
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_envelope(envelope)
+
+
+def test_invalid_candidate_still_has_a_verifiable_envelope() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(months=3),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    envelope = candidate.to_ledger_envelope()
+    assert envelope.envelope["is_valid"] is False
+    assert envelope.envelope["target_weights"] == {}
+    verify_v2_shadow_envelope(envelope.envelope)

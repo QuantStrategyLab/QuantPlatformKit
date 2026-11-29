@@ -61,6 +61,25 @@ code; the record is still hashable and verifiable.
 `verify_v2_shadow_candidate` recomputes the canonical digest and rejects a
 record that claims order or clock authority.
 
+## Ledger envelope
+
+`ShadowResearch` canonical bodies forbid floats, while the candidate record
+uses float weights and its own canonical digest. `V2ShadowCandidate.to_ledger_envelope()`
+bridges the two without weakening either contract:
+
+- the envelope renders weights and momentum scores as exact decimal strings;
+- it carries `payload_sha256` (the candidate's `record_sha256`) so the detached
+  float payload can be verified separately;
+- `envelope_sha256` is computed with the same canonical JSON rules that
+  `ShadowResearch` uses, so the ledger can re-verify it byte for byte;
+- `orders_placed=0`, `kelly_applied=false`, and `clock_started=false` are
+  restated in the envelope and checked again by
+  `verify_v2_shadow_envelope`.
+
+A lane appends the envelope to its chain and stores the payload beside it. The
+envelope digest protects the ledger body; the payload digest protects the
+original float evidence. Neither grants order or clock authority.
+
 ## Freeze procedure
 
 1. The owner selects the bucket-B ETF and confirms the notional bankroll.
