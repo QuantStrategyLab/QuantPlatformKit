@@ -143,3 +143,23 @@ def test_constant_returns_have_no_sharpe() -> None:
     assert report.annualized_volatility == pytest.approx(0.0)
     assert report.sharpe is None
     assert math.isclose(report.cagr, 0.0, abs_tol=1e-12)
+
+
+def test_constant_small_return_has_zero_volatility() -> None:
+    returns = [0.000019] * 60
+    report = _evaluate(returns)
+    assert report.annualized_volatility == 0.0
+    assert report.sharpe is None
+
+
+def test_over_amplified_matched_benchmark_is_rejected() -> None:
+    portfolio = [0.2 if index % 2 == 0 else -0.2 for index in range(60)]
+    benchmark = [-0.001 if index % 2 == 0 else -0.0011 for index in range(60)]
+    with pytest.raises(PortfolioEvidenceError):
+        _evaluate(portfolio, benchmark)
+
+
+def test_constant_benchmark_series_is_rejected_as_zero_volatility() -> None:
+    portfolio = [0.01 if index % 2 == 0 else -0.01 for index in range(60)]
+    with pytest.raises(PortfolioEvidenceError):
+        _evaluate(portfolio, [0.000019] * 60)

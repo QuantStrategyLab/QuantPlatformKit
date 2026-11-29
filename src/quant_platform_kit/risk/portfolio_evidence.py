@@ -170,6 +170,9 @@ def _annualized_volatility(returns: Sequence[float]) -> float:
     count = len(returns)
     if count < 2:
         return 0.0
+    first = float(returns[0])
+    if all(float(value) == first for value in returns):
+        return 0.0
     mean = math.fsum(float(value) for value in returns) / count
     variance = math.fsum((float(value) - mean) ** 2 for value in returns) / (count - 1)
     return math.sqrt(variance) * math.sqrt(TRADING_DAYS_PER_YEAR)
@@ -236,6 +239,7 @@ def evaluate_portfolio_evidence(
     benchmark_cagr = _cagr(benchmark_curve, years)
     scale = portfolio_volatility / benchmark_volatility
     matched_returns = [float(value) * scale for value in benchmark_returns]
+    _validate_returns(matched_returns, "matched_benchmark_returns")
     matched_curve = _nav_index(matched_returns)
     matched_cagr = _cagr(matched_curve, years)
 
