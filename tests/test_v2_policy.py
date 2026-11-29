@@ -345,3 +345,16 @@ def test_invalid_candidate_still_has_a_verifiable_envelope() -> None:
     assert envelope.envelope["is_valid"] is False
     assert envelope.envelope["target_weights"] == {}
     verify_v2_shadow_envelope(envelope.envelope)
+
+
+def test_candidate_chain_id_can_target_a_drill_lane() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+        chain_id="shadow-v2-drill",
+    )
+    assert candidate.as_dict()["chain_id"] == "shadow-v2-drill"
+    assert candidate.to_ledger_envelope().envelope["chain_id"] == "shadow-v2-drill"

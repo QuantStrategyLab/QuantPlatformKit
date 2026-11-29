@@ -352,6 +352,7 @@ def build_v2_shadow_candidate(
     prev_record_sha256: str = GENESIS_PREV_RECORD_SHA256,
     code_digest: str | None = None,
     recorded_at_utc: str | None = None,
+    chain_id: str = _UNSTARTED_CHAIN_ID,
 ) -> V2ShadowCandidate:
     """Build a deterministic read-only candidate record for one signal date.
 
@@ -372,6 +373,8 @@ def build_v2_shadow_candidate(
     code_hash = _require_optional_hex64(code_digest, "code_digest")
     if recorded_at_utc is not None and (not isinstance(recorded_at_utc, str) or not recorded_at_utc.strip()):
         raise V2PolicySpecError("recorded_at_utc must be a non-empty string or None")
+    if not isinstance(chain_id, str) or not chain_id or chain_id != chain_id.strip():
+        raise V2PolicySpecError("chain_id must be a non-empty string without whitespace")
 
     returns = _coerce_returns(monthly_total_returns)
     closes = _coerce_closes(spy_daily_closes)
@@ -407,7 +410,7 @@ def build_v2_shadow_candidate(
         "spec_digest": spec.spec_digest,
         "policy_digest": spec.policy.policy_digest(),
         "signal_date": signal_day,
-        "chain_id": _UNSTARTED_CHAIN_ID,
+        "chain_id": chain_id,
         "clock_started": False,
         "orders_placed": 0,
         "kelly_applied": False,
