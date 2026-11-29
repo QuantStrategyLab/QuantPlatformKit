@@ -163,3 +163,10 @@ def test_constant_benchmark_series_is_rejected_as_zero_volatility() -> None:
     portfolio = [0.01 if index % 2 == 0 else -0.01 for index in range(60)]
     with pytest.raises(PortfolioEvidenceError):
         _evaluate(portfolio, [0.000019] * 60)
+
+
+def test_constant_tracking_difference_has_no_information_ratio() -> None:
+    portfolio = [0.01 if index % 2 == 0 else -0.01 for index in range(120)]
+    benchmark = [value - 0.0005 for value in portfolio]
+    report = _evaluate(portfolio, benchmark)
+    assert report.information_ratio is None

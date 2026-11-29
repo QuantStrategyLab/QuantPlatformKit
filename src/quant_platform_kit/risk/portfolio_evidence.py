@@ -245,10 +245,14 @@ def evaluate_portfolio_evidence(
 
     differences = [float(left) - right for left, right in zip(portfolio_returns, matched_returns, strict=True)]
     difference_mean = math.fsum(differences) / len(differences)
-    difference_variance = math.fsum((value - difference_mean) ** 2 for value in differences) / (
-        len(differences) - 1
-    )
-    difference_std = math.sqrt(difference_variance)
+    first_difference = differences[0]
+    if all(value == first_difference for value in differences):
+        difference_std = 0.0
+    else:
+        difference_variance = math.fsum((value - difference_mean) ** 2 for value in differences) / (
+            len(differences) - 1
+        )
+        difference_std = math.sqrt(difference_variance)
     information_ratio = (
         difference_mean / difference_std * math.sqrt(TRADING_DAYS_PER_YEAR) if difference_std > 0.0 else None
     )
