@@ -174,3 +174,11 @@ def test_non_rfc3339_separator_fails_closed() -> None:
     decision = evaluate_central_halt(marker, now=NOW)
     assert decision.halted is True
     assert decision.reason == "INVALID_TIMESTAMP"
+
+
+def test_nanosecond_timestamp_is_accepted_and_truncated() -> None:
+    marker = _marker()
+    marker["updated_at"] = "2026-11-30T11:00:00.123456789Z"
+    decision = evaluate_central_halt(marker, now=NOW)
+    assert decision.halted is False
+    assert decision.is_valid is True

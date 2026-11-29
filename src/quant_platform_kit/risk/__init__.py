@@ -118,6 +118,7 @@ from quant_platform_kit.risk.portfolio_evidence import (
     PortfolioEvidenceError,
     PortfolioEvidenceReport,
     evaluate_portfolio_evidence,
+)
 from quant_platform_kit.risk.central_halt import (
     CentralHaltError,
     HaltDecision,
@@ -361,14 +362,11 @@ __all__ = [
     "build_v2_shadow_candidate",
     "load_v2_policy",
     "verify_v2_shadow_candidate",
-<<<<<<< HEAD
     "PortfolioEvidenceError",
     "PortfolioEvidenceReport",
     "evaluate_portfolio_evidence",
-=======
     "CentralHaltError",
     "HaltDecision",
     "build_halt_marker",
     "evaluate_central_halt",
->>>>>>> 2eb0a14 (feat(risk): add central halt contract)
 ]

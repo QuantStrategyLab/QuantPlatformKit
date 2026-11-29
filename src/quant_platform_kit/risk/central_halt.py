@@ -26,7 +26,7 @@ DEFAULT_MAX_AGE = timedelta(hours=26)
 DEFAULT_CLOCK_SKEW = timedelta(minutes=5)
 
 _RFC3339_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
 )
 
 _MISSING = "MISSING_MARKER"
@@ -83,6 +83,7 @@ def _parse_timestamp(value: object, field_name: str) -> datetime:
     text = value.strip()
     if not _RFC3339_RE.fullmatch(text):
         raise CentralHaltError(f"{field_name} must be RFC 3339")
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
