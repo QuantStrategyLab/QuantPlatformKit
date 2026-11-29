@@ -17,12 +17,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
+import re
 
 from quant_platform_kit.common.jsonio import strict_json_loads
 
 HALT_SCHEMA = "qsl.central_halt.v1"
 DEFAULT_MAX_AGE = timedelta(hours=26)
 DEFAULT_CLOCK_SKEW = timedelta(minutes=5)
+
+_RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$"
+)
 
 _MISSING = "MISSING_MARKER"
 _INVALID_MARKER = "INVALID_MARKER"
@@ -76,6 +81,8 @@ def _parse_timestamp(value: object, field_name: str) -> datetime:
     if not isinstance(value, str) or not value.strip():
         raise CentralHaltError(f"{field_name} must be a non-empty RFC 3339 string")
     text = value.strip()
+    if not _RFC3339_RE.fullmatch(text):
+        raise CentralHaltError(f"{field_name} must be RFC 3339")
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
@@ -99,7 +106,10 @@ def _decode_marker(marker: object) -> Mapping[str, object]:
         text = marker
     else:
         raise CentralHaltError("marker must be a mapping, string, or bytes")
-    parsed = strict_json_loads(text)
+    try:
+        parsed = strict_json_loads(text)
+    except ValueError as exc:
+        raise CentralHaltError("marker is not valid strict JSON") from exc
     if not isinstance(parsed, Mapping):
         raise CentralHaltError("marker must decode to a JSON object")
     return parsed

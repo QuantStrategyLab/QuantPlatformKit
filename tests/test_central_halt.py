@@ -152,3 +152,25 @@ def test_invalid_evaluation_windows_raise() -> None:
 def test_schema_constant_is_stable() -> None:
     marker = _marker()
     assert marker["schema"] == HALT_SCHEMA
+
+
+def test_duplicate_keys_fail_closed() -> None:
+    marker = '{"schema":"qsl.central_halt.v1","halted":false,"halted":false,"reason":"x","updated_at":"2026-11-30T11:00:00Z"}'
+    decision = evaluate_central_halt(marker, now=NOW)
+    assert decision.halted is True
+    assert decision.reason == "INVALID_MARKER"
+
+
+def test_non_finite_json_constant_fails_closed() -> None:
+    marker = '{"schema":"qsl.central_halt.v1","halted":false,"reason":"x","updated_at":NaN}'
+    decision = evaluate_central_halt(marker, now=NOW)
+    assert decision.halted is True
+    assert decision.reason == "INVALID_MARKER"
+
+
+def test_non_rfc3339_separator_fails_closed() -> None:
+    marker = _marker()
+    marker["updated_at"] = "2026-11-30X11:00:00+00:00"
+    decision = evaluate_central_halt(marker, now=NOW)
+    assert decision.halted is True
+    assert decision.reason == "INVALID_TIMESTAMP"
