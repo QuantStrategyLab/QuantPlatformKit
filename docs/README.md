@@ -45,6 +45,7 @@ Read documents at the library revision used by your consumer. These are source-l
 
 - [Strategy promotion and risk standard](strategy-promotion-risk-standard.md) ([中文](strategy-promotion-risk-standard.zh-CN.md)): `live_ready` vs. `kelly_ready`, Paper observation period, risk metrics and `v2`/`v3` evidence packages.
 - [QSL backtest standard v1](backtest-standard-v1.md) ([中文](backtest-standard-v1.zh-CN.md)): required research metrics, cost scenarios, causal timing and walk-forward rules.
+- [V2 regime target weights](v2-regime-target-weights.md): pure bucket-A `Regime_SPYSMA200_Mod135` target weights, fail-closed inputs, and policy digest; no order or runtime authority.
 - [`research_stats` reference](research-stats.md) ([中文](research-stats.zh-CN.md)): PSR, DSR, PBO, stationary bootstrap and cost-stress primitives.
 - [Research execution and cost models v1](research-execution-models-v1.md) ([中文](research-execution-models-v1.zh-CN.md)): `FillModel` and `CostModel` pure helpers.
 - [Kelly contract v2](kelly-contract-v2.md) ([中文](kelly-contract-v2.zh-CN.md)): `bet_loss_risk_share` vs. `capital_exposure` units and fail-closed gates.

@@ -114,6 +114,14 @@ from quant_platform_kit.risk.bucket_capital_ladder import (
     evaluate_bucket_allocation,
     modeled_ibkr_tiered_fee,
 )
+from quant_platform_kit.risk.v2_regime import (
+    V2_POLICY_ID,
+    V2BucketATarget,
+    V2PortfolioTarget,
+    V2RegimePolicy,
+    compute_v2_bucket_a_target_weights,
+    compute_v2_portfolio_target_weights,
+)
 from quant_platform_kit.risk.policy_v0_sizing import (
     BETA_SOXL,
     DEFAULT_SLEEVE_BETA_SHARES,
@@ -319,4 +327,10 @@ __all__ = [
     "compute_merged_whole_share_orders",
     "evaluate_bucket_allocation",
     "modeled_ibkr_tiered_fee",
+    "V2_POLICY_ID",
+    "V2BucketATarget",
+    "V2PortfolioTarget",
+    "V2RegimePolicy",
+    "compute_v2_bucket_a_target_weights",
+    "compute_v2_portfolio_target_weights",
 ]
