@@ -14,6 +14,7 @@ candidate payload that such a chain would append.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+import copy
 from dataclasses import dataclass
 from datetime import date
 import hashlib
@@ -224,22 +225,49 @@ class V2ShadowCandidate:
     record_sha256: str
 
     def as_dict(self) -> dict[str, Any]:
-        return dict(self.record)
+        """Return a deep copy so a caller cannot mutate the stored payload."""
+        return copy.deepcopy(dict(self.record))
 
 
-def _coerce_returns(monthly_total_returns: object) -> dict[str, list[float]]:
+def _materialize_iterable(value: object, field_name: str) -> list[Any]:
+    if isinstance(value, (str, bytes)) or isinstance(value, Mapping):
+        raise V2PolicySpecError(f"{field_name} must be a non-mapping iterable")
+    try:
+        return list(value)  # type: ignore[call-overload]
+    except TypeError as exc:
+        raise V2PolicySpecError(f"{field_name} must be iterable") from exc
+
+
+def _coerce_returns(monthly_total_returns: object) -> dict[str, list[Any]]:
     mapping = _require_mapping(monthly_total_returns, "monthly_total_returns")
-    coerced: dict[str, list[float]] = {}
+    coerced: dict[str, list[Any]] = {}
     for symbol, series in mapping.items():
         symbol_name = _require_symbol(symbol, "monthly_total_returns symbol")
-        values = _require_sequence(series, f"monthly_total_returns[{symbol_name}]")
-        coerced[symbol_name] = [_require_finite(value, f"monthly_total_returns[{symbol_name}] item") for value in values]
+        coerced[symbol_name] = _materialize_iterable(series, f"monthly_total_returns[{symbol_name}]")
     return coerced
 
 
-def _coerce_closes(spy_daily_closes: object) -> list[float]:
-    values = _require_sequence(spy_daily_closes, "spy_daily_closes")
-    return [_require_finite(value, "spy_daily_closes item") for value in values]
+def _coerce_closes(spy_daily_closes: object) -> list[Any]:
+    return _materialize_iterable(spy_daily_closes, "spy_daily_closes")
+
+
+def _json_safe(value: Any) -> Any:
+    """Map an observation to a deterministic JSON value for the data digest.
+
+    Non-finite and non-numeric observations are preserved as stable tokens so a
+    bad record can still be hashed and recorded as ``is_valid=false`` instead of
+    aborting the write.
+    """
+    if isinstance(value, bool):
+        return "invalid:bool"
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if math.isnan(number):
+            return "invalid:nan"
+        if math.isinf(number):
+            return "invalid:inf" if number > 0 else "invalid:-inf"
+        return number
+    return f"invalid:{type(value).__name__}"
 
 
 def _validate_signal_date(signal_date: object) -> str:
@@ -294,8 +322,10 @@ def build_v2_shadow_candidate(
         canonical_json_bytes(
             {
                 "signal_date": signal_day,
-                "monthly_total_returns": returns,
-                "spy_daily_closes": closes,
+                "monthly_total_returns": {
+                    symbol: [_json_safe(item) for item in series] for symbol, series in returns.items()
+                },
+                "spy_daily_closes": [_json_safe(item) for item in closes],
                 "prior_regime_risk_on": prior_regime_risk_on,
             }
         )

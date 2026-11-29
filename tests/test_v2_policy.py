@@ -201,3 +201,64 @@ def test_bad_signal_date_is_rejected() -> None:
             spy_daily_closes=_spy_closes(),
             prior_regime_risk_on=True,
         )
+
+
+def test_generator_inputs_are_accepted() -> None:
+    def stream(values: list[float]):
+        yield from values
+
+    returns = {symbol: stream(series) for symbol, series in _risk_on_returns().items()}
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=returns,
+        spy_daily_closes=stream(_spy_closes()),
+        prior_regime_risk_on=True,
+    )
+    assert candidate.as_dict()["is_valid"] is True
+    verify_v2_shadow_candidate(candidate.record)
+
+
+def test_non_finite_return_is_recorded_as_invalid() -> None:
+    returns = _risk_on_returns()
+    returns["QQQ"] = [float("nan")] * 12
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=returns,
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    record = candidate.as_dict()
+    assert record["is_valid"] is False
+    assert record["target_weights"] == {}
+    assert record["reason_codes"] == ["INVALID_MONTHLY_RETURNS_QQQ"]
+    assert len(record["data_digest"]) == 64
+    verify_v2_shadow_candidate(record)
+
+
+def test_exported_record_is_detached_from_the_candidate() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    exported = candidate.as_dict()
+    exported["target_weights"]["QUAL"] = 0.99
+    assert candidate.as_dict()["target_weights"]["QUAL"] == pytest.approx(0.30)
+    verify_v2_shadow_candidate(candidate.record)
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_candidate(exported)
+
+
+def test_genesis_previous_hash_is_used_by_default() -> None:
+    record = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    ).as_dict()
+    assert record["prev_record_sha256"] == GENESIS_PREV_RECORD_SHA256
