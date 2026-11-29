@@ -30,7 +30,9 @@ path, or runtime authority.
   defensive; the output is then `80% SHY + 20% GLD`.
 
 `compute_v2_portfolio_target_weights` combines a valid bucket-A target with a
-fixed bucket-B sleeve. Duplicate tickers are merged before returning.
+fixed bucket-B sleeve. Duplicate tickers are merged before returning. When
+`bucket_b_weight` is omitted, the weight carried on the bucket-A result (from
+the policy) is used; pass an explicit value only for a documented override.
 
 ## Fail-closed contract
 

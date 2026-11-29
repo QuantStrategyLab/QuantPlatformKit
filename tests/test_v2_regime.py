@@ -276,6 +276,26 @@ def test_portfolio_wrapper_adds_bucket_b_and_merges_duplicates() -> None:
     )
 
 
+def test_portfolio_uses_the_policy_bucket_b_weight_by_default() -> None:
+    policy = V2RegimePolicy(bucket_b_weight=0.10)
+    bucket_a = compute_v2_bucket_a_target_weights(
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(110.0),
+        prior_regime_risk_on=True,
+        policy=policy,
+    )
+    portfolio = compute_v2_portfolio_target_weights(
+        bucket_a=bucket_a,
+        bucket_b_symbol="SCHD",
+    )
+
+    assert bucket_a.bucket_b_weight == pytest.approx(0.10)
+    assert portfolio.bucket_b_weight == pytest.approx(0.10)
+    assert portfolio.target_weights == pytest.approx(
+        {"QLD": 0.315, "QQQ": 0.2475, "GLD": 0.18, "SPY": 0.1575, "SCHD": 0.10}
+    )
+
+
 def test_invalid_bucket_a_propagates_to_portfolio() -> None:
     invalid = compute_v2_bucket_a_target_weights(
         monthly_total_returns=_risk_on_returns(),

@@ -202,6 +202,7 @@ class V2BucketATarget:
     selected_slots: tuple[str, ...]
     defensive_slots: tuple[str, ...]
     all_defensive: bool
+    bucket_b_weight: float
     is_valid: bool = True
     reason_codes: tuple[str, ...] = ()
 
@@ -239,6 +240,7 @@ def _invalid_bucket_a(
         selected_slots=selected_slots,
         defensive_slots=defensive_slots,
         all_defensive=False,
+        bucket_b_weight=float(policy.bucket_b_weight),
         is_valid=False,
         reason_codes=(reason,),
     )
@@ -433,6 +435,7 @@ def compute_v2_bucket_a_target_weights(
         selected_slots=selected,
         defensive_slots=defensive,
         all_defensive=all_defensive,
+        bucket_b_weight=float(cfg.bucket_b_weight),
         is_valid=True,
     )
 
@@ -441,13 +444,19 @@ def compute_v2_portfolio_target_weights(
     *,
     bucket_a: V2BucketATarget,
     bucket_b_symbol: str,
-    bucket_b_weight: float = V2_BUCKET_B_WEIGHT,
+    bucket_b_weight: float | None = None,
 ) -> V2PortfolioTarget:
-    """Combine a valid bucket-A target with the fixed bucket-B sleeve."""
+    """Combine a valid bucket-A target with the fixed bucket-B sleeve.
+
+    When ``bucket_b_weight`` is omitted, the policy weight carried on
+    ``bucket_a`` is used. An explicit value overrides it for a specific
+    composition.
+    """
     if not isinstance(bucket_a, V2BucketATarget):
         raise ValueError("bucket_a must be a V2BucketATarget")
     symbol = _validate_symbol(bucket_b_symbol, "bucket_b_symbol")
-    if not _is_finite_number(bucket_b_weight) or not 0.0 <= float(bucket_b_weight) < 1.0:
+    resolved_weight = bucket_a.bucket_b_weight if bucket_b_weight is None else bucket_b_weight
+    if not _is_finite_number(resolved_weight) or not 0.0 <= float(resolved_weight) < 1.0:
         raise ValueError("bucket_b_weight must lie in [0.0, 1.0)")
 
     if not bucket_a.is_valid:
@@ -455,13 +464,13 @@ def compute_v2_portfolio_target_weights(
             policy_id=bucket_a.policy_id,
             bucket_a=bucket_a,
             bucket_b_symbol=symbol,
-            bucket_b_weight=float(bucket_b_weight),
+            bucket_b_weight=float(resolved_weight),
             target_weights={},
             is_valid=False,
             reason_codes=bucket_a.reason_codes,
         )
 
-    b_weight = float(bucket_b_weight)
+    b_weight = float(resolved_weight)
     a_weight = 1.0 - b_weight
     weights = {ticker: weight * a_weight for ticker, weight in bucket_a.target_weights.items()}
     if b_weight > 0.0:
