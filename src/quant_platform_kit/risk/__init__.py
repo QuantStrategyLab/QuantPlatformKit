@@ -119,6 +119,12 @@ from quant_platform_kit.risk.portfolio_evidence import (
     PortfolioEvidenceReport,
     evaluate_portfolio_evidence,
 )
+from quant_platform_kit.risk.central_halt import (
+    CentralHaltError,
+    HaltDecision,
+    build_halt_marker,
+    evaluate_central_halt,
+)
 from quant_platform_kit.risk.v2_regime import (
     V2_POLICY_ID,
     V2BucketATarget,
@@ -359,4 +365,8 @@ __all__ = [
     "PortfolioEvidenceError",
     "PortfolioEvidenceReport",
     "evaluate_portfolio_evidence",
+    "CentralHaltError",
+    "HaltDecision",
+    "build_halt_marker",
+    "evaluate_central_halt",
 ]
