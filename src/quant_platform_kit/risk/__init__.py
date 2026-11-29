@@ -114,6 +114,11 @@ from quant_platform_kit.risk.bucket_capital_ladder import (
     evaluate_bucket_allocation,
     modeled_ibkr_tiered_fee,
 )
+from quant_platform_kit.risk.portfolio_evidence import (
+    PortfolioEvidenceError,
+    PortfolioEvidenceReport,
+    evaluate_portfolio_evidence,
+)
 from quant_platform_kit.risk.v2_regime import (
     V2_POLICY_ID,
     V2BucketATarget,
@@ -351,4 +356,7 @@ __all__ = [
     "build_v2_shadow_candidate",
     "load_v2_policy",
     "verify_v2_shadow_candidate",
+    "PortfolioEvidenceError",
+    "PortfolioEvidenceReport",
+    "evaluate_portfolio_evidence",
 ]
