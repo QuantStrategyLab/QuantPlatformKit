@@ -365,6 +365,7 @@ __all__ = [
     "build_v2_shadow_candidate",
     "load_v2_policy",
     "verify_v2_shadow_candidate",
+    "verify_v2_shadow_envelope",
     "PortfolioEvidenceError",
     "PortfolioEvidenceReport",
     "evaluate_portfolio_evidence",
