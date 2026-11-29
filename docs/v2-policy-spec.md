@@ -1,0 +1,74 @@
+# V2 policy spec and shadow candidate record
+
+`quant_platform_kit.risk.v2_policy` turns the documented V2 policy into a
+machine-readable specification with a stable digest, and builds a read-only
+shadow candidate record from one signal date. It is the V2-S0/S2 skeleton: it
+does not write a ledger, connect to a broker, or start a clock.
+
+## Why a spec file
+
+`QPK#827` merged the V2-S1 pure functions before the V2-S0 freeze. Without a
+spec artifact, the Python constants become the de facto specification and a
+later edit cannot be distinguished from a documentation change. The packaged
+`v2_policy_v1.json` records the intended weights, gates, bucket-B placeholder,
+notional bankroll, execution assumptions, and evaluation budget, and
+`spec_digest` pins that document for the ledger and for downstream consumers.
+
+The current status is `draft_pending_owner_freeze`; the bucket-B symbol is the
+`QUAL` placeholder. A caller that needs a forward observation clock must first
+obtain an owner-frozen spec whose status is `frozen` and whose bucket-B ETF is
+final.
+
+## Loading
+
+```python
+from quant_platform_kit.risk import load_v2_policy
+
+spec = load_v2_policy()            # packaged draft
+spec.status                        # "draft_pending_owner_freeze"
+spec.spec_digest                   # sha256 of the canonical JSON
+spec.require_clock_stopped()       # passes while the clock is off
+spec.require_frozen()              # raises until the owner freezes the spec
+```
+
+`load_v2_policy` rejects an unknown schema, an unknown status, a missing clock
+block, an absolute-momentum gate other than six months, and any weight set that
+`V2RegimePolicy` rejects.
+
+## Candidate record
+
+```python
+from quant_platform_kit.risk import build_v2_shadow_candidate, verify_v2_shadow_candidate
+
+candidate = build_v2_shadow_candidate(
+    spec=spec,
+    signal_date="2026-10-30",
+    monthly_total_returns=monthly_total_returns,
+    spy_daily_closes=spy_daily_closes,
+    prior_regime_risk_on=True,
+    prev_record_sha256=previous_record_sha256,
+)
+verify_v2_shadow_candidate(candidate.record)
+```
+
+The record carries `orders_placed=0`, `kelly_applied=false`,
+`clock_started=false`, the bucket-A and portfolio target weights, the regime and
+momentum evidence, the spec and policy digests, the input data digest, the
+previous record hash, and its own `record_sha256`. Invalid or short market
+inputs produce `is_valid=false` with empty target weights and a stable reason
+code; the record is still hashable and verifiable.
+
+`verify_v2_shadow_candidate` recomputes the canonical digest and rejects a
+record that claims order or clock authority.
+
+## Freeze procedure
+
+1. The owner selects the bucket-B ETF and confirms the notional bankroll.
+2. Replace the placeholder in `v2_policy_v1.json`, set `status` to `frozen`, and
+   bump `spec_version`.
+3. Record the new `spec_digest` in the shadow lane genesis and in
+   `QuantInternalOps/docs/strategy-admission-docket.md`.
+4. Only then may a ledger implementation append with `clock_started=true`.
+
+Until step 4, this module produces candidates only. It grants no order, capital,
+deployment, or runtime-switch authority.

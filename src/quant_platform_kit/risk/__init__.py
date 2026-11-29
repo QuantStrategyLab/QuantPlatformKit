@@ -122,6 +122,16 @@ from quant_platform_kit.risk.v2_regime import (
     compute_v2_bucket_a_target_weights,
     compute_v2_portfolio_target_weights,
 )
+from quant_platform_kit.risk.v2_policy import (
+    DEFAULT_V2_POLICY_PATH,
+    V2PolicySpec,
+    V2PolicySpecError,
+    V2ShadowCandidate,
+    V2SpecNotFrozenError,
+    build_v2_shadow_candidate,
+    load_v2_policy,
+    verify_v2_shadow_candidate,
+)
 from quant_platform_kit.risk.policy_v0_sizing import (
     BETA_SOXL,
     DEFAULT_SLEEVE_BETA_SHARES,
@@ -333,4 +343,12 @@ __all__ = [
     "V2RegimePolicy",
     "compute_v2_bucket_a_target_weights",
     "compute_v2_portfolio_target_weights",
+    "DEFAULT_V2_POLICY_PATH",
+    "V2PolicySpec",
+    "V2PolicySpecError",
+    "V2ShadowCandidate",
+    "V2SpecNotFrozenError",
+    "build_v2_shadow_candidate",
+    "load_v2_policy",
+    "verify_v2_shadow_candidate",
 ]

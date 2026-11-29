@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from quant_platform_kit.risk import (
+    V2RegimePolicy,
+    build_v2_shadow_candidate,
+    load_v2_policy,
+    verify_v2_shadow_candidate,
+)
+from quant_platform_kit.risk.v2_policy import (
+    GENESIS_PREV_RECORD_SHA256,
+    V2PolicySpecError,
+    V2SpecNotFrozenError,
+)
+
+
+def _risk_on_returns(months: int = 12) -> dict[str, list[float]]:
+    return {
+        "QQQ": [0.03] * months,
+        "SPY": [0.02] * months,
+        "XLK": [0.01] * months,
+        "IEF": [0.005] * months,
+        "GLD": [0.0] * months,
+        "SHY": [0.001] * months,
+    }
+
+
+def _spy_closes(last: float = 110.0) -> list[float]:
+    return [100.0] * 199 + [last]
+
+
+def _mutated_spec(tmp_path: Path, **changes: object) -> Path:
+    payload = json.loads(Path("src/quant_platform_kit/risk/v2_policy_v1.json").read_text())
+    for dotted, value in changes.items():
+        target = payload
+        keys = dotted.split(".")
+        for key in keys[:-1]:
+            target = target[key]
+        target[keys[-1]] = value
+    path = tmp_path / "v2-policy.json"
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return path
+
+
+def test_default_spec_matches_the_code_policy() -> None:
+    spec = load_v2_policy()
+    assert spec.policy == V2RegimePolicy()
+    assert spec.status == "draft_pending_owner_freeze"
+    assert spec.bucket_b_symbol == "QUAL"
+    assert spec.bucket_b_weight == pytest.approx(0.30)
+    assert spec.clock_started is False
+    assert len(spec.spec_digest) == 64
+
+
+def test_spec_digest_is_canonical_across_formatting(tmp_path: Path) -> None:
+    payload = json.loads(Path("src/quant_platform_kit/risk/v2_policy_v1.json").read_text())
+    reformatted = tmp_path / "reformatted.json"
+    reformatted.write_text(json.dumps(payload, indent=4, sort_keys=False), encoding="utf-8")
+    assert load_v2_policy(reformatted).spec_digest == load_v2_policy().spec_digest
+
+
+def test_draft_spec_cannot_start_a_clock() -> None:
+    spec = load_v2_policy()
+    spec.require_clock_stopped()
+    with pytest.raises(V2SpecNotFrozenError):
+        spec.require_frozen()
+
+
+def test_frozen_spec_passes_the_clock_gate(tmp_path: Path) -> None:
+    spec = load_v2_policy(_mutated_spec(tmp_path, **{"status": "frozen"}))
+    spec.require_frozen()
+    assert spec.spec_digest != load_v2_policy().spec_digest
+
+
+def test_candidate_record_is_deterministic_and_verifiable() -> None:
+    spec = load_v2_policy()
+    first = build_v2_shadow_candidate(
+        spec=spec,
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+        recorded_at_utc="2026-10-30T22:00:00.000Z",
+    )
+    second = build_v2_shadow_candidate(
+        spec=spec,
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+        recorded_at_utc="2026-10-30T22:00:00.000Z",
+    )
+    assert first.record_sha256 == second.record_sha256
+    assert first.as_dict() == second.as_dict()
+    verify_v2_shadow_candidate(first.record)
+
+
+def test_candidate_has_no_order_or_clock_authority() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    record = candidate.as_dict()
+    assert record["orders_placed"] == 0
+    assert record["kelly_applied"] is False
+    assert record["clock_started"] is False
+    assert record["chain_id"] == "shadow-v2-unstarted"
+    assert record["spec_digest"] == load_v2_policy().spec_digest
+    assert sum(record["target_weights"].values()) == pytest.approx(1.0)
+
+
+def test_candidate_includes_bucket_b_placeholder() -> None:
+    record = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    ).as_dict()
+    assert record["bucket_b"] == {"symbol": "QUAL", "weight": pytest.approx(0.30)}
+    assert record["target_weights"]["QUAL"] == pytest.approx(0.30)
+
+
+def test_candidate_tamper_is_detected() -> None:
+    record = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    ).as_dict()
+    record["target_weights"]["QUAL"] = 0.99
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_candidate(record)
+
+
+def test_invalid_market_input_fails_closed_in_the_record() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(months=3),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    record = candidate.as_dict()
+    assert record["is_valid"] is False
+    assert record["target_weights"] == {}
+    assert record["reason_codes"]
+    verify_v2_shadow_candidate(record)
+
+
+def test_previous_record_hash_changes_the_digest() -> None:
+    kwargs = {
+        "spec": load_v2_policy(),
+        "signal_date": "2026-10-30",
+        "monthly_total_returns": _risk_on_returns(),
+        "spy_daily_closes": _spy_closes(),
+        "prior_regime_risk_on": True,
+    }
+    genesis = build_v2_shadow_candidate(**kwargs)
+    chained = build_v2_shadow_candidate(**kwargs, prev_record_sha256="a" * 64)
+    assert genesis.record_sha256 != chained.record_sha256
+    assert chained.as_dict()["prev_record_sha256"] == "a" * 64
+
+
+def test_bad_previous_hash_is_rejected() -> None:
+    with pytest.raises(V2PolicySpecError):
+        build_v2_shadow_candidate(
+            spec=load_v2_policy(),
+            signal_date="2026-10-30",
+            monthly_total_returns=_risk_on_returns(),
+            spy_daily_closes=_spy_closes(),
+            prior_regime_risk_on=True,
+            prev_record_sha256="not-a-hash",
+        )
+
+
+def test_unknown_status_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(V2PolicySpecError):
+        load_v2_policy(_mutated_spec(tmp_path, **{"status": "running"}))
+
+
+def test_hardcoded_six_month_gate_cannot_drift(tmp_path: Path) -> None:
+    with pytest.raises(V2PolicySpecError):
+        load_v2_policy(_mutated_spec(tmp_path, **{"bucket_a.momentum.absolute_gate_months": 3}))
+
+
+def test_bad_signal_date_is_rejected() -> None:
+    with pytest.raises(V2PolicySpecError):
+        build_v2_shadow_candidate(
+            spec=load_v2_policy(),
+            signal_date="2026-13-01",
+            monthly_total_returns=_risk_on_returns(),
+            spy_daily_closes=_spy_closes(),
+            prior_regime_risk_on=True,
+        )
+
+
+def test_generator_inputs_are_accepted() -> None:
+    def stream(values: list[float]):
+        yield from values
+
+    returns = {symbol: stream(series) for symbol, series in _risk_on_returns().items()}
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=returns,
+        spy_daily_closes=stream(_spy_closes()),
+        prior_regime_risk_on=True,
+    )
+    assert candidate.as_dict()["is_valid"] is True
+    verify_v2_shadow_candidate(candidate.record)
+
+
+def test_non_finite_return_is_recorded_as_invalid() -> None:
+    returns = _risk_on_returns()
+    returns["QQQ"] = [float("nan")] * 12
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=returns,
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    record = candidate.as_dict()
+    assert record["is_valid"] is False
+    assert record["target_weights"] == {}
+    assert record["reason_codes"] == ["INVALID_MONTHLY_RETURNS_QQQ"]
+    assert len(record["data_digest"]) == 64
+    verify_v2_shadow_candidate(record)
+
+
+def test_exported_record_is_detached_from_the_candidate() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    exported = candidate.as_dict()
+    exported["target_weights"]["QUAL"] = 0.99
+    assert candidate.as_dict()["target_weights"]["QUAL"] == pytest.approx(0.30)
+    verify_v2_shadow_candidate(candidate.record)
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_candidate(exported)
+
+
+def test_genesis_previous_hash_is_used_by_default() -> None:
+    record = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    ).as_dict()
+    assert record["prev_record_sha256"] == GENESIS_PREV_RECORD_SHA256
