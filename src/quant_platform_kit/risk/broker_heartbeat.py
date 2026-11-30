@@ -153,7 +153,7 @@ def _evaluate_one(
     degraded = status == STATUS_DEGRADED
     try:
         observed_at = _parse_timestamp(payload.get("observed_at"))
-    except ValueError:
+    except (ValueError, OverflowError):
         return [f"INVALID_TIMESTAMP:{source}"], status_text, degraded
     if observed_at > checked_at + MAX_CLOCK_SKEW:
         return [f"FUTURE_TIMESTAMP:{source}"], status_text, degraded

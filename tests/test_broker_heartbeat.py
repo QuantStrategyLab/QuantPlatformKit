@@ -184,3 +184,11 @@ def test_huge_integer_latency_is_unhealthy_not_a_crash() -> None:
     decision = _eval([_obs(latency_ms=10**400)])
     assert decision.healthy is False
     assert "INVALID_LATENCY:ibkr-gateway" in decision.reason_codes
+
+
+def test_timestamp_normalization_overflow_is_unhealthy_not_a_crash() -> None:
+    observation = _obs()
+    observation["observed_at"] = "0001-01-01T00:00:00+01:00"
+    decision = _eval([observation])
+    assert decision.healthy is False
+    assert "INVALID_TIMESTAMP:ibkr-gateway" in decision.reason_codes
