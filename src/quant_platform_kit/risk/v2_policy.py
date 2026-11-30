@@ -482,6 +482,33 @@ class V2ShadowEnvelope:
         return copy.deepcopy(dict(self.envelope))
 
 
+def _verify_shadow_envelope_weights(payload: Mapping[str, Any]) -> None:
+    is_valid = payload.get("is_valid")
+    if not isinstance(is_valid, bool):
+        raise V2PolicySpecError("is_valid must be a boolean in a shadow envelope")
+    weights = _require_mapping(payload.get("target_weights"), "target_weights")
+    if is_valid and not weights:
+        raise V2PolicySpecError("a valid envelope must carry target weights")
+    if not is_valid and weights:
+        raise V2PolicySpecError("an invalid envelope must have empty target weights")
+    if not weights:
+        return
+    total = Decimal("0")
+    for symbol, raw in weights.items():
+        _require_symbol(symbol, "target_weights symbol")
+        if not isinstance(raw, str):
+            raise V2PolicySpecError("target_weights values must be decimal strings")
+        try:
+            value = Decimal(raw)
+        except InvalidOperation as exc:
+            raise V2PolicySpecError(f"target_weights[{symbol}] is not a decimal") from exc
+        if value < 0:
+            raise V2PolicySpecError(f"target_weights[{symbol}] must be non-negative")
+        total += value
+    if abs(total - Decimal("1")) > Decimal("1e-9"):
+        raise V2PolicySpecError("target_weights must sum to 1")
+
+
 def verify_v2_shadow_envelope(envelope: Mapping[str, Any]) -> None:
     """Verify an envelope digest, its no-float contract, and shadow invariants."""
     payload = _require_mapping(envelope, "envelope")
@@ -504,22 +531,7 @@ def verify_v2_shadow_envelope(envelope: Mapping[str, Any]) -> None:
     payload_sha = _require_optional_hex64(payload.get("payload_sha256"), "payload_sha256")
     if payload_sha is None:
         raise V2PolicySpecError("payload_sha256 is required")
-    weights = _require_mapping(payload.get("target_weights"), "target_weights")
-    if weights:
-        total = Decimal("0")
-        for symbol, raw in weights.items():
-            _require_symbol(symbol, "target_weights symbol")
-            if not isinstance(raw, str):
-                raise V2PolicySpecError("target_weights values must be decimal strings")
-            try:
-                value = Decimal(raw)
-            except InvalidOperation as exc:
-                raise V2PolicySpecError(f"target_weights[{symbol}] is not a decimal") from exc
-            if value < 0:
-                raise V2PolicySpecError(f"target_weights[{symbol}] must be non-negative")
-            total += value
-        if abs(total - Decimal("1")) > Decimal("1e-9"):
-            raise V2PolicySpecError("target_weights must sum to 1")
+    _verify_shadow_envelope_weights(payload)
 
 
 def verify_v2_shadow_candidate(record: Mapping[str, Any]) -> None:

@@ -358,3 +358,22 @@ def test_candidate_chain_id_can_target_a_drill_lane() -> None:
     )
     assert candidate.as_dict()["chain_id"] == "shadow-v2-drill"
     assert candidate.to_ledger_envelope().envelope["chain_id"] == "shadow-v2-drill"
+
+
+def test_valid_envelope_rejects_empty_weights() -> None:
+    candidate = build_v2_shadow_candidate(
+        spec=load_v2_policy(),
+        signal_date="2026-10-30",
+        monthly_total_returns=_risk_on_returns(),
+        spy_daily_closes=_spy_closes(),
+        prior_regime_risk_on=True,
+    )
+    envelope = candidate.to_ledger_envelope().as_dict()
+    envelope["target_weights"] = {}
+    envelope["envelope_sha256"] = __import__("hashlib").sha256(
+        __import__("quant_platform_kit.common.jsonio", fromlist=["canonical_json_bytes"]).canonical_json_bytes(
+            {key: value for key, value in envelope.items() if key != "envelope_sha256"}
+        )
+    ).hexdigest()
+    with pytest.raises(V2PolicySpecError):
+        verify_v2_shadow_envelope(envelope)
