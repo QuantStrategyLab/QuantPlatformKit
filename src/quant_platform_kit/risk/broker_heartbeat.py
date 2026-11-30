@@ -106,7 +106,9 @@ def _validate_required(required_sources: Sequence[str]) -> list[str]:
     return required
 
 
-def _index_observations(observations: Sequence[object]) -> tuple[dict[str, Mapping[str, object]], list[str]]:
+def _index_observations(
+    observations: Sequence[object], required: frozenset[str]
+) -> tuple[dict[str, Mapping[str, object]], list[str]]:
     parsed: dict[str, Mapping[str, object]] = {}
     reasons: list[str] = []
     for observation in observations:
@@ -115,13 +117,18 @@ def _index_observations(observations: Sequence[object]) -> tuple[dict[str, Mappi
         except (ValueError, UnicodeDecodeError):
             reasons.append("INVALID_OBSERVATION")
             continue
+        raw_source = payload.get("source")
+        if isinstance(raw_source, str) and raw_source not in required:
+            continue
         if payload.get("schema") != HEARTBEAT_SCHEMA:
             reasons.append("INVALID_SCHEMA")
             continue
         try:
-            source = _validate_source(payload.get("source"))
+            source = _validate_source(raw_source)
         except ValueError:
             reasons.append("INVALID_SOURCE")
+            continue
+        if source not in required:
             continue
         if source in parsed:
             reasons.append(f"DUPLICATE_SOURCE:{source}")
@@ -140,7 +147,7 @@ def _evaluate_one(
     allow_degraded: bool,
 ) -> tuple[list[str], str, bool]:
     status = payload.get("status")
-    if status not in _STATUSES:
+    if not isinstance(status, str) or status not in _STATUSES:
         return [f"INVALID_STATUS:{source}"], "invalid", False
     status_text = str(status)
     degraded = status == STATUS_DEGRADED
@@ -197,7 +204,7 @@ def evaluate_broker_heartbeat(
             degraded=False,
         )
 
-    parsed, reasons = _index_observations(observations)
+    parsed, reasons = _index_observations(observations, frozenset(required))
     source_status: dict[str, str] = {}
     degraded = False
     for source in required:

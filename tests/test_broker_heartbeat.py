@@ -160,3 +160,21 @@ def test_decision_is_json_serializable() -> None:
     payload = json.loads(json.dumps(decision.as_dict()))
     assert payload["healthy"] is True
     assert payload["checked_at"].endswith("Z")
+
+
+def test_non_string_status_is_unhealthy_not_a_crash() -> None:
+    observation = _obs()
+    observation["status"] = []
+    decision = _eval([observation])
+    assert decision.healthy is False
+    assert "INVALID_STATUS:ibkr-gateway" in decision.reason_codes
+
+
+def test_optional_source_duplicate_is_ignored() -> None:
+    decision = _eval([_obs(), _obs(source="market-data"), _obs(source="market-data")])
+    assert decision.healthy is True
+
+
+def test_optional_source_with_bad_schema_is_ignored() -> None:
+    decision = _eval([_obs(), _obs(source="market-data", schema="other")])
+    assert decision.healthy is True
