@@ -119,6 +119,11 @@ from quant_platform_kit.risk.portfolio_evidence import (
     PortfolioEvidenceReport,
     evaluate_portfolio_evidence,
 )
+from quant_platform_kit.risk.broker_heartbeat import (
+    BrokerHeartbeatError,
+    HeartbeatDecision,
+    evaluate_broker_heartbeat,
+)
 from quant_platform_kit.risk.central_halt import (
     CentralHaltError,
     HaltDecision,
@@ -369,6 +374,9 @@ __all__ = [
     "PortfolioEvidenceError",
     "PortfolioEvidenceReport",
     "evaluate_portfolio_evidence",
+    "BrokerHeartbeatError",
+    "HeartbeatDecision",
+    "evaluate_broker_heartbeat",
     "CentralHaltError",
     "HaltDecision",
     "build_halt_marker",
