@@ -178,3 +178,9 @@ def test_optional_source_duplicate_is_ignored() -> None:
 def test_optional_source_with_bad_schema_is_ignored() -> None:
     decision = _eval([_obs(), _obs(source="market-data", schema="other")])
     assert decision.healthy is True
+
+
+def test_huge_integer_latency_is_unhealthy_not_a_crash() -> None:
+    decision = _eval([_obs(latency_ms=10**400)])
+    assert decision.healthy is False
+    assert "INVALID_LATENCY:ibkr-gateway" in decision.reason_codes

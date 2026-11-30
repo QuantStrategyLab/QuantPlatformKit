@@ -163,9 +163,13 @@ def _evaluate_one(
     if latency is not None:
         if isinstance(latency, bool) or not isinstance(latency, (int, float)):
             return [f"INVALID_LATENCY:{source}"], status_text, degraded
-        if not math.isfinite(float(latency)) or float(latency) < 0:
+        try:
+            latency_value = float(latency)
+        except OverflowError:
             return [f"INVALID_LATENCY:{source}"], status_text, degraded
-        if float(latency) > max_latency_ms:
+        if not math.isfinite(latency_value) or latency_value < 0:
+            return [f"INVALID_LATENCY:{source}"], status_text, degraded
+        if latency_value > max_latency_ms:
             return [f"SLOW_SOURCE:{source}"], status_text, degraded
     if status == STATUS_FAILED:
         return [f"FAILED_SOURCE:{source}"], status_text, degraded
