@@ -49,6 +49,7 @@ Read documents at the library revision used by your consumer. These are source-l
 - [V2 policy spec and shadow candidate record](v2-policy-spec.md): machine-readable V2-S0 spec, draft/frozen gate, and a read-only candidate record with `orders_placed=0` and `clock_started=false`.
 - [Portfolio evidence harness](portfolio-evidence-harness.md): total-NAV drawdown, effective equity exposure, concentration, and a volatility-matched benchmark for one research window.
 - [Central halt marker](central-halt.md): one organization-wide stop marker with fail-closed evaluation, sticky halts, and a read-before-order contract.
+- [Broker and gateway heartbeat](broker-heartbeat.md): per-source freshness and latency evaluation with fail-closed aggregation.
 - [`research_stats` reference](research-stats.md) ([中文](research-stats.zh-CN.md)): PSR, DSR, PBO, stationary bootstrap and cost-stress primitives.
 - [Research execution and cost models v1](research-execution-models-v1.md) ([中文](research-execution-models-v1.zh-CN.md)): `FillModel` and `CostModel` pure helpers.
 - [Kelly contract v2](kelly-contract-v2.md) ([中文](kelly-contract-v2.zh-CN.md)): `bet_loss_risk_share` vs. `capital_exposure` units and fail-closed gates.
