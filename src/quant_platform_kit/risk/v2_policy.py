@@ -17,6 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 import copy
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal, InvalidOperation
 import hashlib
 import math
 from pathlib import Path
@@ -34,6 +35,7 @@ from quant_platform_kit.risk.v2_regime import (
 
 V2_POLICY_SCHEMA = "qsl.v2_policy.v1"
 V2_SHADOW_CANDIDATE_SCHEMA = "qsl.v2_shadow_candidate.v1"
+V2_SHADOW_ENVELOPE_SCHEMA = "qsl.v2_shadow_envelope.v1"
 V2_SPEC_STATUSES = frozenset({"draft_pending_owner_freeze", "frozen", "retired"})
 V2_SPEC_FROZEN = "frozen"
 DEFAULT_V2_POLICY_PATH = Path(__file__).with_name("v2_policy_v1.json")
@@ -228,6 +230,61 @@ class V2ShadowCandidate:
         """Return a deep copy so a caller cannot mutate the stored payload."""
         return copy.deepcopy(dict(self.record))
 
+    def to_ledger_envelope(self) -> V2ShadowEnvelope:
+        """Build a no-float envelope for an append-only ledger body.
+
+        The envelope keeps decimal-string weights (``ShadowResearch`` forbids
+        floats in canonical bodies) and references the original float payload
+        by ``payload_sha256``, so the detached payload can be verified with the
+        V2 canonical form without changing the envelope digest.
+        """
+        verify_v2_shadow_candidate(self.record)
+        record = self.record
+        envelope: dict[str, Any] = {
+            "schema": V2_SHADOW_ENVELOPE_SCHEMA,
+            "payload_schema": V2_SHADOW_CANDIDATE_SCHEMA,
+            "payload_sha256": self.record_sha256,
+            "policy_id": record["policy_id"],
+            "spec_version": record.get("spec_version"),
+            "spec_digest": record["spec_digest"],
+            "policy_digest": record["policy_digest"],
+            "signal_date": record["signal_date"],
+            "chain_id": record["chain_id"],
+            "clock_started": False,
+            "orders_placed": 0,
+            "kelly_applied": False,
+            "is_valid": bool(record["is_valid"]),
+            "reason_codes": list(record["reason_codes"]),
+            "target_weights": {
+                symbol: _decimal_string(weight) for symbol, weight in record["target_weights"].items()
+            },
+            "bucket_a_target_weights": {
+                symbol: _decimal_string(weight)
+                for symbol, weight in record["bucket_a_target_weights"].items()
+            },
+            "bucket_b": {
+                "symbol": record["bucket_b"]["symbol"],
+                "weight": _decimal_string(record["bucket_b"]["weight"]),
+            },
+            "regime": dict(record["regime"]),
+            "momentum": {
+                "ranking": list(record["momentum"]["ranking"]),
+                "scores": {
+                    symbol: _decimal_string(score)
+                    for symbol, score in record["momentum"]["scores"].items()
+                },
+                "selected_slots": list(record["momentum"]["selected_slots"]),
+                "defensive_slots": list(record["momentum"]["defensive_slots"]),
+            },
+            "prev_record_sha256": record["prev_record_sha256"],
+            "data_digest": record["data_digest"],
+            "code_digest": record.get("code_digest"),
+            "recorded_at_utc": record.get("recorded_at_utc"),
+        }
+        digest = hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
+        envelope["envelope_sha256"] = digest
+        return V2ShadowEnvelope(envelope=envelope, envelope_sha256=digest)
+
 
 def _materialize_iterable(value: object, field_name: str) -> list[Any]:
     if isinstance(value, (str, bytes)) or isinstance(value, Mapping):
@@ -295,6 +352,7 @@ def build_v2_shadow_candidate(
     prev_record_sha256: str = GENESIS_PREV_RECORD_SHA256,
     code_digest: str | None = None,
     recorded_at_utc: str | None = None,
+    chain_id: str = _UNSTARTED_CHAIN_ID,
 ) -> V2ShadowCandidate:
     """Build a deterministic read-only candidate record for one signal date.
 
@@ -315,6 +373,8 @@ def build_v2_shadow_candidate(
     code_hash = _require_optional_hex64(code_digest, "code_digest")
     if recorded_at_utc is not None and (not isinstance(recorded_at_utc, str) or not recorded_at_utc.strip()):
         raise V2PolicySpecError("recorded_at_utc must be a non-empty string or None")
+    if not isinstance(chain_id, str) or not chain_id or chain_id != chain_id.strip():
+        raise V2PolicySpecError("chain_id must be a non-empty string without whitespace")
 
     returns = _coerce_returns(monthly_total_returns)
     closes = _coerce_closes(spy_daily_closes)
@@ -350,7 +410,7 @@ def build_v2_shadow_candidate(
         "spec_digest": spec.spec_digest,
         "policy_digest": spec.policy.policy_digest(),
         "signal_date": signal_day,
-        "chain_id": _UNSTARTED_CHAIN_ID,
+        "chain_id": chain_id,
         "clock_started": False,
         "orders_placed": 0,
         "kelly_applied": False,
@@ -382,6 +442,98 @@ def build_v2_shadow_candidate(
     return V2ShadowCandidate(record=record, record_sha256=digest)
 
 
+def _decimal_string(value: object) -> str:
+    """Render a finite number as an exact decimal string for ledger bodies."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise V2PolicySpecError("weight values must be numeric before envelope conversion")
+    number = float(value)
+    if not math.isfinite(number):
+        raise V2PolicySpecError("weight values must be finite before envelope conversion")
+    try:
+        decimal_value = Decimal(str(number))
+    except InvalidOperation as exc:
+        raise V2PolicySpecError("weight value cannot be represented as a decimal") from exc
+    if decimal_value == 0:
+        return "0"
+    text = format(decimal_value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _contains_float(value: object) -> bool:
+    if isinstance(value, float):
+        return True
+    if isinstance(value, Mapping):
+        return any(_contains_float(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_float(item) for item in value)
+    return False
+
+
+@dataclass(frozen=True)
+class V2ShadowEnvelope:
+    """A no-float ledger envelope that references the detached candidate payload."""
+
+    envelope: Mapping[str, Any]
+    envelope_sha256: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return copy.deepcopy(dict(self.envelope))
+
+
+def _verify_shadow_envelope_weights(payload: Mapping[str, Any]) -> None:
+    is_valid = payload.get("is_valid")
+    if not isinstance(is_valid, bool):
+        raise V2PolicySpecError("is_valid must be a boolean in a shadow envelope")
+    weights = _require_mapping(payload.get("target_weights"), "target_weights")
+    if is_valid and not weights:
+        raise V2PolicySpecError("a valid envelope must carry target weights")
+    if not is_valid and weights:
+        raise V2PolicySpecError("an invalid envelope must have empty target weights")
+    if not weights:
+        return
+    total = Decimal("0")
+    for symbol, raw in weights.items():
+        _require_symbol(symbol, "target_weights symbol")
+        if not isinstance(raw, str):
+            raise V2PolicySpecError("target_weights values must be decimal strings")
+        try:
+            value = Decimal(raw)
+        except InvalidOperation as exc:
+            raise V2PolicySpecError(f"target_weights[{symbol}] is not a decimal") from exc
+        if value < 0:
+            raise V2PolicySpecError(f"target_weights[{symbol}] must be non-negative")
+        total += value
+    if abs(total - Decimal("1")) > Decimal("1e-9"):
+        raise V2PolicySpecError("target_weights must sum to 1")
+
+
+def verify_v2_shadow_envelope(envelope: Mapping[str, Any]) -> None:
+    """Verify an envelope digest, its no-float contract, and shadow invariants."""
+    payload = _require_mapping(envelope, "envelope")
+    if payload.get("schema") != V2_SHADOW_ENVELOPE_SCHEMA:
+        raise V2PolicySpecError(f"schema must be {V2_SHADOW_ENVELOPE_SCHEMA!r}")
+    if _contains_float(payload):
+        raise V2PolicySpecError("envelope must not contain floats; use decimal strings")
+    declared = _require_optional_hex64(payload.get("envelope_sha256"), "envelope_sha256")
+    if declared is None:
+        raise V2PolicySpecError("envelope_sha256 is required")
+    body = {key: value for key, value in payload.items() if key != "envelope_sha256"}
+    if hashlib.sha256(canonical_json_bytes(body)).hexdigest() != declared:
+        raise V2PolicySpecError("envelope_sha256 does not match the canonical payload")
+    if payload.get("orders_placed") != 0:
+        raise V2PolicySpecError("orders_placed must be 0 in a shadow envelope")
+    if payload.get("kelly_applied") is not False:
+        raise V2PolicySpecError("kelly_applied must be false in a shadow envelope")
+    if payload.get("clock_started") is not False:
+        raise V2PolicySpecError("clock_started must be false in a shadow envelope")
+    payload_sha = _require_optional_hex64(payload.get("payload_sha256"), "payload_sha256")
+    if payload_sha is None:
+        raise V2PolicySpecError("payload_sha256 is required")
+    _verify_shadow_envelope_weights(payload)
+
+
 def verify_v2_shadow_candidate(record: Mapping[str, Any]) -> None:
     """Verify a candidate's digest and its no-order / no-clock invariants."""
     payload = _require_mapping(record, "record")
@@ -408,8 +560,10 @@ __all__ = (
     "V2PolicySpec",
     "V2PolicySpecError",
     "V2ShadowCandidate",
+    "V2ShadowEnvelope",
     "V2SpecNotFrozenError",
     "build_v2_shadow_candidate",
     "load_v2_policy",
     "verify_v2_shadow_candidate",
+    "verify_v2_shadow_envelope",
 )
