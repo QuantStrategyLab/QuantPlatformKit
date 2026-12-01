@@ -89,6 +89,16 @@ def test_first_session_gain_is_in_the_initial_tax_basis() -> None:
     assert taxed[-1] == pytest.approx(2000.0 - 0.20 * (2000.0 - 1000.0))
 
 
+def test_year_end_tax_is_funded_by_selling_assets() -> None:
+    opens = np.array([[10.0, 10.0], [20.0, 10.0]])
+    closes = np.array([[10.0, 10.0], [20.0, 10.0]])
+    taxed = simulate_whole_share_portfolio(
+        opens, closes, {}, initial_weights=(1.0, 0.0), symbols=SYMBOLS, notional=1000.0, cost_bps=0.0,
+        tax=R1TaxPreset({"AAA": 0.0, "BBB": 0.0}, capital_gains=0.50), tax_year_end_positions=(1,),
+    )
+    assert taxed[-1] == pytest.approx(1500.0)
+
+
 def test_summary_reports_drawdown_and_cagr() -> None:
     summary = summarize_equity([100.0, 50.0, 100.0])
     assert summary["maxdd"] == pytest.approx(-0.5)

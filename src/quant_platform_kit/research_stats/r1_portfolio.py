@@ -152,7 +152,22 @@ def simulate_whole_share_portfolio(
         nav = cash + float((shares * closes[pos]).sum())
         if pos in year_ends and capital_gains > 0.0:
             taxable = max(0.0, nav - year_start - dividend_net)
-            cash -= capital_gains * taxable
+            charge = capital_gains * taxable
+            if charge > cash:
+                market = shares * closes[pos]
+                total = float(market.sum())
+                if total <= 0.0:
+                    raise ResearchInputError("no assets available to fund the tax charge")
+                scale = min(1.0, (charge - cash) / (total * (1.0 - cost)))
+                sell = np.floor(shares * scale)
+                proceeds = float((sell * closes[pos]).sum())
+                cash += proceeds - proceeds * cost
+                shares -= sell
+                while charge > cash + 1e-6 and shares.sum() > 0:
+                    largest = int(np.argmax(shares * closes[pos]))
+                    shares[largest] -= 1
+                    cash += closes[pos][largest] * (1.0 - cost)
+            cash -= charge
             nav = cash + float((shares * closes[pos]).sum())
             year_start = nav
             dividend_net = 0.0
