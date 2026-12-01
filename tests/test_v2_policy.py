@@ -51,7 +51,7 @@ def test_default_spec_matches_the_code_policy() -> None:
     spec = load_v2_policy()
     assert spec.policy == V2RegimePolicy()
     assert spec.status == "draft_pending_owner_freeze"
-    assert spec.bucket_b_symbol == "QUAL"
+    assert spec.bucket_b_symbol == "SCHD"
     assert spec.bucket_b_weight == pytest.approx(0.30)
     assert spec.clock_started is False
     assert len(spec.spec_digest) == 64
@@ -117,7 +117,7 @@ def test_candidate_has_no_order_or_clock_authority() -> None:
     assert sum(record["target_weights"].values()) == pytest.approx(1.0)
 
 
-def test_candidate_includes_bucket_b_placeholder() -> None:
+def test_candidate_includes_selected_bucket_b_sleeve() -> None:
     record = build_v2_shadow_candidate(
         spec=load_v2_policy(),
         signal_date="2026-10-30",
@@ -125,8 +125,8 @@ def test_candidate_includes_bucket_b_placeholder() -> None:
         spy_daily_closes=_spy_closes(),
         prior_regime_risk_on=True,
     ).as_dict()
-    assert record["bucket_b"] == {"symbol": "QUAL", "weight": pytest.approx(0.30)}
-    assert record["target_weights"]["QUAL"] == pytest.approx(0.30)
+    assert record["bucket_b"] == {"symbol": "SCHD", "weight": pytest.approx(0.30)}
+    assert record["target_weights"]["SCHD"] == pytest.approx(0.30)
 
 
 def test_candidate_tamper_is_detected() -> None:
@@ -137,7 +137,7 @@ def test_candidate_tamper_is_detected() -> None:
         spy_daily_closes=_spy_closes(),
         prior_regime_risk_on=True,
     ).as_dict()
-    record["target_weights"]["QUAL"] = 0.99
+    record["target_weights"]["SCHD"] = 0.99
     with pytest.raises(V2PolicySpecError):
         verify_v2_shadow_candidate(record)
 
@@ -247,8 +247,8 @@ def test_exported_record_is_detached_from_the_candidate() -> None:
         prior_regime_risk_on=True,
     )
     exported = candidate.as_dict()
-    exported["target_weights"]["QUAL"] = 0.99
-    assert candidate.as_dict()["target_weights"]["QUAL"] == pytest.approx(0.30)
+    exported["target_weights"]["SCHD"] = 0.99
+    assert candidate.as_dict()["target_weights"]["SCHD"] == pytest.approx(0.30)
     verify_v2_shadow_candidate(candidate.record)
     with pytest.raises(V2PolicySpecError):
         verify_v2_shadow_candidate(exported)
@@ -302,7 +302,7 @@ def test_envelope_weights_are_decimal_strings() -> None:
     )
     weights = candidate.to_ledger_envelope().envelope["target_weights"]
     assert all(isinstance(value, str) for value in weights.values())
-    assert weights["QUAL"] == "0.3"
+    assert weights["SCHD"] == "0.3"
 
 
 def test_envelope_tamper_is_detected() -> None:
@@ -314,7 +314,7 @@ def test_envelope_tamper_is_detected() -> None:
         prior_regime_risk_on=True,
     )
     envelope = candidate.to_ledger_envelope().as_dict()
-    envelope["target_weights"]["QUAL"] = "0.9"
+    envelope["target_weights"]["SCHD"] = "0.9"
     with pytest.raises(V2PolicySpecError):
         verify_v2_shadow_envelope(envelope)
 

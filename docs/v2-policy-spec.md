@@ -14,10 +14,10 @@ later edit cannot be distinguished from a documentation change. The packaged
 notional bankroll, execution assumptions, and evaluation budget, and
 `spec_digest` pins that document for the ledger and for downstream consumers.
 
-The current status is `draft_pending_owner_freeze`; the bucket-B symbol is the
-`QUAL` placeholder. A caller that needs a forward observation clock must first
-obtain an owner-frozen spec whose status is `frozen` and whose bucket-B ETF is
-final.
+The current status is `draft_pending_owner_freeze`; bucket B is the selected
+`SCHD` sleeve, which still awaits the owner freeze. A caller that needs a
+forward observation clock must first obtain an owner-frozen spec whose status
+is `frozen` and whose bucket-B ETF is frozen.
 
 ## Loading
 
