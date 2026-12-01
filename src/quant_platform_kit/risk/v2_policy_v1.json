@@ -36,11 +36,11 @@
     }
   },
   "bucket_b": {
-    "symbol": "QUAL",
+    "symbol": "SCHD",
     "weight": 0.3,
-    "status": "placeholder_pending_owner_selection",
+    "status": "selected_pending_owner_freeze",
     "candidates": ["QUAL", "SCHD", "AVUV"],
-    "selection_owner_action": "freeze before V2-S2 clock start"
+    "selection_owner_action": "freeze before V2-S4 clock start"
   },
   "notional_bankroll_usd": 50000,
   "execution_assumptions": {
