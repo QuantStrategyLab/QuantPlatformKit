@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from ..markets.sessions import is_market_open_now
+from ..markets.sessions import MarketSessionWindow, resolve_market_session
 from .models import ExecutionReport, OrderIntent
 from .ports import ExecutionPort
 
@@ -40,9 +40,10 @@ class SessionGuardedExecutionPort:
     """Re-check the regular session on every ``submit_order`` call.
 
     ``now`` is injectable so callers and tests can freeze the clock.  The
-    calendar is resolved by :func:`quant_platform_kit.markets.sessions.is_market_open_now`
-    for the calendar/timezone pair; ``calendar_factory`` is an optional test
-    seam around ``pandas_market_calendars.get_calendar``.
+    regular-session window is resolved by
+    :func:`quant_platform_kit.markets.sessions.resolve_market_session` for the
+    calendar/timezone pair; ``calendar_factory`` is an optional test seam around
+    ``pandas_market_calendars.get_calendar``.
     """
 
     def __init__(
@@ -64,33 +65,44 @@ class SessionGuardedExecutionPort:
         self.now = now if now is not None else lambda: datetime.now(timezone.utc)
         self.calendar_factory = calendar_factory
 
-    def _require_regular_session(self, instant: datetime) -> None:
-        if (
-            not isinstance(instant, datetime)
-            or instant.tzinfo is None
-            or instant.utcoffset() is None
-        ):
-            raise SessionGuardRejected(SESSION_CLOCK_INVALID)
-
+    def _validated_now(self) -> datetime:
         try:
-            is_open, error = is_market_open_now(
+            instant = self.now()
+            if (
+                not isinstance(instant, datetime)
+                or instant.tzinfo is None
+                or instant.utcoffset() is None
+            ):
+                raise ValueError("clock value is not a timezone-aware datetime")
+        except Exception:
+            raise SessionGuardRejected(SESSION_CLOCK_INVALID) from None
+        return instant
+
+    def _resolve_session_window(self, lookup_instant: datetime) -> MarketSessionWindow:
+        try:
+            window, error = resolve_market_session(
                 calendar_name=self.calendar_name,
                 timezone_name=self.timezone_name,
                 calendar_factory=self.calendar_factory,
-                now=instant,
+                now=lookup_instant,
             )
-        except Exception:
-            raise SessionGuardRejected(CALENDAR_UNRESOLVED) from None
+        except Exception as exc:
+            raise SessionGuardRejected(CALENDAR_UNRESOLVED) from exc
         if error is not None:
-            raise SessionGuardRejected(CALENDAR_UNRESOLVED)
-        if not is_open:
+            raise SessionGuardRejected(CALENDAR_UNRESOLVED) from error
+        if window is None:
             raise SessionGuardRejected(FUSE_SESSION_BLOCKED)
+        return window
 
     def submit_order(self, order: OrderIntent) -> ExecutionReport:
-        self._require_regular_session(self.now())
-        # Resolving the calendar can cross the close.  Re-read the clock after
-        # that lookup and re-check it before the delegate sees the order.
-        self._require_regular_session(self.now())
+        # Use the pre-lookup instant only to choose the exchange day.  The
+        # schedule lookup itself can cross the close, so the fresh clock read
+        # after it is what authorizes the delegate call.
+        lookup_instant = self._validated_now()
+        window = self._resolve_session_window(lookup_instant)
+        fresh_instant = self._validated_now()
+        if not window.is_open_at(fresh_instant):
+            raise SessionGuardRejected(FUSE_SESSION_BLOCKED)
         return self.delegate.submit_order(order)
 
     def __getattr__(self, name: str) -> Any:

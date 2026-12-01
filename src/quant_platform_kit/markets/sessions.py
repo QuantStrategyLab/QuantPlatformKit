@@ -59,6 +59,29 @@ class MarketSessionDecision:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class MarketSessionWindow:
+    """Resolved regular-session window for one exchange trading day.
+
+    ``break_start``/``break_end`` mirror the optional schedule columns that
+    ``pandas_market_calendars`` exposes for venues such as HKEX.  When both are
+    present the exchange is closed for ``[break_start, break_end)``.
+    """
+
+    market_open: datetime
+    market_close: datetime
+    break_start: datetime | None = None
+    break_end: datetime | None = None
+
+    def is_open_at(self, instant: datetime) -> bool:
+        """Return whether ``instant`` is inside the regular session."""
+        if not (self.market_open <= instant < self.market_close):
+            return False
+        if self.break_start is None or self.break_end is None:
+            return True
+        return not (self.break_start <= instant < self.break_end)
+
+
 def _evaluate_us_equity_23x5(
     now: datetime,
     is_trading_day: Callable[[date], bool],
@@ -356,6 +379,94 @@ def _resolve_calendar_factory(calendar_factory: Callable[[str], object] | None):
     return mcal.get_calendar
 
 
+def _resolve_calendar_schedule(
+    *,
+    calendar_name: str,
+    timezone_name: str,
+    calendar_factory: Callable[[str], object] | None,
+    now: datetime | None,
+) -> tuple[object, object, datetime]:
+    factory = _resolve_calendar_factory(calendar_factory)
+    calendar = factory(calendar_name)
+    market_tz = ZoneInfo(timezone_name)
+    now_market = now.astimezone(market_tz) if now is not None else datetime.now(market_tz)
+    schedule = calendar.schedule(
+        start_date=now_market.date(),
+        end_date=now_market.date(),
+    )
+    return calendar, schedule, now_market
+
+
+def _as_market_datetime(value: object) -> datetime:
+    to_pydatetime = getattr(value, "to_pydatetime", None)
+    if callable(to_pydatetime):
+        value = to_pydatetime()
+    if not isinstance(value, datetime):
+        raise TypeError("calendar schedule is missing market_open/market_close")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise TypeError("calendar schedule timestamps must be timezone-aware")
+    return value
+
+
+def _optional_schedule_datetime(row: object, column: str) -> datetime | None:
+    getter = getattr(row, "get", None)
+    value = getter(column) if callable(getter) else None
+    if value is None:
+        return None
+    # pandas represents an absent schedule cell as NaT, which compares unequal
+    # to itself just like NaN.  Treat it as "no break" instead of failing the
+    # whole calendar lookup.
+    if value != value:
+        return None
+    return _as_market_datetime(value)
+
+
+def _schedule_window(schedule: object) -> MarketSessionWindow | None:
+    if schedule.empty:
+        return None
+    row = schedule.iloc[0]
+    break_start = _optional_schedule_datetime(row, "break_start")
+    break_end = _optional_schedule_datetime(row, "break_end")
+    if (break_start is None) != (break_end is None):
+        # A break with only one boundary cannot be enforced; treat the calendar
+        # as unresolved so guarded callers fail closed.
+        raise ValueError("schedule break has only one boundary")
+    return MarketSessionWindow(
+        market_open=_as_market_datetime(row["market_open"]),
+        market_close=_as_market_datetime(row["market_close"]),
+        break_start=break_start,
+        break_end=break_end,
+    )
+
+
+def resolve_market_session(
+    *,
+    calendar_name: str = "NYSE",
+    timezone_name: str = US_EQUITY_TIMEZONE,
+    calendar_factory: Callable[[str], object] | None = None,
+    now: datetime | None = None,
+) -> tuple[MarketSessionWindow | None, Exception | None]:
+    """Resolve the regular-session window for the exchange day of ``now``.
+
+    The window comes from a single ``calendar.schedule`` call.  Callers that
+    must guard an action can resolve the window first and then compare a freshly
+    read clock against :meth:`MarketSessionWindow.is_open_at` without a second
+    lookup; that check also honours a schedule's lunch break.  An empty schedule
+    means the exchange is closed for that day; a non-``None`` error means the
+    calendar could not be resolved.
+    """
+    try:
+        _calendar, schedule, _now_market = _resolve_calendar_schedule(
+            calendar_name=calendar_name,
+            timezone_name=timezone_name,
+            calendar_factory=calendar_factory,
+            now=now,
+        )
+        return _schedule_window(schedule), None
+    except Exception as exc:
+        return None, exc
+
+
 def is_market_open_now(
     *,
     calendar_name: str = "NYSE",
@@ -365,13 +476,11 @@ def is_market_open_now(
 ) -> tuple[bool, Exception | None]:
     """Return whether the target exchange regular session is open right now."""
     try:
-        factory = _resolve_calendar_factory(calendar_factory)
-        calendar = factory(calendar_name)
-        market_tz = ZoneInfo(timezone_name)
-        now_market = now.astimezone(market_tz) if now is not None else datetime.now(market_tz)
-        schedule = calendar.schedule(
-            start_date=now_market.date(),
-            end_date=now_market.date(),
+        calendar, schedule, now_market = _resolve_calendar_schedule(
+            calendar_name=calendar_name,
+            timezone_name=timezone_name,
+            calendar_factory=calendar_factory,
+            now=now,
         )
         if schedule.empty:
             return False, None
