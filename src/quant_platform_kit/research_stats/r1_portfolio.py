@@ -130,15 +130,20 @@ def simulate_whole_share_portfolio(
         raise ResearchInputError("initial notional cannot cover one share of every target")
 
     equity = np.empty(sessions)
-    year_start = cash + float((shares * closes[0]).sum())
+    year_start = cash + float((shares * opens[0]).sum())
     dividend_net = 0.0
     for pos in range(sessions):
         if pos in exec_map:
             target = exec_map[pos]
             nav_open = cash + float((shares * opens[pos]).sum())
             desired = np.floor(target * nav_open / opens[pos])
+            for _ in range(2):
+                estimate = float(np.abs((desired - shares) * opens[pos]).sum()) * cost
+                desired = np.floor(target * (nav_open - estimate) / opens[pos])
             trade = desired - shares
             cash -= float((trade * opens[pos]).sum()) + float(np.abs(trade * opens[pos]).sum()) * cost
+            if cash < -1e-6:
+                raise ResearchInputError("rebalance cost exceeded available cash")
             shares = desired
         if yields.any():
             dividend = float((shares * closes[pos] * yields).sum())
