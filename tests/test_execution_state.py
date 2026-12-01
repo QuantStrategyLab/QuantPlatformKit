@@ -1646,3 +1646,66 @@ def test_account_domain_observation_and_risk_reservation_spec_value_objects(tmp_
     report = session.dispatch(grant, order, lambda: _account_report("Submitted"))
     assert report.status == "Submitted"
     assert sum(item["amount"] for item in session.read_state()["risk_reservations"].values()) == 40
+
+
+def test_account_journal_guard_refusal_is_terminal_and_does_not_block(tmp_path):
+    import pytest
+    from quant_platform_kit.common.session_guarded_execution_port import (
+        FUSE_SESSION_BLOCKED,
+        SessionGuardRejected,
+    )
+
+    store = ExecutionMarkerStore(local_dir=tmp_path)
+    session = _account_session(store)
+    order = _account_order()
+    grant = session.reserve(order)
+
+    def refuse():
+        raise SessionGuardRejected(FUSE_SESSION_BLOCKED)
+
+    with pytest.raises(SessionGuardRejected) as caught:
+        session.dispatch(grant, order, refuse)
+    assert caught.value.reason == FUSE_SESSION_BLOCKED
+
+    attempt = session.read_state()["attempts"][grant.attempt_id]
+    assert attempt["certainty"] == "TERMINAL"
+    assert attempt["filled_quantity"] == 0.0
+    assert attempt["observation"]["broker_order_id"] is None
+    assert attempt["observation"]["reason"] == FUSE_SESSION_BLOCKED
+
+    # A terminal non-submission does not block a later grant in this session.
+    next_order = _account_order(symbol="QQQM")
+    next_grant = session.reserve(next_order)
+    report = _account_report()
+    assert session.dispatch(next_grant, next_order, lambda: report) is report
+
+    # The refusal and its reason survive reopening the account journal.
+    reopened = _account_session(store, intent="c" * 64)
+    refused = reopened.read_state()["attempts"][grant.attempt_id]
+    assert refused["certainty"] == "TERMINAL"
+    assert refused["observation"]["reason"] == FUSE_SESSION_BLOCKED
+    assert reopened.reserve(_account_order(symbol="TQQQ"))
+
+
+def test_account_journal_generic_exception_still_unknown_and_blocks(tmp_path):
+    import pytest
+
+    store = ExecutionMarkerStore(local_dir=tmp_path)
+    session = _account_session(store)
+    order = _account_order()
+    grant = session.reserve(order)
+    calls = []
+
+    def fail_possibly_after_broker():
+        calls.append(1)
+        raise TimeoutError("synthetic transport after possible submit")
+
+    with pytest.raises(TimeoutError):
+        session.dispatch(grant, order, fail_possibly_after_broker)
+
+    assert calls == [1]
+    attempt = session.read_state()["attempts"][grant.attempt_id]
+    assert attempt["certainty"] == "UNKNOWN"
+    assert attempt["observation"]["broker_order_id"] is None
+    with pytest.raises(RuntimeError, match="unresolved"):
+        session.reserve(_account_order(symbol="QQQM"))

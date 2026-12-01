@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ._execution_state_helpers import (
@@ -47,6 +48,17 @@ from ._execution_state_submission_models import (
     _submission_text,
     submission_binding_digest,
 )
+from .session_guarded_execution_port import SessionGuardRejected
+
+
+def _add_note(exc: BaseException, note: str) -> None:
+    """Attach context without requiring Python 3.11's ``BaseException.add_note``."""
+    add_note = getattr(exc, "add_note", None)
+    if add_note is not None:
+        add_note(note)
+    else:
+        exc.__notes__ = [*getattr(exc, "__notes__", []), note]
+
 
 @dataclass(frozen=True, init=False, eq=False)
 class AccountSubmissionSession:
@@ -447,10 +459,18 @@ class AccountSubmissionSession:
                     raise AccountSubmissionError("observation references unknown attempt")
                 attempt = state["attempts"][data["attempt_id"]]
                 observation = data["observation"]
-                if not isinstance(observation, dict) or set(observation) != {
+                observation_keys = {
                     "status", "broker_order_id", "filled_quantity", "average_fill_price", "certainty",
-                }:
+                }
+                if not isinstance(observation, dict) or set(observation) not in (
+                    observation_keys,
+                    observation_keys | {"reason"},
+                ):
                     raise AccountSubmissionError("invalid observation fields")
+                if "reason" in observation and (
+                    not isinstance(observation["reason"], str) or not observation["reason"]
+                ):
+                    raise AccountSubmissionError("invalid observation reason")
                 if not isinstance(observation["status"], str):
                     raise AccountSubmissionError("invalid broker status")
                 if observation["broker_order_id"] is not None:
@@ -1014,12 +1034,33 @@ class AccountSubmissionSession:
                     try:
                         confirm_writer()
                         report = submit()
+                    except SessionGuardRejected as exc:
+                        # The guard runs before any broker call, so this attempt
+                        # is definitively not submitted.  Persist a terminal
+                        # non-submission instead of the UNKNOWN used for
+                        # transport/outcome uncertainty.
+                        try:
+                            confirm_writer()
+                            self.record_observation(
+                                grant,
+                                SimpleNamespace(
+                                    status="Rejected",
+                                    broker_order_id=None,
+                                    filled_quantity=0.0,
+                                    average_fill_price=None,
+                                ),
+                                reason=exc.reason,
+                            )
+                        except Exception as persist_exc:
+                            _add_note(exc, "account outcome persistence also failed: " + type(persist_exc).__name__)
+                            object.__setattr__(self, "_failed", True)
+                        raise
                     except Exception as exc:
                         try:
                             confirm_writer()
                             self.record_observation(grant, None)
                         except Exception as persist_exc:
-                            exc.add_note("account outcome persistence also failed: " + type(persist_exc).__name__)
+                            _add_note(exc, "account outcome persistence also failed: " + type(persist_exc).__name__)
                             object.__setattr__(self, "_failed", True)
                         raise
                     confirm_writer()
@@ -1046,7 +1087,7 @@ class AccountSubmissionSession:
                         raise AccountSubmissionError("broker result facts are uncertain; original attempt retained")
                     return report
 
-    def record_observation(self, grant: AccountSubmissionGrant, report, *, recorded_at=None) -> bool:
+    def record_observation(self, grant: AccountSubmissionGrant, report, *, recorded_at=None, reason=None) -> bool:
         """Persist original facts. Exact replay is idempotent, never a new grant."""
         with self._mutex:
             if self._failed:
@@ -1078,6 +1119,10 @@ class AccountSubmissionSession:
             observation = {"status": status, "broker_order_id": order_id,
                            "filled_quantity": filled, "average_fill_price": price}
             observation["certainty"] = self._certainty(observation, attempt["quantity"])
+            if reason is not None:
+                if not isinstance(reason, str) or not reason:
+                    raise AccountSubmissionError("invalid observation reason")
+                observation["reason"] = reason
             if prior == observation:
                 if invalid:
                     raise AccountSubmissionError("historical/non-monotonic observation rejected")

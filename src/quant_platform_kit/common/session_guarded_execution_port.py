@@ -94,15 +94,27 @@ class SessionGuardedExecutionPort:
             raise SessionGuardRejected(FUSE_SESSION_BLOCKED)
         return window
 
-    def submit_order(self, order: OrderIntent) -> ExecutionReport:
-        # Use the pre-lookup instant only to choose the exchange day.  The
-        # schedule lookup itself can cross the close, so the fresh clock read
-        # after it is what authorizes the delegate call.
+    def require_open_now(self) -> MarketSessionWindow:
+        """Resolve the exchange day once and authorize a fresh clock read.
+
+        Callers that perform blocking work before reaching the broker can pass
+        this method as a last-moment check.  The pre-lookup instant only chooses
+        the exchange day; the schedule lookup itself can cross the close, so a
+        second, fresh clock read decides whether the action may proceed.
+
+        Returns the resolved window so callers can reuse it for diagnostics.
+        Raises :class:`SessionGuardRejected` with ``FUSE_SESSION_BLOCKED``,
+        ``calendar_unresolved`` or ``SESSION_CLOCK_INVALID``.
+        """
         lookup_instant = self._validated_now()
         window = self._resolve_session_window(lookup_instant)
         fresh_instant = self._validated_now()
         if not window.is_open_at(fresh_instant):
             raise SessionGuardRejected(FUSE_SESSION_BLOCKED)
+        return window
+
+    def submit_order(self, order: OrderIntent) -> ExecutionReport:
+        self.require_open_now()
         return self.delegate.submit_order(order)
 
     def __getattr__(self, name: str) -> Any:

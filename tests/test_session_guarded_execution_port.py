@@ -563,6 +563,28 @@ def test_clock_error_after_calendar_lookup_is_clock_invalid(second_read) -> None
     assert calendar.seen_ranges == [(date(2026, 11, 20), date(2026, 11, 20))]
 
 
+def test_require_open_now_is_a_reusable_last_moment_check() -> None:
+    current = [_at(2026, 11, 20, 15, 59, 59)]
+    delegate = _FakeDelegate()
+    port = SessionGuardedExecutionPort(
+        delegate,
+        now=lambda: current[0],
+        calendar_factory=lambda _name: _FakeCalendar(),
+    )
+
+    window = port.require_open_now()
+    assert window.market_open == _at(2026, 11, 20, 9, 30)
+    assert window.market_close == _at(2026, 11, 20, 16, 0)
+    assert delegate.calls == []
+
+    current[0] = _at(2026, 11, 20, 16, 0, 0)
+    with pytest.raises(SessionGuardRejected) as caught:
+        port.require_open_now()
+
+    assert caught.value.reason == FUSE_SESSION_BLOCKED
+    assert delegate.calls == []
+
+
 def test_non_submit_methods_pass_through_after_close() -> None:
     delegate = _FakeDelegate()
     port = _port(delegate, _at(2026, 11, 20, 16, 30, 0))
@@ -609,3 +631,6 @@ def test_exported_from_execution_package() -> None:
 
     assert execution.SessionGuardedExecutionPort is SessionGuardedExecutionPort
     assert execution.SessionGuardRejected is SessionGuardRejected
+    assert execution.FUSE_SESSION_BLOCKED is FUSE_SESSION_BLOCKED
+    assert execution.CALENDAR_UNRESOLVED is CALENDAR_UNRESOLVED
+    assert execution.SESSION_CLOCK_INVALID is SESSION_CLOCK_INVALID
