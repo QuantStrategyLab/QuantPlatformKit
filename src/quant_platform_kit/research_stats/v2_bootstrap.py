@@ -93,15 +93,16 @@ class V2BootstrapResult:
         }
 
     def summary(self, *, quantile: float = 0.80) -> dict[str, list[float]]:
-        """Per-``lambda`` median MaxDD, P-quantile of ``abs(MaxDD)``, median CAGR."""
+        """Per-``lambda`` median MaxDD, requested P-quantile, median CAGR."""
         np = _numpy()
         if not 0.0 < quantile < 1.0:
             raise ResearchInputError("quantile must be in (0, 1)")
         absolute = np.abs(self.max_drawdown)
+        percentile = int(round(quantile * 100))
         return {
             "lambda": [float(v) for v in self.lambdas],
             "median_max_drawdown": [float(np.median(row)) for row in self.max_drawdown],
-            "p80_abs_max_drawdown": [float(np.quantile(row, quantile)) for row in absolute],
+            f"p{percentile}_abs_max_drawdown": [float(np.quantile(row, quantile)) for row in absolute],
             "p95_abs_max_drawdown": [float(np.quantile(row, 0.95)) for row in absolute],
             "median_cagr": [float(np.median(row)) for row in self.cagr],
             "p5_cagr": [float(np.quantile(row, 0.05)) for row in self.cagr],
@@ -310,8 +311,8 @@ def simulate_v2_portfolio(
         raise ResearchInputError("warmup_sessions is too short for the momentum lookbacks")
     if warmup_sessions < cfg.sma_window:
         raise ResearchInputError("warmup_sessions is too short for the SMA window")
-    if sessions <= warmup_sessions:
-        raise ResearchInputError("path_sessions must exceed warmup_sessions")
+    if sessions <= warmup_sessions + 1:
+        raise ResearchInputError("path_sessions must include an invested session after warmup")
     log_cum = np.cumsum(np.log1p(matrices), axis=1)
     closes = np.exp(log_cum)
     cost = float(cost_bps) / 10_000.0
@@ -367,7 +368,9 @@ def simulate_v2_portfolio(
         peak = np.maximum(peak, equity)
         max_drawdown = np.minimum(max_drawdown, equity / peak - 1.0)
 
-    invested = sessions - warmup_sessions
+    # The first target is installed after session ``warmup_sessions``, so its
+    # returns start on the following session.
+    invested = sessions - warmup_sessions - 1
     cagr = np.where(equity > 0.0, equity ** (252.0 / invested) - 1.0, np.nan)
     status = STATUS_COMPUTED if bool(np.all(np.isfinite(cagr))) else STATUS_UNCOMPUTABLE
     return V2BootstrapResult(
@@ -411,8 +414,8 @@ def simulate_fixed_weight_portfolio(
     if not lambda_values or any(not (0.0 <= v <= 1.0) for v in lambda_values):
         raise ResearchInputError("lambdas must be a non-empty sequence inside [0, 1]")
     paths, sessions, _ = matrices.shape
-    if sessions <= warmup_sessions:
-        raise ResearchInputError("path_sessions must exceed warmup_sessions")
+    if sessions <= warmup_sessions + 1:
+        raise ResearchInputError("path_sessions must include an invested session after warmup")
     cost = float(cost_bps) / 10_000.0
     lambda_array = np.asarray(lambda_values, dtype=np.float64)
     dividend_yields, withholding, capital_gains = _tax_setup(np, symbols, tax)
@@ -458,7 +461,9 @@ def simulate_fixed_weight_portfolio(
         peak = np.maximum(peak, equity)
         max_drawdown = np.minimum(max_drawdown, equity / peak - 1.0)
 
-    invested = sessions - warmup_sessions
+    # The first target is installed after session ``warmup_sessions``, so its
+    # returns start on the following session.
+    invested = sessions - warmup_sessions - 1
     cagr = np.where(equity > 0.0, equity ** (252.0 / invested) - 1.0, np.nan)
     status = STATUS_COMPUTED if bool(np.all(np.isfinite(cagr))) else STATUS_UNCOMPUTABLE
     return V2BootstrapResult(

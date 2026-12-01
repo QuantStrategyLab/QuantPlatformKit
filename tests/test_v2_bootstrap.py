@@ -152,6 +152,43 @@ def test_short_post_warmup_window_is_accepted() -> None:
     assert result.cagr.shape == (1, 1)
 
 
+def test_cagr_counts_only_sessions_that_earn_returns() -> None:
+    returns = {symbol: [0.001] * 254 for symbol in SYMBOLS}
+    indices = np.tile(np.arange(254), (1, 1))
+    result = simulate_v2_portfolio(
+        returns,
+        indices,
+        lambdas=(1.0,),
+        bucket_b_weight=0.0,
+        warmup_sessions=252,
+        seed=1,
+        block_length=63,
+        cost_bps=0.0,
+        policy=V2RegimePolicy(),
+    )
+    # The target is installed after session 252 and earns only session 253.
+    assert result.cagr[0, 0] == pytest.approx(1.001**252 - 1.0, rel=1e-12)
+
+
+def test_summary_labels_the_requested_quantile() -> None:
+    returns = {symbol: [0.001] * 300 for symbol in SYMBOLS}
+    indices = np.tile(np.arange(300), (2, 1))
+    result = simulate_v2_portfolio(
+        returns,
+        indices,
+        lambdas=(0.5,),
+        bucket_b_weight=0.0,
+        warmup_sessions=252,
+        seed=1,
+        block_length=63,
+        cost_bps=0.0,
+        policy=V2RegimePolicy(),
+    )
+    summary = result.summary(quantile=0.50)
+    assert "p50_abs_max_drawdown" in summary
+    assert "p80_abs_max_drawdown" not in summary
+
+
 def test_all_defensive_branch_holds_eighty_cash_twenty_gold() -> None:
     length = 420
     panel = _single_path_panel(length)
