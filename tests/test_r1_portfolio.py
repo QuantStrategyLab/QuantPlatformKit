@@ -99,6 +99,17 @@ def test_year_end_tax_is_funded_by_selling_assets() -> None:
     assert taxed[-1] == pytest.approx(1500.0)
 
 
+def test_dividend_withholding_cannot_overdraw_cash() -> None:
+    opens = np.array([[10.0, 10.0], [10.0, 10.0], [10.0, 10.0]])
+    closes = opens.copy()
+    equity = simulate_whole_share_portfolio(
+        opens, closes, {}, initial_weights=(1.0, 0.0), symbols=SYMBOLS, notional=1000.0, cost_bps=0.0,
+        tax=R1TaxPreset({"AAA": 1.0, "BBB": 0.0}, withholding=1.0),
+    )
+    assert np.all(equity > 0.0)
+    assert equity[-1] < 1000.0
+
+
 def test_summary_reports_drawdown_and_cagr() -> None:
     summary = summarize_equity([100.0, 50.0, 100.0])
     assert summary["maxdd"] == pytest.approx(-0.5)

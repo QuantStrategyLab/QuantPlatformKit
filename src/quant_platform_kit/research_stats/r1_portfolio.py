@@ -84,6 +84,26 @@ def _tax_arrays(tax: R1TaxPreset | None, symbols: Sequence[str]) -> tuple[np.nda
     return yields, float(tax.withholding), float(tax.capital_gains)
 
 
+def _fund_cash(cash: float, shares: np.ndarray, prices: np.ndarray, need: float, cost: float) -> tuple[float, np.ndarray]:
+    """Sell shares at ``prices`` until ``cash`` covers ``need``; never borrow."""
+    if need <= cash + 1e-12:
+        return cash, shares
+    market = shares * prices
+    total = float(market.sum())
+    if total <= 0.0:
+        raise ResearchInputError("no assets available to fund the cash charge")
+    scale = min(1.0, (need - cash) / (total * (1.0 - cost)))
+    sell = np.floor(shares * scale)
+    proceeds = float((sell * prices).sum())
+    cash += proceeds - proceeds * cost
+    shares = shares - sell
+    while need > cash + 1e-6 and shares.sum() > 0:
+        largest = int(np.argmax(shares * prices))
+        shares[largest] -= 1
+        cash += prices[largest] * (1.0 - cost)
+    return cash, shares
+
+
 def simulate_whole_share_portfolio(
     open_px: object,
     close_px: object,
@@ -147,26 +167,15 @@ def simulate_whole_share_portfolio(
             shares = desired
         if yields.any():
             dividend = float((shares * closes[pos] * yields).sum())
-            cash -= withholding * dividend
+            due = withholding * dividend
+            cash, shares = _fund_cash(cash, shares, closes[pos], due, cost)
+            cash -= due
             dividend_net += dividend * (1.0 - withholding)
         nav = cash + float((shares * closes[pos]).sum())
         if pos in year_ends and capital_gains > 0.0:
             taxable = max(0.0, nav - year_start - dividend_net)
             charge = capital_gains * taxable
-            if charge > cash:
-                market = shares * closes[pos]
-                total = float(market.sum())
-                if total <= 0.0:
-                    raise ResearchInputError("no assets available to fund the tax charge")
-                scale = min(1.0, (charge - cash) / (total * (1.0 - cost)))
-                sell = np.floor(shares * scale)
-                proceeds = float((sell * closes[pos]).sum())
-                cash += proceeds - proceeds * cost
-                shares -= sell
-                while charge > cash + 1e-6 and shares.sum() > 0:
-                    largest = int(np.argmax(shares * closes[pos]))
-                    shares[largest] -= 1
-                    cash += closes[pos][largest] * (1.0 - cost)
+            cash, shares = _fund_cash(cash, shares, closes[pos], charge, cost)
             cash -= charge
             nav = cash + float((shares * closes[pos]).sum())
             year_start = nav
