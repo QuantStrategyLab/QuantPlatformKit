@@ -155,6 +155,10 @@ from quant_platform_kit.common.runtime_target import (
     RuntimeExecutionEnvironment,
     resolve_runtime_execution_environment,
 )
+from quant_platform_kit.common.session_guarded_execution_port import (
+    SessionGuardedExecutionPort,
+    SessionGuardRejected,
+)
 from quant_platform_kit.common.strategy_release import (
     RUNTIME_LOADED_RECEIPT_SCHEMA_VERSION,
     build_runtime_loaded_receipt,
@@ -232,6 +236,8 @@ __all__ = [
     "STAGE_PARTIAL_SUBMITTED",
     "STAGE_RECONCILED",
     "STAGE_SUBMITTED",
+    "SessionGuardedExecutionPort",
+    "SessionGuardRejected",
     "TERMINAL_EXECUTION_COMMAND_STATES",
     "accumulate_execution_fills",
     "attach_execution_receipt",
