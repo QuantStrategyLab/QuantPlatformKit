@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -43,6 +44,7 @@ def submit_order(
     submitted_price: float | None = None,
     allow_fractional_shares: bool = False,
     quantity_step: float = 1.0,
+    pre_place_check: Callable[[], Any] | None = None,
 ) -> ExecutionReport:
     from longport.openapi import OrderSide, OrderType, TimeInForceType
 
@@ -107,6 +109,9 @@ def submit_order(
     if submitted_price is not None:
         kwargs["submitted_price"] = Decimal(str(submitted_price))
 
+    # Last step before the broker write (see schwab/execution.py).
+    if pre_place_check is not None:
+        pre_place_check()
     response = t_ctx.submit_order(
         symbol,
         order_type,

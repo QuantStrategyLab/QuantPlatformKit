@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from quant_platform_kit.common.order_status import normalize_order_status_payload
@@ -36,7 +37,13 @@ def build_equity_dollar_buy_market_order(symbol: str, notional_usd: float) -> di
     }
 
 
-def submit_equity_order(api_client: Any, account_hash: str, order_intent: OrderIntent) -> ExecutionReport:
+def submit_equity_order(
+    api_client: Any,
+    account_hash: str,
+    order_intent: OrderIntent,
+    *,
+    pre_place_check: Callable[[], Any] | None = None,
+) -> ExecutionReport:
     side = order_intent.side.lower()
     order_type = order_intent.order_type.lower()
     metadata = dict(getattr(order_intent, "metadata", {}) or {})
@@ -64,6 +71,10 @@ def submit_equity_order(api_client: Any, account_hash: str, order_intent: OrderI
                 f"Unsupported Schwab order intent: side={order_intent.side!r}, order_type={order_intent.order_type!r}"
             )
 
+    # Last step before the broker write: order construction above may take time,
+    # so a session check taken earlier cannot authorize this call.
+    if pre_place_check is not None:
+        pre_place_check()
     response = api_client.place_order(account_hash, order)
     if response.status_code in (200, 201):
         location = response.headers.get("Location", "")
