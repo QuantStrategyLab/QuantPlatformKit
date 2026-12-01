@@ -93,6 +93,65 @@ def test_vectorised_target_weights_match_v2_regime() -> None:
         assert weights[0, 0, i] == pytest.approx(portfolio.target_weights.get(symbol, 0.0), abs=1e-12)
 
 
+def test_momentum_tie_break_matches_the_reference_composer() -> None:
+    length = 400
+    panel = {symbol: [0.001] * length for symbol in SYMBOLS}
+    panel["SHY"] = [0.0001] * length
+    matrices = np.stack([np.asarray(panel[s]) for s in SYMBOLS], axis=1)[None, :, :]
+    log_cum = np.cumsum(np.log1p(matrices), axis=1)
+    closes = np.exp(log_cum)
+    t = 330
+    weights, risk_on = _target_weights(
+        np,
+        log_cum=log_cum,
+        closes=closes,
+        t=t,
+        symbols=SYMBOLS,
+        policy=V2RegimePolicy(),
+        prior_risk_on=np.zeros(1, dtype=bool),
+        cadence=21,
+        bucket_b_symbol="SCHD",
+        bucket_b_weight=0.30,
+        lambdas=np.asarray([1.0]),
+    )
+    monthly = {}
+    for symbol in SYMBOLS:
+        series = matrices[0, : t + 1, SYMBOLS.index(symbol)]
+        monthly[symbol] = [
+            float(np.prod(1.0 + series[-k * 21 : -((k - 1) * 21) or None]) - 1.0) for k in range(12, 0, -1)
+        ]
+    bucket_a = compute_v2_bucket_a_target_weights(
+        monthly_total_returns=monthly,
+        spy_daily_closes=closes[0, : t + 1, SYMBOLS.index("SPY")].tolist(),
+        prior_regime_risk_on=False,
+    )
+    assert bucket_a.is_valid
+    # Equal scores must resolve by symbol, as in v2_regime._score_bucket_a.
+    assert set(bucket_a.selected_slots) == {"GLD", "IEF"}
+    portfolio = compute_v2_portfolio_target_weights(bucket_a=bucket_a, bucket_b_symbol="SCHD", bucket_b_weight=0.30)
+    assert bool(risk_on[0]) == bucket_a.regime_risk_on
+    for i, symbol in enumerate(SYMBOLS):
+        assert weights[0, 0, i] == pytest.approx(portfolio.target_weights.get(symbol, 0.0), abs=1e-12)
+
+
+def test_short_post_warmup_window_is_accepted() -> None:
+    returns = {symbol: [0.001] * 280 for symbol in SYMBOLS}
+    returns["SHY"] = [0.0001] * 280
+    indices = np.tile(np.arange(280), (1, 1))
+    result = simulate_v2_portfolio(
+        returns,
+        indices,
+        lambdas=(0.5,),
+        bucket_b_weight=0.30,
+        warmup_sessions=252,
+        seed=1,
+        block_length=63,
+        policy=V2RegimePolicy(),
+    )
+    assert result.status == "COMPUTED"
+    assert result.cagr.shape == (1, 1)
+
+
 def test_all_defensive_branch_holds_eighty_cash_twenty_gold() -> None:
     length = 420
     panel = _single_path_panel(length)

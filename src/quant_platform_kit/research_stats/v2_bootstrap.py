@@ -7,6 +7,13 @@ path at a fixed ``21``-session cadence with a ``t+1`` fill convention and a
 one-way cost, using the constants and fail-closed semantics of
 :mod:`quant_platform_kit.risk.v2_regime`.
 
+The resampled panel carries daily closes, not opens. A target computed from
+close ``t`` therefore earns the next session's close-to-close return, with the
+prior close standing in for the open. This is the documented approximation of
+the continuous engine's ``t+1 Open`` fill; attributing the overnight gap to
+the new weights is the residual modelling error, and it is why these curves are
+calibration evidence rather than an execution replay.
+
 The per-path weight math is vectorised for speed. The module deliberately does
 not import ``quant_platform_kit.risk.v2_regime``: ``research_stats`` is kept
 free of intra-package imports by ``tests/test_research_stats_import_boundary``.
@@ -185,7 +192,9 @@ def _target_weights(
     if cash_six is None:
         raise ResearchInputError("insufficient warmup for the six-month cash gate")
 
-    order = np.argsort(-scores, axis=1, kind="stable")
+    # Match _score_bucket_a: descending score, then ascending symbol.
+    pool_symbols = np.broadcast_to(np.asarray(pool), scores.shape)
+    order = np.lexsort((pool_symbols, -scores), axis=1)
     selected = order[:, : policy.momentum_slots]
     defensive = np.stack([six_month[pool[j]] < cash_six for j in range(len(pool))], axis=1)
     selected_defensive = np.take_along_axis(defensive, selected, axis=1)
@@ -297,8 +306,12 @@ def simulate_v2_portfolio(
         raise ResearchInputError("bucket_b_weight must lie in [0, 1)")
 
     paths, sessions, _ = matrices.shape
-    if sessions <= warmup_sessions + max(cfg.momentum_lookbacks) * cadence:
-        raise ResearchInputError("path_sessions is too short for the warmup and lookbacks")
+    if warmup_sessions < max(cfg.momentum_lookbacks) * cadence:
+        raise ResearchInputError("warmup_sessions is too short for the momentum lookbacks")
+    if warmup_sessions < cfg.sma_window:
+        raise ResearchInputError("warmup_sessions is too short for the SMA window")
+    if sessions <= warmup_sessions:
+        raise ResearchInputError("path_sessions must exceed warmup_sessions")
     log_cum = np.cumsum(np.log1p(matrices), axis=1)
     closes = np.exp(log_cum)
     cost = float(cost_bps) / 10_000.0
