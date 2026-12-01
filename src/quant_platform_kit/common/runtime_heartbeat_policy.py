@@ -264,25 +264,7 @@ def _normalize_target(
         _first_value(sources, ("market", "MARKET"))
         or _suffix_value(sources, "_MARKET")
     ).upper()
-    market = explicit_market
-    if not market:
-        market = _TIMEZONE_MARKETS.get(target_market_timezone, "")
-    if not market:
-        market = _TIMEZONE_MARKETS.get(str(scheduler.get("timezone") or "").strip(), "")
-    if not market:
-        platform_id = _first_value(sources, ("platform_id",)).lower()
-        market = _PLATFORM_MARKETS.get(platform_id, "")
-    if not market and account_scope.upper() in {"US", "HK", "CN"}:
-        market = account_scope.upper()
-    if not market and use_global_market_fallback:
-        global_market = str(environ.get("RUNTIME_HEARTBEAT_MARKET") or "").strip().upper()
-        if global_market:
-            market = global_market
-    if not market:
-        # Preserve an explicitly declared, as-yet-unresolved market so the due
-        # evaluator can report ``calendar_unresolved`` instead of treating the
-        # target as a pure cron target.
-        market = explicit_market
+    platform_id = _first_value(sources, ("platform_id",)).lower()
     target_market_calendar = (
         _first_value(sources, ("market_calendar", "MARKET_CALENDAR"))
         or _suffix_value(sources, "_MARKET_CALENDAR")
@@ -291,6 +273,42 @@ def _normalize_target(
         str(environ.get("RUNTIME_HEARTBEAT_MARKET_CALENDAR") or "").strip()
         or _suffix_value([environ], "_MARKET_CALENDAR")
     )
+    global_market = (
+        str(environ.get("RUNTIME_HEARTBEAT_MARKET") or "").strip().upper()
+        if use_global_market_fallback
+        else ""
+    )
+    # Record whether the target actually declares market context, before any
+    # scheduler-timezone or market-default inference below.  Cron-only targets
+    # must keep pure cron semantics even though normalization fills
+    # ``market_timezone`` (and possibly ``market``/``market_calendar``).
+    market_declared = bool(
+        explicit_market
+        or target_market_timezone
+        or target_market_calendar
+        or platform_id
+        or account_scope
+        or (
+            use_global_market_fallback
+            and (global_market_timezone or global_market_calendar or global_market)
+        )
+    )
+    market = explicit_market
+    if not market:
+        market = _TIMEZONE_MARKETS.get(target_market_timezone, "")
+    if not market:
+        market = _TIMEZONE_MARKETS.get(str(scheduler.get("timezone") or "").strip(), "")
+    if not market:
+        market = _PLATFORM_MARKETS.get(platform_id, "")
+    if not market and account_scope.upper() in {"US", "HK", "CN"}:
+        market = account_scope.upper()
+    if not market and global_market:
+        market = global_market
+    if not market:
+        # Preserve an explicitly declared, as-yet-unresolved market so the due
+        # evaluator can report ``calendar_unresolved`` instead of treating the
+        # target as a pure cron target.
+        market = explicit_market
     default_calendar, default_timezone = _MARKET_DEFAULTS.get(market, ("", ""))
     market_calendar = (
         target_market_calendar
@@ -318,6 +336,7 @@ def _normalize_target(
         "market": market,
         "market_calendar": market_calendar,
         "market_timezone": market_timezone,
+        "market_declared": market_declared,
     }
     setting_sources = [
         runtime_target,
@@ -332,6 +351,8 @@ def _normalize_target(
     )
     if require_open_session is not None and str(require_open_session).strip():
         target["require_open_session"] = _enabled(require_open_session, default=False)
+        if target["require_open_session"]:
+            target["market_declared"] = True
     session_close_grace_minutes = _first_setting(
         setting_sources,
         ("session_close_grace_minutes", "SESSION_CLOSE_GRACE_MINUTES"),
@@ -775,13 +796,23 @@ def _resolve_target_market_context(
             "ACCOUNT_REGION",
         ),
     )
-    declared = bool(
-        explicit_market
-        or market_calendar
-        or market_timezone
-        or platform_id
-        or account_scope
-    )
+    declared_override = target.get("market_declared")
+    if declared_override is None:
+        declared = bool(
+            explicit_market
+            or market_calendar
+            or market_timezone
+            or platform_id
+            or account_scope
+        )
+    else:
+        declared = _enabled(declared_override, default=False)
+    if not declared:
+        # A target normalized from cron-only configuration carries the
+        # scheduler-timezone fallback in ``market_timezone`` (and may carry an
+        # inferred ``market``/``market_calendar``); none of that is a market
+        # declaration, so keep pure cron semantics.
+        return "", market_timezone or scheduler_timezone or "UTC", False
     market = explicit_market
     if not market:
         market = _TIMEZONE_MARKETS.get(market_timezone, "")

@@ -15,9 +15,7 @@ from quant_platform_kit.common.runtime_heartbeat_policy import (
     evaluate_due_targets,
     filter_due_targets,
     load_runtime_targets,
-    match_payload_target,
     runtime_target_configuration_present,
-    target_key,
     target_latest_due_at,
 )
 
@@ -822,6 +820,80 @@ def test_market_aware_false_keeps_pure_cron_semantics() -> None:
     assert target_latest_due_at(due[0]) == dt.datetime(
         2026, 11, 28, 20, 45, tzinfo=dt.timezone.utc
     )
+
+
+def test_cron_only_utc_target_keeps_pure_cron_semantics_on_weekend() -> None:
+    target = _load_single(
+        {
+            "service": "cron-only-utc",
+            "runtime_target": {
+                "service_name": "cron-only-utc",
+                "strategy_profile": "cron-only-utc",
+                "scheduler": {
+                    "timezone": "UTC",
+                    "main_time": "0 12 * * 1-5",
+                },
+            },
+        }
+    )
+    assert target["market"] == ""
+    assert target["market_calendar"] == ""
+    assert target["market_declared"] is False
+
+    saturday = dt.date(2026, 11, 28)
+    saturday_evaluation = evaluate_due_targets(
+        [target],
+        since=dt.datetime.combine(saturday, dt.time(0, 0), tzinfo=dt.timezone.utc),
+        now=dt.datetime.combine(saturday, dt.time(23, 0), tzinfo=dt.timezone.utc),
+        warning_logger=lambda _message: None,
+    )[0]
+    assert saturday_evaluation.due is False
+    assert saturday_evaluation.evaluated is True
+    assert saturday_evaluation.reason is None
+
+    monday = dt.date(2026, 11, 30)
+    monday_evaluation = evaluate_due_targets(
+        [target],
+        since=dt.datetime.combine(monday, dt.time(0, 0), tzinfo=dt.timezone.utc),
+        now=dt.datetime.combine(monday, dt.time(23, 0), tzinfo=dt.timezone.utc),
+        warning_logger=lambda _message: None,
+    )[0]
+    assert monday_evaluation.due is True
+    assert monday_evaluation.evaluated is True
+    assert monday_evaluation.reason is None
+    assert monday_evaluation.latest_due_at == dt.datetime(
+        2026, 11, 30, 12, 0, tzinfo=dt.timezone.utc
+    )
+
+
+def test_cron_only_inferred_market_is_not_a_market_declaration() -> None:
+    target = _load_single(
+        {
+            "service": "cron-only-new-york",
+            "runtime_target": {
+                "service_name": "cron-only-new-york",
+                "strategy_profile": "cron-only-new-york",
+                "scheduler": {
+                    "timezone": "America/New_York",
+                    "main_time": "0 12 * * 1-5",
+                },
+            },
+        }
+    )
+    # Normalization still exposes the inferred market, but it was not declared.
+    assert target["market"] == "US"
+    assert target["market_declared"] is False
+
+    saturday = dt.date(2026, 11, 28)
+    evaluation = evaluate_due_targets(
+        [target],
+        since=dt.datetime.combine(saturday, dt.time(0, 0), tzinfo=dt.timezone.utc),
+        now=dt.datetime.combine(saturday, dt.time(23, 0), tzinfo=dt.timezone.utc),
+        warning_logger=lambda _message: None,
+    )[0]
+    assert evaluation.due is False
+    assert evaluation.evaluated is True
+    assert evaluation.reason is None
 
 
 def test_require_open_session_is_opt_in_with_after_close_reason_and_grace() -> None:
