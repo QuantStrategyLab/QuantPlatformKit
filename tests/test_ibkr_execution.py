@@ -261,8 +261,8 @@ class _FakeSchedule:
         self.empty = row is None
 
     @property
-    def iloc(self):
-        return () if self._row is None else (self._row,)
+    def iloc(self) -> list[dict[str, datetime]]:
+        return [] if self._row is None else [self._row]
 
 
 class _FakeCalendar:

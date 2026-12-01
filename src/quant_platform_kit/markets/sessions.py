@@ -413,10 +413,11 @@ def _optional_schedule_datetime(row: object, column: str) -> datetime | None:
     value = getter(column) if callable(getter) else None
     if value is None:
         return None
-    # pandas represents an absent schedule cell as NaT, which compares unequal
-    # to itself just like NaN.  Treat it as "no break" instead of failing the
-    # whole calendar lookup.
-    if value != value:
+    # pandas represents an absent schedule cell as NaT.  Treat it as "no
+    # break" instead of failing the whole calendar lookup.
+    import pandas as pd
+
+    if pd.isna(value):
         return None
     return _as_market_datetime(value)
 
