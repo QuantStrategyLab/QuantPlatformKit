@@ -22,9 +22,20 @@ import hashlib
 import math
 from pathlib import Path
 import re
+from types import MappingProxyType
 from typing import Any
 
 from quant_platform_kit.common.jsonio import canonical_json_bytes, strict_json_loads
+from quant_platform_kit.risk.capital_scaling import (
+    BLOCK_LENGTHS,
+    BUCKET_D_MAX_WEIGHT,
+    BUCKET_D_MIN_NAV_USD,
+    BUCKET_D_MIN_WEIGHT,
+    LAMBDA_STEPS,
+    TIER2_MIN_NAV_USD,
+    CapitalScalingConfig,
+    RiskCurve,
+)
 from quant_platform_kit.risk.v2_regime import (
     V2BucketATarget,
     V2PortfolioTarget,
@@ -156,6 +167,291 @@ def _build_policy(spec: Mapping[str, Any]) -> tuple[V2RegimePolicy, str, float]:
     return policy, bucket_b_symbol, bucket_b_weight
 
 
+_V2_RISK_TIERS = ("CAPITAL_PRESERVATION", "BALANCED_COMPOUNDING", "GROWTH_COMPOUNDING")
+_EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
+    "CAPITAL_PRESERVATION": Decimal("0.15"),
+    "BALANCED_COMPOUNDING": Decimal("0.30"),
+    "GROWTH_COMPOUNDING": Decimal("0.50"),
+}
+_SMOOTHING_MODES = frozenset({"net_deposits", "mean_63_sessions"})
+_BLOCK_KEY_SET = frozenset(str(b) for b in BLOCK_LENGTHS)
+_EXPECTED_RECHECK_TRIGGERS = frozenset(
+    {"d_changed", "lambda_eff_changed", "dd_eff_current_changed", "quarterly_review"}
+)
+_EXPECTED_TAX_KEYS = frozenset({"default_enabled", "schema_fields", "presets"})
+_EXPECTED_TAX_SCHEMA_FIELDS = (
+    "enabled",
+    "residency",
+    "overrides",
+    "base_currency",
+    "dividend_withholding_rate",
+    "home_dividend_tax_rate",
+    "home_capital_gains_tax_rate",
+    "foreign_tax_credit",
+    "capital_gains_realization",
+    "estate_tax_situs_threshold_usd",
+    "estate_tax_alert_ratio",
+)
+_EXPECTED_TAX_PRESETS: dict[str, dict[str, Any]] = {
+    "NONE": {
+        "dividend_withholding_rate": 0.3,
+        "home_dividend_tax_rate": 0.0,
+        "home_capital_gains_tax_rate": 0.0,
+        "foreign_tax_credit": False,
+        "capital_gains_realization": "none",
+        "estate_tax_situs_threshold_usd": None,
+        "estate_tax_alert_ratio": None,
+    },
+    "CN": {
+        "dividend_withholding_rate": 0.1,
+        "home_dividend_tax_rate": 0.2,
+        "home_capital_gains_tax_rate": 0.2,
+        "foreign_tax_credit": True,
+        "capital_gains_realization": "annual_realized",
+        "estate_tax_situs_threshold_usd": 60000,
+        "estate_tax_alert_ratio": 0.8,
+    },
+}
+_EXPECTED_ACTION_ROWS: dict[str, dict[str, Any]] = {
+    "one_third": {
+        "numerator": 1,
+        "denominator": 3,
+        "action": "YELLOW",
+        "auto_liquidate": False,
+        "sticky_hold": False,
+        "recovery": "auto_below_one_third_daily_check_lambda_bidirectional_next_rebalance",
+    },
+    "two_thirds": {
+        "numerator": 2,
+        "denominator": 3,
+        "action": "PAUSE_NEW_MONEY",
+        "auto_liquidate": False,
+        "sticky_hold": False,
+        "new_money_destination": "SHY",
+    },
+    "full": {
+        "numerator": 3,
+        "denominator": 3,
+        "action": "NO_NEW_RISK",
+        "auto_liquidate": False,
+        "sticky_hold": True,
+        "recovery": "owner_confirmed_with_feasible_budget_and_dd_below_dd_act",
+    },
+}
+_LEGACY_DRAFT_VERSIONS = frozenset({"v2-s0-draft-2026-11-30"})
+
+
+def _require_exact_equal(actual: object, expected: object, field_name: str) -> None:
+    if type(actual) is bool or type(expected) is bool:
+        if actual is not expected:
+            raise V2PolicySpecError(f"{field_name} must be {expected!r}")
+        return
+    if actual != expected:
+        raise V2PolicySpecError(f"{field_name} must be {expected!r}")
+
+
+def _parse_lambda_curve(spec: Mapping[str, Any]) -> RiskCurve:
+    section = _require_mapping(spec.get("lambda_curve"), "lambda_curve")
+    _require_exact_equal(section.get("sign_convention"), "positive_magnitude", "lambda_curve.sign_convention")
+    if _require_int(section.get("grid_steps"), "lambda_curve.grid_steps") != LAMBDA_STEPS:
+        raise V2PolicySpecError(f"lambda_curve.grid_steps must be {LAMBDA_STEPS}")
+    if Decimal(str(_require_finite(section.get("grid_step"), "lambda_curve.grid_step"))) != Decimal("0.05"):
+        raise V2PolicySpecError("lambda_curve.grid_step must be 0.05")
+    raw_blocks = _require_mapping(section.get("p80_by_block"), "lambda_curve.p80_by_block")
+    if set(raw_blocks.keys()) != _BLOCK_KEY_SET:
+        raise V2PolicySpecError(f"lambda_curve.p80_by_block keys must be exactly {sorted(_BLOCK_KEY_SET)}")
+    p80_by_block: dict[int, tuple[float, ...]] = {}
+    for block in BLOCK_LENGTHS:
+        raw_vals = _require_sequence(raw_blocks.get(str(block)), f"lambda_curve.p80_by_block.{block}")
+        p80_by_block[block] = tuple(
+            _require_finite(val, f"lambda_curve.p80_by_block.{block}[{idx}]")
+            for idx, val in enumerate(raw_vals)
+        )
+    try:
+        return RiskCurve(p80_by_block)
+    except ValueError as exc:
+        raise V2PolicySpecError(f"invalid lambda_curve: {exc}") from exc
+
+
+def _validate_scaling_invariants(scaling: Mapping[str, Any]) -> tuple[float, float, float]:
+    mode = scaling.get("smoothing_mode")
+    if not isinstance(mode, str) or mode not in _SMOOTHING_MODES:
+        raise V2PolicySpecError(f"capital_scaling.smoothing_mode must be one of {sorted(_SMOOTHING_MODES)}")
+    allowed_modes = _require_sequence(scaling.get("allowed_smoothing_modes"), "capital_scaling.allowed_smoothing_modes")
+    if not all(isinstance(m, str) for m in allowed_modes) or set(allowed_modes) != _SMOOTHING_MODES:
+        raise V2PolicySpecError("capital_scaling.allowed_smoothing_modes must match supported modes")
+    if Decimal(str(_require_finite(scaling.get("lambda_grid_step"), "capital_scaling.lambda_grid_step"))) != Decimal("0.05"):
+        raise V2PolicySpecError("capital_scaling.lambda_grid_step must be 0.05")
+    if _require_int(scaling.get("deadband_grid_steps"), "capital_scaling.deadband_grid_steps") != 1:
+        raise V2PolicySpecError("capital_scaling.deadband_grid_steps must be 1")
+    _require_exact_equal(scaling.get("drawdown_sign_convention"), "positive_magnitude", "capital_scaling.drawdown_sign_convention")
+    _require_exact_equal(
+        scaling.get("ratchet_rule"),
+        "min_prev_dd_act_dd_lock_dd_eff_current_reset_new_hwm",
+        "capital_scaling.ratchet_rule",
+    )
+    _require_exact_equal(scaling.get("infeasible_curve_action"), "NO_NEW_RISK", "capital_scaling.infeasible_curve_action")
+    _require_exact_equal(
+        scaling.get("drawdown_lambda_direction"),
+        "non_increasing_at_or_above_one_third",
+        "capital_scaling.drawdown_lambda_direction",
+    )
+    card_fields = _require_sequence(scaling.get("decision_card_budget_fields"), "capital_scaling.decision_card_budget_fields")
+    if list(card_fields) != ["nav_x_dd_eff_current", "nav_x_dd_act"]:
+        raise V2PolicySpecError("capital_scaling.decision_card_budget_fields must include both budget fields")
+
+    nav_ref = _require_finite(scaling.get("nav_ref_usd"), "capital_scaling.nav_ref_usd")
+    k_val = _require_finite(scaling.get("k"), "capital_scaling.k")
+    f_min = _require_finite(scaling.get("f_min"), "capital_scaling.f_min")
+    if nav_ref <= 0.0 or k_val < 0.0 or not (0.0 < f_min <= 1.0):
+        raise V2PolicySpecError("capital_scaling requires nav_ref_usd > 0, k >= 0, and 0 < f_min <= 1")
+    return nav_ref, k_val, f_min
+
+
+def _validate_gates_and_bucket_d(scaling: Mapping[str, Any]) -> None:
+    gates = _require_mapping(scaling.get("discrete_gates"), "capital_scaling.discrete_gates")
+    if _require_finite(gates.get("tier2_min_nav_usd"), "discrete_gates.tier2_min_nav_usd") != TIER2_MIN_NAV_USD:
+        raise V2PolicySpecError("discrete_gates.tier2_min_nav_usd must match TIER2_MIN_NAV_USD")
+    if _require_finite(gates.get("bucket_d_min_nav_usd"), "discrete_gates.bucket_d_min_nav_usd") != BUCKET_D_MIN_NAV_USD:
+        raise V2PolicySpecError("discrete_gates.bucket_d_min_nav_usd must match BUCKET_D_MIN_NAV_USD")
+    if Decimal(str(_require_finite(gates.get("exit_hysteresis_ratio"), "discrete_gates.exit_hysteresis_ratio"))) != Decimal("0.9"):
+        raise V2PolicySpecError("discrete_gates.exit_hysteresis_ratio must be 0.9")
+    _require_exact_equal(gates.get("evaluation_cadence"), "quarterly_review", "discrete_gates.evaluation_cadence")
+    _require_exact_equal(gates.get("nav_basis"), "current_layer1_investable_nav", "discrete_gates.nav_basis")
+
+    d_limits = _require_mapping(scaling.get("bucket_d_limits"), "capital_scaling.bucket_d_limits")
+    if Decimal(str(_require_finite(d_limits.get("min_weight"), "bucket_d_limits.min_weight"))) != Decimal(str(BUCKET_D_MIN_WEIGHT)):
+        raise V2PolicySpecError("bucket_d_limits.min_weight must match BUCKET_D_MIN_WEIGHT")
+    if Decimal(str(_require_finite(d_limits.get("max_weight"), "bucket_d_limits.max_weight"))) != Decimal(str(BUCKET_D_MAX_WEIGHT)):
+        raise V2PolicySpecError("bucket_d_limits.max_weight must match BUCKET_D_MAX_WEIGHT")
+    triggers = _require_sequence(d_limits.get("recheck_triggers"), "bucket_d_limits.recheck_triggers")
+    if not all(isinstance(t, str) for t in triggers) or set(triggers) != _EXPECTED_RECHECK_TRIGGERS:
+        raise V2PolicySpecError("bucket_d_limits.recheck_triggers must include all four required triggers")
+    _require_exact_equal(d_limits.get("failure_action"), "FREEZE_D_NO_NEW_RISK", "bucket_d_limits.failure_action")
+
+
+def _validate_risk_tiers_and_scaling(
+    spec: Mapping[str, Any], curve: RiskCurve
+) -> dict[str, CapitalScalingConfig]:
+    tiers = _require_mapping(spec.get("risk_tiers"), "risk_tiers")
+    if set(tiers.keys()) != set(_V2_RISK_TIERS):
+        raise V2PolicySpecError(f"risk_tiers keys must be exactly {list(_V2_RISK_TIERS)}")
+    scaling = _require_mapping(spec.get("capital_scaling"), "capital_scaling")
+    nav_ref, k_val, f_min = _validate_scaling_invariants(scaling)
+    _validate_gates_and_bucket_d(scaling)
+
+    configs: dict[str, CapitalScalingConfig] = {}
+    for tier_name in _V2_RISK_TIERS:
+        tier = _require_mapping(tiers.get(tier_name), f"risk_tiers.{tier_name}")
+        dd_budget = _require_finite(tier.get("dd_budget"), f"risk_tiers.{tier_name}.dd_budget")
+        if Decimal(str(dd_budget)) != _EXPECTED_TIER_DD_BUDGETS[tier_name]:
+            raise V2PolicySpecError(
+                f"risk_tiers.{tier_name}.dd_budget must be {_EXPECTED_TIER_DD_BUDGETS[tier_name]}"
+            )
+        lambda_ref = _require_finite(tier.get("lambda_ref"), f"risk_tiers.{tier_name}.lambda_ref")
+        selected = curve.select(dd_budget)
+        if selected is None or Decimal(str(lambda_ref)) != Decimal(selected) / Decimal(LAMBDA_STEPS):
+            raise V2PolicySpecError(f"risk_tiers.{tier_name}.lambda_ref does not match lambda_curve.select(dd_budget)")
+        try:
+            configs[tier_name] = CapitalScalingConfig(dd_budget=dd_budget, nav_ref=nav_ref, k=k_val, f_min=f_min)
+        except ValueError as exc:
+            raise V2PolicySpecError(f"invalid capital_scaling for {tier_name}: {exc}") from exc
+    return configs
+
+
+def _validate_action_table_and_representability(spec: Mapping[str, Any], bucket_b_symbol: str) -> None:
+    actions = _require_mapping(spec.get("drawdown_action_table"), "drawdown_action_table")
+    if set(actions.keys()) != set(_EXPECTED_ACTION_ROWS):
+        raise V2PolicySpecError("drawdown_action_table must define one_third, two_thirds, and full")
+    for row_key, expected_row in _EXPECTED_ACTION_ROWS.items():
+        entry = _require_mapping(actions.get(row_key), f"drawdown_action_table.{row_key}")
+        if set(entry.keys()) != set(expected_row.keys()):
+            raise V2PolicySpecError(f"drawdown_action_table.{row_key} fields mismatch")
+        for field_k, expected_v in expected_row.items():
+            _require_exact_equal(entry.get(field_k), expected_v, f"drawdown_action_table.{row_key}.{field_k}")
+
+    rep = _require_mapping(spec.get("whole_share_representability"), "whole_share_representability")
+    _require_exact_equal(rep.get("metric"), "sum_abs_weight_deviation", "whole_share_representability.metric")
+    if Decimal(str(_require_finite(rep.get("max_deviation_pct_points"), "whole_share_representability.max_deviation_pct_points"))) != Decimal("10.0"):
+        raise V2PolicySpecError("whole_share_representability.max_deviation_pct_points must be 10.0")
+    fb = _require_mapping(rep.get("simplified_fallback"), "whole_share_representability.simplified_fallback")
+    _require_exact_equal(fb.get("mode"), "core_two_sleeve_plus_cash", "simplified_fallback.mode")
+    _require_exact_equal(fb.get("bucket_a_proxy"), "QLD_OR_SHY_BY_REGIME", "simplified_fallback.bucket_a_proxy")
+    _require_exact_equal(fb.get("bucket_b_symbol"), bucket_b_symbol, "simplified_fallback.bucket_b_symbol")
+    _require_exact_equal(fb.get("cash_proxy"), "SHY", "simplified_fallback.cash_proxy")
+    _require_exact_equal(fb.get("emit_console_notice"), True, "simplified_fallback.emit_console_notice")
+
+
+def _validate_tax_and_admission(spec: Mapping[str, Any]) -> None:
+    tax = _require_mapping(spec.get("tax_config"), "tax_config")
+    if set(tax.keys()) != _EXPECTED_TAX_KEYS:
+        raise V2PolicySpecError("public tax_config must contain only default_enabled, schema_fields, and presets")
+    _require_exact_equal(tax.get("default_enabled"), False, "tax_config.default_enabled")
+    fields = _require_sequence(tax.get("schema_fields"), "tax_config.schema_fields")
+    if tuple(fields) != _EXPECTED_TAX_SCHEMA_FIELDS:
+        raise V2PolicySpecError("tax_config.schema_fields does not match public schema")
+    presets = _require_mapping(tax.get("presets"), "tax_config.presets")
+    if set(presets.keys()) != set(_EXPECTED_TAX_PRESETS):
+        raise V2PolicySpecError("tax_config.presets must define NONE and CN")
+    for preset_name, expected_preset in _EXPECTED_TAX_PRESETS.items():
+        actual_preset = _require_mapping(presets.get(preset_name), f"tax_config.presets.{preset_name}")
+        if set(actual_preset.keys()) != set(expected_preset.keys()):
+            raise V2PolicySpecError(f"tax_config.presets.{preset_name} keys mismatch")
+        for field_k, expected_v in expected_preset.items():
+            _require_exact_equal(actual_preset.get(field_k), expected_v, f"tax_config.presets.{preset_name}.{field_k}")
+
+    adm = _require_mapping(spec.get("admission_criteria"), "admission_criteria")
+    if _require_int(adm.get("observation_sessions"), "admission_criteria.observation_sessions") != 250:
+        raise V2PolicySpecError("admission_criteria.observation_sessions must be 250")
+    _require_exact_equal(adm.get("implementation_fidelity_required"), True, "admission_criteria.implementation_fidelity_required")
+    _require_exact_equal(adm.get("max_drawdown_rule"), "abs_maxdd_lte_tier_dd_budget", "admission_criteria.max_drawdown_rule")
+    _require_exact_equal(adm.get("relative_performance_basis"), "net_twr_after_tax_when_enabled", "admission_criteria.relative_performance_basis")
+    if Decimal(str(_require_finite(adm.get("relative_performance_max_lag_pp"), "admission_criteria.relative_performance_max_lag_pp"))) != Decimal("3.0"):
+        raise V2PolicySpecError("admission_criteria.relative_performance_max_lag_pp must be 3.0")
+    if _require_int(adm.get("review_trigger_consecutive_quarters"), "admission_criteria.review_trigger_consecutive_quarters") != 3:
+        raise V2PolicySpecError("admission_criteria.review_trigger_consecutive_quarters must be 3")
+    bm = _require_mapping(adm.get("risk_matched_benchmark"), "admission_criteria.risk_matched_benchmark")
+    _require_exact_equal(bm.get("risk_symbol"), "QQQ", "risk_matched_benchmark.risk_symbol")
+    _require_exact_equal(bm.get("cash_symbol"), "SHY", "risk_matched_benchmark.cash_symbol")
+    _require_exact_equal(bm.get("calibration_method"), "same_p80_envelope_rule", "risk_matched_benchmark.calibration_method")
+
+
+def _validate_optional_v2_s0_sections(
+    spec: Mapping[str, Any], *, bucket_b_symbol: str, status: str
+) -> tuple[RiskCurve | None, dict[str, CapitalScalingConfig]]:
+    section_keys = (
+        "risk_tiers",
+        "lambda_curve",
+        "capital_scaling",
+        "drawdown_action_table",
+        "whole_share_representability",
+        "tax_config",
+        "admission_criteria",
+    )
+    present = [key for key in section_keys if key in spec]
+    is_legacy_draft = spec.get("spec_version") in _LEGACY_DRAFT_VERSIONS and status != V2_SPEC_FROZEN
+    if not present:
+        if is_legacy_draft:
+            return None, {}
+        raise V2PolicySpecError("V2-S0 freeze package sections are required")
+    if len(present) != len(section_keys):
+        missing = sorted(set(section_keys) - set(present))
+        raise V2PolicySpecError(f"incomplete V2-S0 freeze sections; missing: {missing}")
+    curve = _parse_lambda_curve(spec)
+    configs = _validate_risk_tiers_and_scaling(spec, curve)
+    _validate_action_table_and_representability(spec, bucket_b_symbol)
+    _validate_tax_and_admission(spec)
+    return curve, configs
+
+
+def _freeze_json_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: _freeze_json_value(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_json_value(v) for v in value)
+    return value
+
+
 @dataclass(frozen=True)
 class V2PolicySpec:
     """A validated V2 policy document plus its canonical digest."""
@@ -167,6 +463,13 @@ class V2PolicySpec:
     bucket_b_weight: float
     status: str
     clock_started: bool
+    lambda_curve: RiskCurve | None = None
+    tier_scaling_configs: Mapping[str, CapitalScalingConfig] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "spec", _freeze_json_value(self.spec))
+        configs = {} if self.tier_scaling_configs is None else dict(self.tier_scaling_configs)
+        object.__setattr__(self, "tier_scaling_configs", MappingProxyType(configs))
 
     def require_frozen(self) -> None:
         """Raise unless the owner has frozen this spec for forward observation."""
@@ -174,11 +477,19 @@ class V2PolicySpec:
             raise V2SpecNotFrozenError(
                 f"V2 spec status is {self.status!r}; owner freeze is required before a clock can start"
             )
+        if self.lambda_curve is None or not self.tier_scaling_configs:
+            raise V2PolicySpecError("frozen V2 spec must include validated lambda_curve and tier_scaling_configs")
 
     def require_clock_stopped(self) -> None:
         """Raise if the spec claims a started clock; this skeleton never starts one."""
         if self.clock_started:
             raise V2PolicySpecError("clock_started must remain false until V2-S2 authorization")
+
+    def capital_scaling_config(self, tier_name: str) -> CapitalScalingConfig:
+        """Return the validated OD-12 CapitalScalingConfig for a named risk tier."""
+        if tier_name not in self.tier_scaling_configs:
+            raise V2PolicySpecError(f"unknown or unconfigured risk tier: {tier_name!r}")
+        return self.tier_scaling_configs[tier_name]
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable view for reporting."""
@@ -199,6 +510,9 @@ def load_v2_policy(path: str | Path | None = None) -> V2PolicySpec:
     spec = _require_mapping(payload, "root")
     if spec.get("schema") != V2_POLICY_SCHEMA:
         raise V2PolicySpecError(f"schema must be {V2_POLICY_SCHEMA!r}")
+    spec_version = spec.get("spec_version")
+    if not isinstance(spec_version, str) or not spec_version.strip():
+        raise V2PolicySpecError("spec_version must be a non-empty string")
     status = spec.get("status")
     if status not in V2_SPEC_STATUSES:
         raise V2PolicySpecError(f"status must be one of {sorted(V2_SPEC_STATUSES)}")
@@ -207,6 +521,9 @@ def load_v2_policy(path: str | Path | None = None) -> V2PolicySpec:
     if not isinstance(clock_started, bool):
         raise V2PolicySpecError("clock.started must be a boolean")
     policy, bucket_b_symbol, bucket_b_weight = _build_policy(spec)
+    curve, tier_configs = _validate_optional_v2_s0_sections(
+        spec, bucket_b_symbol=bucket_b_symbol, status=str(status)
+    )
     digest = hashlib.sha256(canonical_json_bytes(dict(spec))).hexdigest()
     return V2PolicySpec(
         spec=dict(spec),
@@ -216,6 +533,8 @@ def load_v2_policy(path: str | Path | None = None) -> V2PolicySpec:
         bucket_b_weight=bucket_b_weight,
         status=str(status),
         clock_started=clock_started,
+        lambda_curve=curve,
+        tier_scaling_configs=tier_configs,
     )
 
 

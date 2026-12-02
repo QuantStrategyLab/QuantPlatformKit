@@ -377,3 +377,151 @@ def test_valid_envelope_rejects_empty_weights() -> None:
     ).hexdigest()
     with pytest.raises(V2PolicySpecError):
         verify_v2_shadow_envelope(envelope)
+
+
+def test_e3_freeze_package_matches_calibrated_tiers_and_capital_scaling() -> None:
+    spec = load_v2_policy()
+    assert spec.status == "draft_pending_owner_freeze"
+    assert spec.lambda_curve is not None
+    expected_curve = {
+        63: (
+            0.0379, 0.0444, 0.0568, 0.0767, 0.0982,
+            0.1205, 0.1426, 0.1670, 0.1914, 0.2173,
+            0.2411, 0.2639, 0.2853, 0.3079, 0.3286,
+            0.3504, 0.3738, 0.3952, 0.4162, 0.4360,
+        ),
+        126: (
+            0.0472, 0.0549, 0.0645, 0.0794, 0.1010,
+            0.1223, 0.1444, 0.1668, 0.1900, 0.2118,
+            0.2327, 0.2546, 0.2767, 0.2996, 0.3212,
+            0.3431, 0.3640, 0.3841, 0.4028, 0.4227,
+        ),
+        252: (
+            0.0600, 0.0682, 0.0777, 0.0884, 0.1003,
+            0.1148, 0.1342, 0.1546, 0.1758, 0.1970,
+            0.2171, 0.2367, 0.2558, 0.2734, 0.2930,
+            0.3118, 0.3301, 0.3496, 0.3701, 0.3869,
+        ),
+    }
+    for block, values in expected_curve.items():
+        assert spec.lambda_curve.p80_by_block[block] == values
+
+    expected = {
+        "CAPITAL_PRESERVATION": (0.15, 0.35),
+        "BALANCED_COMPOUNDING": (0.30, 0.65),
+        "GROWTH_COMPOUNDING": (0.50, 1.00),
+    }
+    for tier_name, (budget, lam) in expected.items():
+        cfg = spec.capital_scaling_config(tier_name)
+        assert cfg.dd_budget == pytest.approx(budget)
+        assert cfg.nav_ref == pytest.approx(50_000.0)
+        assert cfg.k == pytest.approx(0.10)
+        assert cfg.f_min == pytest.approx(0.50)
+        assert spec.lambda_curve.select(cfg.dd_eff(50_000.0)) == round(lam * 20)
+    # At 32x NAV_ref, conservative DD_eff = 7.5%: combined max(L-061, L-062) binds at L-061's 7.77% -> lambda=0.10.
+    cons_cfg = spec.capital_scaling_config("CAPITAL_PRESERVATION")
+    assert spec.lambda_curve.select(cons_cfg.dd_eff(32 * cons_cfg.nav_ref)) == 2
+    with pytest.raises(TypeError):
+        spec.tier_scaling_configs["CAPITAL_PRESERVATION"] = spec.capital_scaling_config("GROWTH_COMPOUNDING")  # type: ignore[index]
+    with pytest.raises(TypeError):
+        spec.spec["drawdown_action_table"]["full"]["sticky_hold"] = False  # type: ignore[index]
+    assert spec.spec["drawdown_action_table"]["full"]["sticky_hold"] is True
+    assert spec.spec["tax_config"]["default_enabled"] is False
+
+
+def test_e3_spec_rejects_invalid_mutations_and_stripped_freeze_sections(tmp_path: Path) -> None:
+    with pytest.raises(V2PolicySpecError, match="lambda_ref"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"risk_tiers.BALANCED_COMPOUNDING.lambda_ref": 0.70}))
+    with pytest.raises(V2PolicySpecError, match="lambda_ref"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"risk_tiers.GROWTH_COMPOUNDING.lambda_ref": 1.0000000005}))
+    with pytest.raises(V2PolicySpecError, match="dd_budget"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"risk_tiers.CAPITAL_PRESERVATION.dd_budget": 0.0}))
+    with pytest.raises(V2PolicySpecError, match="dd_budget"):
+        load_v2_policy(
+            _mutated_spec(
+                tmp_path,
+                **{
+                    "risk_tiers.CAPITAL_PRESERVATION.dd_budget": 0.50,
+                    "risk_tiers.CAPITAL_PRESERVATION.lambda_ref": 1.00,
+                },
+            )
+        )
+    # OD-12 permits k = 0 (constant budget) and rejects negative k.
+    assert load_v2_policy(_mutated_spec(tmp_path, **{"capital_scaling.k": 0.0})).capital_scaling_config(
+        "BALANCED_COMPOUNDING"
+    ).k == 0.0
+    with pytest.raises(V2PolicySpecError, match="k >= 0"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"capital_scaling.k": -0.01}))
+    with pytest.raises(V2PolicySpecError, match="spec_version"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"spec_version": []}))
+    with pytest.raises(V2PolicySpecError, match="smoothing_mode"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"capital_scaling.smoothing_mode": []}))
+    with pytest.raises(V2PolicySpecError, match="auto_liquidate"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"drawdown_action_table.full.auto_liquidate": True}))
+    with pytest.raises(V2PolicySpecError, match="sticky_hold"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"drawdown_action_table.full.sticky_hold": False}))
+    with pytest.raises(V2PolicySpecError, match="default_enabled"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"tax_config.default_enabled": True}))
+    with pytest.raises(V2PolicySpecError, match="public tax_config"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"tax_config.selected_preset": "CN"}))
+    with pytest.raises(V2PolicySpecError, match="implementation_fidelity_required"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"admission_criteria.implementation_fidelity_required": False}))
+    with pytest.raises(V2PolicySpecError, match="simplified_fallback"):
+        load_v2_policy(_mutated_spec(tmp_path, **{"whole_share_representability.simplified_fallback": {}}))
+
+    # Missing spec_version or stripping all 7 E3 sections from the E3 spec version must fail closed.
+    payload = json.loads(Path("src/quant_platform_kit/risk/v2_policy_v1.json").read_text())
+    missing_ver = dict(payload)
+    missing_ver.pop("spec_version")
+    missing_ver_path = tmp_path / "missing_ver.json"
+    missing_ver_path.write_text(json.dumps(missing_ver), encoding="utf-8")
+    with pytest.raises(V2PolicySpecError, match="spec_version"):
+        load_v2_policy(missing_ver_path)
+
+    for key in (
+        "risk_tiers",
+        "lambda_curve",
+        "capital_scaling",
+        "drawdown_action_table",
+        "whole_share_representability",
+        "tax_config",
+        "admission_criteria",
+    ):
+        payload.pop(key)
+    stripped = tmp_path / "stripped.json"
+    stripped.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(V2PolicySpecError, match="required"):
+        load_v2_policy(stripped)
+
+
+def test_e3_simplified_fallback_reduces_small_account_whole_share_deviation() -> None:
+    """§4 representability check including idle cash weight: simplified fallback cuts whole-share L1 deviation."""
+    prices = {"QLD": 105.0, "QQQ": 520.0, "GLD": 245.0, "XLK": 235.0, "SCHD": 28.0, "SHY": 82.0}
+    full_target = {
+        "QLD": 0.65 * 0.70 * 0.35,
+        "QQQ": 0.65 * 0.70 * (0.10 + 0.175),
+        "GLD": 0.65 * 0.70 * 0.20,
+        "XLK": 0.65 * 0.70 * 0.175,
+        "SCHD": 0.65 * 0.30,
+        "SHY": 0.35,
+    }
+    simplified_target = {
+        "QLD": 0.65 * 0.70,
+        "SCHD": 0.65 * 0.30,
+        "SHY": 0.35,
+    }
+
+    def whole_share_dev_pp(nav: float, target: dict[str, float]) -> float:
+        shares = {s: int((nav * w) // prices[s]) for s, w in target.items()}
+        actual = {s: (shares[s] * prices[s]) / nav for s in target}
+        idle_cash_weight = (nav - sum(shares[s] * prices[s] for s in target)) / nav
+        return (sum(abs(actual[s] - target[s]) for s in target) + abs(idle_cash_weight)) * 100.0
+
+    # At $1,500 balanced (lambda=0.65), simplified fallback materially reduces total L1 deviation including cash.
+    full_dev_1500 = whole_share_dev_pp(1500.0, full_target)
+    simp_dev_1500 = whole_share_dev_pp(1500.0, simplified_target)
+    assert full_dev_1500 > 10.0
+    assert simp_dev_1500 < full_dev_1500
+    # At $3,500, full target still breaches 10 pp including cash while simplified fallback brings deviation under 10 pp.
+    assert whole_share_dev_pp(3500.0, full_target) > 10.0
+    assert whole_share_dev_pp(3500.0, simplified_target) < 10.0
