@@ -507,3 +507,26 @@ def test_real_exchange_calendars_skip_post_close_schedule_on_black_friday() -> N
         45,
         tzinfo=dt.timezone.utc,
     )
+
+
+def test_early_close_cutoffs_empty_schedule_has_no_cutoffs(monkeypatch) -> None:
+    import sys
+    import types
+
+    class _EmptySchedule:
+        empty = True
+
+    class _Calendar:
+        def schedule(self, **_kwargs):
+            return _EmptySchedule()
+
+        def early_closes(self, _schedule):
+            raise AttributeError("Can only use .dt accessor with datetimelike values")
+
+    fake = types.SimpleNamespace(get_calendar=lambda _name: _Calendar())
+    monkeypatch.setitem(sys.modules, "pandas_market_calendars", fake)
+    from quant_platform_kit.common import runtime_heartbeat_policy as policy
+
+    assert policy._market_early_close_cutoffs(
+        "NYSE", start_date=dt.date(2026, 6, 20), end_date=dt.date(2026, 6, 20)
+    ) == {}

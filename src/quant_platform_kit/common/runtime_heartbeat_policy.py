@@ -562,8 +562,12 @@ def _market_early_close_cutoffs(
         start_date=start_date,
         end_date=end_date,
     )
-    early_closes = cal.early_closes(schedule)
     cutoffs: dict[dt.date, dt.datetime] = {}
+    if schedule.empty:
+        # No sessions in the window (weekend/holiday).  pandas_market_calendars
+        # raises AttributeError from early_closes() on an empty schedule.
+        return cutoffs
+    early_closes = cal.early_closes(schedule)
     for session_idx, row in early_closes.iterrows():
         close_value = row["market_close"]
         close_dt = (
