@@ -54,6 +54,29 @@ class SchwabExecutionTests(unittest.TestCase):
         self.assertEqual(report.broker_order_id, "456")
         self.assertEqual(client.last_call[0], "acct-hash")
 
+    def test_pre_place_check_runs_after_order_build_and_can_block_place_order(self) -> None:
+        events = []
+        equities_module = types.ModuleType("schwab.orders.equities")
+        equities_module.equity_buy_limit = lambda symbol, quantity, price: events.append("build") or ("buy_limit",)
+        equities_module.equity_buy_market = lambda symbol, quantity: ("buy_market",)
+        equities_module.equity_sell_market = lambda symbol, quantity: ("sell_market",)
+        intent = OrderIntent(symbol="QQQ", side="buy", quantity=1, order_type="limit", limit_price=10.0)
+
+        client = FakeClient(FakeResponse(201, headers={"Location": "/orders/1"}))
+        with patch.dict(sys.modules, {"schwab.orders.equities": equities_module}):
+            submit_equity_order(client, "acct", intent, pre_place_check=lambda: events.append("check"))
+        self.assertEqual(events, ["build", "check"])
+        self.assertTrue(hasattr(client, "last_call"))
+
+        def refuse():
+            raise RuntimeError("closed")
+
+        blocked = FakeClient(FakeResponse(201))
+        with patch.dict(sys.modules, {"schwab.orders.equities": equities_module}):
+            with self.assertRaises(RuntimeError):
+                submit_equity_order(blocked, "acct", intent, pre_place_check=refuse)
+        self.assertFalse(hasattr(blocked, "last_call"))
+
     def test_submit_sell_market_returns_rejected_report(self) -> None:
         equities_module = types.ModuleType("schwab.orders.equities")
         equities_module.equity_buy_limit = lambda symbol, quantity, price: ("buy_limit", symbol, quantity, price)
