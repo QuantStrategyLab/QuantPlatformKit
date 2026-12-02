@@ -56,8 +56,11 @@ def _collect_targets(
         unknown = set(weights) - set(names)
         if unknown:
             raise ResearchInputError(f"target symbols outside the traded universe: {sorted(unknown)}")
-        total = float(sum(weights.values()))
-        if total > 1.0 + 1e-9 or any(v < 0.0 for v in weights.values()):
+        values = [float(v) for v in weights.values()]
+        if any(not np.isfinite(v) or v < 0.0 for v in values):
+            raise ResearchInputError(f"target weights must be finite and non-negative at {me.date()}")
+        total = float(sum(values))
+        if total > 1.0 + 1e-9:
             raise ResearchInputError(f"invalid target weights at {me.date()}")
         targets[me] = {str(k): float(v) for k, v in weights.items() if v > 0.0}
     return targets

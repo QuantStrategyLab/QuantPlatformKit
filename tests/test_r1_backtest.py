@@ -70,6 +70,14 @@ def test_unknown_target_symbol_fails_closed() -> None:
         )
 
 
+def test_non_finite_target_weight_fails_closed() -> None:
+    with pytest.raises(ResearchInputError):
+        continuous_bucket_a(
+            _frames(), start="2001-02-01", end="2001-09-01", symbols=("SPY", "AAA", "SHY"),
+            cash_symbol="SHY", target_builder=lambda me, m, s, p: ({"SPY": float("nan")}, True),
+        )
+
+
 def test_timezone_is_preserved() -> None:
     frames = _frames()
     for frame in frames.values():
