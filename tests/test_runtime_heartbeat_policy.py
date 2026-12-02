@@ -1233,3 +1233,28 @@ def test_early_closes_failure_is_calendar_unresolved(
         2026, 11, 27, 20, 45, tzinfo=dt.timezone.utc
     )
     assert any(DUE_REASON_CALENDAR_UNRESOLVED in message for message in warnings)
+
+
+def test_raw_target_open_session_opt_in_declares_market_context() -> None:
+    raw_target = {
+        "service_name": "raw-open-session",
+        "strategy_profile": "raw-open-session",
+        "scheduler": {"timezone": "America/New_York", "main_time": "0 8 * * 1-5"},
+        "require_open_session": True,
+    }
+    regular_session = _fixed_schedule_loader(
+        {
+            dt.date(2026, 11, 25): MarketSessionWindow(
+                open_at=dt.datetime(2026, 11, 25, 14, 30, tzinfo=dt.timezone.utc),
+                close_at=dt.datetime(2026, 11, 25, 21, 0, tzinfo=dt.timezone.utc),
+            )
+        }
+    )
+    evaluation = evaluate_due_targets(
+        [raw_target],
+        since=dt.datetime(2026, 11, 25, 0, 0, tzinfo=dt.timezone.utc),
+        now=dt.datetime(2026, 11, 25, 13, 30, tzinfo=dt.timezone.utc),
+        session_schedule_loader=regular_session,
+    )[0]
+    assert evaluation.due is False
+    assert evaluation.reason == "before_open"

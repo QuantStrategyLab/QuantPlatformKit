@@ -804,6 +804,9 @@ def _resolve_target_market_context(
             or market_timezone
             or platform_id
             or account_scope
+            # Opting into open-session gating declares market context, as it
+            # does for targets normalized through ``load_runtime_targets``.
+            or _enabled(target.get("require_open_session"), default=False)
         )
     else:
         declared = _enabled(declared_override, default=False)
