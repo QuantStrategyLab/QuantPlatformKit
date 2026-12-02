@@ -124,6 +124,7 @@ def simulate_whole_share_portfolio(
     cost_bps: float = 15.0,
     tax: R1TaxPreset | None = None,
     tax_year_end_positions: Sequence[int] = (),
+    include_initial: bool = False,
 ) -> np.ndarray:
     """Simulate a whole-share, cash-account portfolio.
 
@@ -168,9 +169,9 @@ def simulate_whole_share_portfolio(
             desired = np.floor(target * nav_open / opens[pos])
             while True:
                 trade = desired - shares
-                notional = float((trade * opens[pos]).sum())
+                trade_value = float((trade * opens[pos]).sum())
                 traded = float(np.abs(trade * opens[pos]).sum())
-                if cash - notional - traded * cost >= -1e-9:
+                if cash - trade_value - traded * cost >= -1e-9:
                     break
                 buys = np.flatnonzero(trade > 0.0)
                 if buys.size == 0:
@@ -178,8 +179,6 @@ def simulate_whole_share_portfolio(
                 # Rounding can oscillate between two share counts; step the
                 # cheapest purchase down until the basket is affordable.
                 desired[buys[np.argmin(opens[pos][buys])]] -= 1
-                if desired.sum() <= 0.0:
-                    raise ResearchInputError("rebalance cost exceeded available cash")
             trade = desired - shares
             cash -= float((trade * opens[pos]).sum()) + float(np.abs(trade * opens[pos]).sum()) * cost
             if cash < -1e-6:
@@ -201,6 +200,8 @@ def simulate_whole_share_portfolio(
             year_start = nav
             dividend_net = 0.0
         equity[pos] = nav
+    if include_initial:
+        return np.concatenate([[float(notional)], equity])
     return equity
 
 

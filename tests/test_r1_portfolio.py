@@ -100,6 +100,17 @@ def test_rounded_rebalance_stays_affordable() -> None:
     assert equity[-1] > 0.0
 
 
+def test_all_cash_after_a_costly_round_trip_is_allowed() -> None:
+    opens = np.array([[49900.0, 49900.0], [49900.0, 49900.0]])
+    closes = opens.copy()
+    equity = simulate_whole_share_portfolio(
+        opens, closes, {1: np.array([0.0, 1.0])}, initial_weights=(1.0, 0.0), symbols=SYMBOLS,
+        notional=50000.0, cost_bps=15.0, include_initial=True,
+    )
+    assert equity[0] == pytest.approx(50000.0)
+    assert equity[-1] == pytest.approx(49850.30, abs=0.01)
+
+
 def test_year_end_tax_is_funded_by_selling_assets() -> None:
     opens = np.array([[10.0, 10.0], [20.0, 10.0]])
     closes = np.array([[10.0, 10.0], [20.0, 10.0]])
