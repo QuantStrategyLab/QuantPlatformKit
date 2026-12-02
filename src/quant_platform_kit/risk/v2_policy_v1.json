@@ -1,13 +1,15 @@
 {
   "schema": "qsl.v2_policy.v1",
   "policy_id": "v2_regime_mod135_v1",
-  "spec_version": "v2-s0-draft-2026-11-30",
+  "spec_version": "v2-s0-freeze-candidate-2026-12-02",
   "status": "draft_pending_owner_freeze",
-  "created_at": "2026-11-30",
+  "created_at": "2026-12-02",
   "source_documents": [
     "QuantInternalOps/docs/v2-target-architecture.md",
+    "QuantInternalOps/docs/v2-risk-tier-design.md",
     "QuantInternalOps/docs/v2-shadow-lane.md",
-    "QuantPlatformKit/docs/v2-regime-target-weights.md"
+    "QuantPlatformKit/docs/v2-regime-target-weights.md",
+    "QuantRuntimeSettings/docs/quant/experiment-ledger.md"
   ],
   "bucket_a": {
     "core_equity": [
@@ -41,6 +43,164 @@
     "status": "selected_pending_owner_freeze",
     "candidates": ["QUAL", "SCHD", "AVUV"],
     "selection_owner_action": "freeze before V2-S4 clock start"
+  },
+  "risk_tiers": {
+    "CAPITAL_PRESERVATION": {
+      "dd_budget": 0.15,
+      "lambda_ref": 0.35
+    },
+    "BALANCED_COMPOUNDING": {
+      "dd_budget": 0.3,
+      "lambda_ref": 0.65
+    },
+    "GROWTH_COMPOUNDING": {
+      "dd_budget": 0.5,
+      "lambda_ref": 1.0
+    }
+  },
+  "lambda_curve": {
+    "calibration_reference": "L-062_min_with_L-061",
+    "grid_step": 0.05,
+    "grid_steps": 20,
+    "sign_convention": "positive_magnitude",
+    "p80_by_block": {
+      "63": [
+        0.0379, 0.0444, 0.0568, 0.0767, 0.0982,
+        0.1205, 0.1426, 0.167, 0.1914, 0.2173,
+        0.2411, 0.2639, 0.2853, 0.3079, 0.3286,
+        0.3504, 0.3738, 0.3952, 0.4162, 0.436
+      ],
+      "126": [
+        0.0472, 0.0549, 0.0645, 0.0794, 0.101,
+        0.1223, 0.1444, 0.1668, 0.19, 0.2118,
+        0.2327, 0.2546, 0.2767, 0.2996, 0.3212,
+        0.3431, 0.364, 0.3841, 0.4028, 0.4227
+      ],
+      "252": [
+        0.06, 0.0682, 0.0777, 0.0884, 0.1003,
+        0.1148, 0.1342, 0.1546, 0.1758, 0.197,
+        0.2171, 0.2367, 0.2558, 0.2734, 0.293,
+        0.3118, 0.3301, 0.3496, 0.3701, 0.3869
+      ]
+    }
+  },
+  "capital_scaling": {
+    "nav_ref_usd": 50000,
+    "k": 0.1,
+    "f_min": 0.5,
+    "smoothing_mode": "net_deposits",
+    "allowed_smoothing_modes": ["net_deposits", "mean_63_sessions"],
+    "lambda_grid_step": 0.05,
+    "deadband_grid_steps": 1,
+    "drawdown_sign_convention": "positive_magnitude",
+    "ratchet_rule": "min_prev_dd_act_dd_lock_dd_eff_current_reset_new_hwm",
+    "infeasible_curve_action": "NO_NEW_RISK",
+    "drawdown_lambda_direction": "non_increasing_at_or_above_one_third",
+    "discrete_gates": {
+      "tier2_min_nav_usd": 15000,
+      "bucket_d_min_nav_usd": 50000,
+      "exit_hysteresis_ratio": 0.9,
+      "evaluation_cadence": "quarterly_review",
+      "nav_basis": "current_layer1_investable_nav"
+    },
+    "bucket_d_limits": {
+      "min_weight": 0.05,
+      "max_weight": 0.2,
+      "recheck_triggers": [
+        "d_changed",
+        "lambda_eff_changed",
+        "dd_eff_current_changed",
+        "quarterly_review"
+      ],
+      "failure_action": "FREEZE_D_NO_NEW_RISK"
+    },
+    "decision_card_budget_fields": ["nav_x_dd_eff_current", "nav_x_dd_act"]
+  },
+  "drawdown_action_table": {
+    "one_third": {
+      "numerator": 1,
+      "denominator": 3,
+      "action": "YELLOW",
+      "auto_liquidate": false,
+      "sticky_hold": false,
+      "recovery": "auto_below_one_third_daily_check_lambda_bidirectional_next_rebalance"
+    },
+    "two_thirds": {
+      "numerator": 2,
+      "denominator": 3,
+      "action": "PAUSE_NEW_MONEY",
+      "auto_liquidate": false,
+      "sticky_hold": false,
+      "new_money_destination": "SHY"
+    },
+    "full": {
+      "numerator": 3,
+      "denominator": 3,
+      "action": "NO_NEW_RISK",
+      "auto_liquidate": false,
+      "sticky_hold": true,
+      "recovery": "owner_confirmed_with_feasible_budget_and_dd_below_dd_act"
+    }
+  },
+  "whole_share_representability": {
+    "metric": "sum_abs_weight_deviation",
+    "max_deviation_pct_points": 10.0,
+    "simplified_fallback": {
+      "mode": "core_two_sleeve_plus_cash",
+      "bucket_a_proxy": "QLD_OR_SHY_BY_REGIME",
+      "bucket_b_symbol": "SCHD",
+      "cash_proxy": "SHY",
+      "emit_console_notice": true
+    }
+  },
+  "tax_config": {
+    "default_enabled": false,
+    "schema_fields": [
+      "enabled",
+      "residency",
+      "overrides",
+      "base_currency",
+      "dividend_withholding_rate",
+      "home_dividend_tax_rate",
+      "home_capital_gains_tax_rate",
+      "foreign_tax_credit",
+      "capital_gains_realization",
+      "estate_tax_situs_threshold_usd",
+      "estate_tax_alert_ratio"
+    ],
+    "presets": {
+      "NONE": {
+        "dividend_withholding_rate": 0.3,
+        "home_dividend_tax_rate": 0.0,
+        "home_capital_gains_tax_rate": 0.0,
+        "foreign_tax_credit": false,
+        "capital_gains_realization": "none",
+        "estate_tax_situs_threshold_usd": null,
+        "estate_tax_alert_ratio": null
+      },
+      "CN": {
+        "dividend_withholding_rate": 0.1,
+        "home_dividend_tax_rate": 0.2,
+        "home_capital_gains_tax_rate": 0.2,
+        "foreign_tax_credit": true,
+        "capital_gains_realization": "annual_realized",
+        "estate_tax_situs_threshold_usd": 60000,
+        "estate_tax_alert_ratio": 0.8
+      }
+    }
+  },
+  "admission_criteria": {
+    "observation_sessions": 250,
+    "implementation_fidelity_required": true,
+    "max_drawdown_rule": "abs_maxdd_lte_tier_dd_budget",
+    "relative_performance_basis": "net_twr_after_tax_when_enabled",
+    "relative_performance_max_lag_pp": 3.0,
+    "review_trigger_consecutive_quarters": 3,
+    "risk_matched_benchmark": {
+      "risk_symbol": "QQQ",
+      "cash_symbol": "SHY",
+      "calibration_method": "same_p80_envelope_rule"
+    }
   },
   "notional_bankroll_usd": 50000,
   "execution_assumptions": {
