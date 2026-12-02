@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ._execution_state_helpers import (
@@ -47,6 +48,17 @@ from ._execution_state_submission_models import (
     _submission_text,
     submission_binding_digest,
 )
+from .session_guarded_execution_port import SessionGuardRejected
+
+
+def _add_note(exc: BaseException, note: str) -> None:
+    """Attach context without requiring Python 3.11's ``BaseException.add_note``."""
+    add_note = getattr(exc, "add_note", None)
+    if add_note is not None:
+        add_note(note)
+    else:
+        exc.__notes__ = [*getattr(exc, "__notes__", []), note]
+
 
 @dataclass(frozen=True, init=False, eq=False)
 class AccountSubmissionSession:
@@ -1014,12 +1026,34 @@ class AccountSubmissionSession:
                     try:
                         confirm_writer()
                         report = submit()
+                    except SessionGuardRejected as exc:
+                        # The guard runs before any broker call, so this attempt
+                        # is definitively not submitted.  Persist a terminal
+                        # non-submission instead of the UNKNOWN used for
+                        # transport/outcome uncertainty.  The refusal reason
+                        # travels on the exception, not in the journal, so the
+                        # account_submission.v1 observation shape is unchanged.
+                        try:
+                            confirm_writer()
+                            self.record_observation(
+                                grant,
+                                SimpleNamespace(
+                                    status="Rejected",
+                                    broker_order_id=None,
+                                    filled_quantity=0.0,
+                                    average_fill_price=None,
+                                ),
+                            )
+                        except Exception as persist_exc:
+                            _add_note(exc, "account outcome persistence also failed: " + type(persist_exc).__name__)
+                            object.__setattr__(self, "_failed", True)
+                        raise
                     except Exception as exc:
                         try:
                             confirm_writer()
                             self.record_observation(grant, None)
                         except Exception as persist_exc:
-                            exc.add_note("account outcome persistence also failed: " + type(persist_exc).__name__)
+                            _add_note(exc, "account outcome persistence also failed: " + type(persist_exc).__name__)
                             object.__setattr__(self, "_failed", True)
                         raise
                     confirm_writer()

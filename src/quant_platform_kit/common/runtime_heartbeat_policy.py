@@ -61,6 +61,24 @@ _PLATFORM_MARKETS = {
 }
 
 
+_ACCOUNT_SCOPE_MARKETS = frozenset({"US", "HK", "CN"})
+
+
+def _account_scope_declares_market(account_scope: str, scheduler_timezone: str) -> bool:
+    """A logical label such as ``default`` names no exchange by itself.
+
+    It only counts when the scheduler timezone identifies the market, as for
+    ``live-monthly`` targets scheduled in ``America/New_York``.
+    """
+
+    if not account_scope:
+        return False
+    return (
+        account_scope.upper() in _ACCOUNT_SCOPE_MARKETS
+        or scheduler_timezone in _TIMEZONE_MARKETS
+    )
+
+
 @dataclass(frozen=True)
 class MarketSessionWindow:
     """UTC open/close window for one regular trading session."""
@@ -287,7 +305,9 @@ def _normalize_target(
         or target_market_timezone
         or target_market_calendar
         or platform_id
-        or account_scope
+        or _account_scope_declares_market(
+            account_scope, str(scheduler.get("timezone") or "").strip()
+        )
         or (
             use_global_market_fallback
             and (global_market_timezone or global_market_calendar or global_market)
@@ -300,7 +320,7 @@ def _normalize_target(
         market = _TIMEZONE_MARKETS.get(str(scheduler.get("timezone") or "").strip(), "")
     if not market:
         market = _PLATFORM_MARKETS.get(platform_id, "")
-    if not market and account_scope.upper() in {"US", "HK", "CN"}:
+    if not market and account_scope.upper() in _ACCOUNT_SCOPE_MARKETS:
         market = account_scope.upper()
     if not market and global_market:
         market = global_market
@@ -803,7 +823,7 @@ def _resolve_target_market_context(
             or market_calendar
             or market_timezone
             or platform_id
-            or account_scope
+            or _account_scope_declares_market(account_scope, scheduler_timezone)
             # Opting into open-session gating declares market context, as it
             # does for targets normalized through ``load_runtime_targets``.
             or _enabled(target.get("require_open_session"), default=False)
@@ -823,7 +843,7 @@ def _resolve_target_market_context(
         market = _TIMEZONE_MARKETS.get(scheduler_timezone, "")
     if not market:
         market = _PLATFORM_MARKETS.get(platform_id, "")
-    if not market and account_scope.upper() in {"US", "HK", "CN"}:
+    if not market and account_scope.upper() in _ACCOUNT_SCOPE_MARKETS:
         market = account_scope.upper()
     if not market:
         market = explicit_market

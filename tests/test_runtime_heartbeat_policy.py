@@ -1258,3 +1258,65 @@ def test_raw_target_open_session_opt_in_declares_market_context() -> None:
     )[0]
     assert evaluation.due is False
     assert evaluation.reason == "before_open"
+
+
+def test_early_close_cutoffs_empty_schedule_has_no_cutoffs(monkeypatch) -> None:
+    import sys
+    import types
+
+    class _EmptySchedule:
+        empty = True
+
+        def iterrows(self):
+            return iter(())
+
+    class _Calendar:
+        def schedule(self, **_kwargs):
+            return _EmptySchedule()
+
+        def early_closes(self, _schedule):
+            raise AttributeError("Can only use .dt accessor with datetimelike values")
+
+    fake = types.SimpleNamespace(get_calendar=lambda _name: _Calendar())
+    monkeypatch.setitem(sys.modules, "pandas_market_calendars", fake)
+    from quant_platform_kit.common import runtime_heartbeat_policy as policy
+
+    assert policy._market_early_close_cutoffs(
+        "NYSE", start_date=dt.date(2026, 6, 20), end_date=dt.date(2026, 6, 20)
+    ) == {}
+
+
+@pytest.mark.parametrize("normalized", [True, False])
+@pytest.mark.parametrize(
+    ("timezone", "account_scope", "due", "reason"),
+    [
+        # A logical label on a UTC cron names no exchange: pure cron semantics.
+        ("UTC", "default", False, None),
+        # The New York timezone identifies the market, so holidays are skipped.
+        ("America/New_York", "live-monthly", False, "non_session_day"),
+    ],
+)
+def test_account_label_declares_market_only_with_market_timezone(
+    normalized, timezone, account_scope, due, reason
+) -> None:
+    raw = {
+        "service": "labelled",
+        "account_scope": account_scope,
+        "runtime_target": {
+            "service_name": "labelled",
+            "strategy_profile": "labelled",
+            "scheduler": {"timezone": timezone, "main_time": "0 12 * * 1-5"},
+        },
+    }
+    # UTC: Saturday, no cron slot. New York: Thanksgiving, cron slot on a holiday.
+    day = 28 if timezone == "UTC" else 26
+    evaluation = evaluate_due_targets(
+        [_load_single(raw) if normalized else raw],
+        since=dt.datetime(2026, 11, day, 0, 0, tzinfo=dt.timezone.utc),
+        now=dt.datetime(2026, 11, day, 23, 0, tzinfo=dt.timezone.utc),
+        session_schedule_loader=_fixed_schedule_loader({}),
+    )[0]
+    assert evaluation.due is due
+    assert evaluation.evaluated is True
+    if reason is not None:
+        assert evaluation.reason == reason

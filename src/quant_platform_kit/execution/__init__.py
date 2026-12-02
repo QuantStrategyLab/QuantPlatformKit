@@ -155,6 +155,13 @@ from quant_platform_kit.common.runtime_target import (
     RuntimeExecutionEnvironment,
     resolve_runtime_execution_environment,
 )
+from quant_platform_kit.common.session_guarded_execution_port import (
+    CALENDAR_UNRESOLVED,
+    FUSE_SESSION_BLOCKED,
+    SESSION_CLOCK_INVALID,
+    SessionGuardedExecutionPort,
+    SessionGuardRejected,
+)
 from quant_platform_kit.common.strategy_release import (
     RUNTIME_LOADED_RECEIPT_SCHEMA_VERSION,
     build_runtime_loaded_receipt,
@@ -164,6 +171,7 @@ from quant_platform_kit.common.strategy_release import (
 __all__ = [
     "ACCOUNT_IDENTITY_RECEIPT_SCHEMA_VERSION",
     "AccountIdentityGuardedExecutionPort",
+    "CALENDAR_UNRESOLVED",
     "CAPITAL_BASE_CONTRACT_VERSION",
     "CapitalBaseBinding",
     "CapitalBaseFinding",
@@ -194,6 +202,7 @@ __all__ = [
     "ExecutionMarkerStore",
     "FRACTIONAL_SHARE_EXECUTION_CAPABILITY",
     "FRACTIONAL_SHARE_EXECUTION_SKIP_REASON",
+    "FUSE_SESSION_BLOCKED",
     "LongOnlyReduceOnlyFinding",
     "LongOnlyReduceOnlyValidation",
     "NOTIONAL_TO_WHOLE_SHARE_COMPAT_SKIP_REASON",
@@ -223,6 +232,7 @@ __all__ = [
     "RuntimeCommandGatePolicy",
     "RuntimeCommandIntegrityFinding",
     "RuntimeExecutionEnvironment",
+    "SESSION_CLOCK_INVALID",
     "STAGE_COMPLETED",
     "STAGE_DRY_RUN_COMPLETED",
     "STAGE_EXECUTION_BLOCKED",
@@ -232,6 +242,8 @@ __all__ = [
     "STAGE_PARTIAL_SUBMITTED",
     "STAGE_RECONCILED",
     "STAGE_SUBMITTED",
+    "SessionGuardedExecutionPort",
+    "SessionGuardRejected",
     "TERMINAL_EXECUTION_COMMAND_STATES",
     "accumulate_execution_fills",
     "attach_execution_receipt",
