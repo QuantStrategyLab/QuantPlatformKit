@@ -1671,7 +1671,8 @@ def test_account_journal_guard_refusal_is_terminal_and_does_not_block(tmp_path):
     assert attempt["certainty"] == "TERMINAL"
     assert attempt["filled_quantity"] == 0.0
     assert attempt["observation"]["broker_order_id"] is None
-    assert attempt["observation"]["reason"] == FUSE_SESSION_BLOCKED
+    # The journal keeps the account_submission.v1 observation shape.
+    assert "reason" not in attempt["observation"]
 
     # A terminal non-submission does not block a later grant in this session.
     next_order = _account_order(symbol="QQQM")
@@ -1679,11 +1680,10 @@ def test_account_journal_guard_refusal_is_terminal_and_does_not_block(tmp_path):
     report = _account_report()
     assert session.dispatch(next_grant, next_order, lambda: report) is report
 
-    # The refusal and its reason survive reopening the account journal.
+    # The terminal refusal survives reopening the account journal.
     reopened = _account_session(store, intent="c" * 64)
     refused = reopened.read_state()["attempts"][grant.attempt_id]
     assert refused["certainty"] == "TERMINAL"
-    assert refused["observation"]["reason"] == FUSE_SESSION_BLOCKED
     assert reopened.reserve(_account_order(symbol="TQQQ"))
 
 
