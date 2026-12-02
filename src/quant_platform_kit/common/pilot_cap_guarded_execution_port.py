@@ -343,11 +343,13 @@ class PilotCapGuardedExecutionPort:
             try:
                 text, version = self._store.load()
             except Exception:
-                return self._without_store(facts, item, "STATE_UNAVAILABLE")
+                self._without_store(facts, item, "STATE_UNAVAILABLE")
+                return
             try:
                 stored = _parse_document(text)
             except Exception:
-                return self._without_store(facts, item, "STATE_INVALID")
+                self._without_store(facts, item, "STATE_INVALID")
+                return
             document = self._merge(stored, facts)
             if item is not None and not is_buy:
                 self._check_reduction(facts, document, item)
@@ -369,7 +371,8 @@ class PilotCapGuardedExecutionPort:
                 # makes this compare-and-set fail and the checks run again.
                 saved = self._store.compare_and_set(document.dump(), version) is True
             except Exception:
-                return self._without_store(facts, item, "STATE_UNAVAILABLE")
+                self._without_store(facts, item, "STATE_UNAVAILABLE")
+                return
             if saved:
                 self._unsaved_pnl = None
                 self._memory = replace(document, guard=None)
