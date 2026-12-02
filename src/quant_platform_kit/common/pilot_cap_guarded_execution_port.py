@@ -18,6 +18,7 @@ from threading import RLock
 from typing import Any, Protocol
 
 from ..risk.pilot_live_cap import (
+    RECORD_EXPIRED,
     PilotCapBinding,
     PilotCapDecision,
     PilotCapError,
@@ -203,15 +204,74 @@ class PilotCapGuardedExecutionPort:
             self._commit(facts, None)
             side, symbol, quantity = self._validate(order)
             amount = quantity if side == "sell" else self._buy_notional(order, quantity)
-            self._commit(facts, _Pending(uuid.uuid4().hex, self._now(), side, symbol, amount))
-            # The store and the record loader may have blocked.  A refusal here
-            # leaves the reservation in place, which only errs on the safe side.
-            self._check_age(facts)
-            return self._delegate.submit_order(order)
+            # Reserve until the latest time these facts remain valid, so blocking
+            # load/record/CAS operations cannot eat into post-submit reservation_hold
+            # while still staying bounded if the process exits before finalizing.
+            pending = _Pending(uuid.uuid4().hex, facts.observed_at + self._max_facts_age, side, symbol, amount)
+            valid_until = self._commit(facts, pending)
+            try:
+                self._check_age(facts)
+                if side == "buy":
+                    self._check_valid_until(valid_until)
+            except PilotCapRejected:
+                self._finalize_pending(pending.id, remove=True)
+                raise
+            try:
+                return self._delegate.submit_order(order)
+            finally:
+                self._finalize_pending(pending.id, remove=False)
 
     def _check_age(self, facts: PilotAccountFacts) -> None:
         if not timedelta(0) <= self._now() - facts.observed_at <= self._max_facts_age:
             raise PilotCapRejected("FACTS_STALE")
+
+    def _check_valid_until(self, valid_until: datetime | None) -> None:
+        now = self._now()
+        if valid_until is None or now.utcoffset() is None or now.astimezone(timezone.utc) >= valid_until:
+            raise PilotCapRejected(RECORD_EXPIRED)
+
+    def _finalize_pending(self, item_id: str, *, remove: bool) -> None:
+        """Remove a never-submitted reservation, or stamp actual post-submit time."""
+
+        stamped_at: datetime | None = None
+        store_updated = False
+        for _ in range(_CAS_ATTEMPTS):
+            try:
+                text, version = self._store.load()
+                stored = _parse_document(text)
+            except Exception:
+                break
+            if not any(i.id == item_id for i in stored.pending):
+                store_updated = True
+                break
+            if remove:
+                next_pending = tuple(i for i in stored.pending if i.id != item_id)
+            else:
+                stamped_at = self._now()
+                next_pending = tuple(
+                    replace(i, sent_at=stamped_at) if i.id == item_id else i for i in stored.pending
+                )
+            updated = replace(stored, pending=next_pending)
+            try:
+                if self._store.compare_and_set(updated.dump(), version) is True:
+                    store_updated = True
+                    break
+            except Exception:
+                break
+        if remove:
+            if store_updated:
+                self._memory = replace(
+                    self._memory,
+                    pending=tuple(i for i in self._memory.pending if i.id != item_id),
+                )
+        else:
+            stamped_at = stamped_at or self._now()
+            self._memory = replace(
+                self._memory,
+                pending=tuple(
+                    replace(i, sent_at=stamped_at) if i.id == item_id else i for i in self._memory.pending
+                ),
+            )
 
     def cancel_order(self, *args: Any, **kwargs: Any) -> Any:
         """Cancels never add risk, so they bypass every check."""
@@ -273,7 +333,7 @@ class PilotCapGuardedExecutionPort:
         marks = [mark for mark in (stored.watermark, self._memory.watermark) if mark is not None]
         if marks and facts.observed_at < max(marks):
             raise PilotCapRejected("FACTS_STALE")
-        items = {item.id: item for item in (*stored.pending, *self._memory.pending)}
+        items = {item.id: item for item in (*self._memory.pending, *stored.pending)}
         pending = tuple(i for i in items.values() if facts.observed_at < i.sent_at + self._hold)
         return _Document(stored.guard, facts.observed_at, pending)
 
@@ -345,10 +405,11 @@ class PilotCapGuardedExecutionPort:
             now=self._now(),
         )
 
-    def _commit(self, facts: PilotAccountFacts, item: _Pending | None) -> None:
+    def _commit(self, facts: PilotAccountFacts, item: _Pending | None) -> datetime | None:
         """Re-check against the stored document and write the result atomically.
 
         ``item=None`` only records the snapshot and a possible max-loss latch.
+        Returns the approved record's ``valid_until`` for buys, else ``None``.
         """
 
         is_buy = item is not None and item.side == "buy"
@@ -357,12 +418,12 @@ class PilotCapGuardedExecutionPort:
                 text, version = self._store.load()
             except Exception:
                 self._without_store(facts, item, "STATE_UNAVAILABLE")
-                return
+                return None
             try:
                 stored = _parse_document(text)
             except Exception:
                 self._without_store(facts, item, "STATE_INVALID")
-                return
+                return None
             document = self._merge(stored, facts)
             if item is not None and not is_buy:
                 self._check_reduction(facts, document, item)
@@ -378,23 +439,24 @@ class PilotCapGuardedExecutionPort:
             if document.guard is None and not document.pending:
                 if refused:
                     raise PilotCapRejected(*decision.reasons)
-                return
+                return None
             try:
                 # Always write, so anything another process saved after our load
                 # makes this compare-and-set fail and the checks run again.
                 saved = self._store.compare_and_set(document.dump(), version) is True
             except Exception:
                 self._without_store(facts, item, "STATE_UNAVAILABLE")
-                return
+                return None
             if saved:
                 self._unsaved_pnl = None
                 self._memory = replace(document, guard=None)
                 if refused:
                     raise PilotCapRejected(*decision.reasons)
-                return
+                return decision.record_valid_until if is_buy else None
         self._unsaved_pnl = self._pnl(facts)
         if item is not None:
             raise PilotCapRejected("STATE_CONFLICT")
+        return None
 
     def _without_store(self, facts: PilotAccountFacts, item: _Pending | None, reason: str) -> None:
         """No usable stored document: refuse buys, bound sells by what we know."""

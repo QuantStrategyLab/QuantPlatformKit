@@ -84,6 +84,7 @@ class PilotCapDecision:
     reasons: tuple[str, ...]
     latched: bool
     state: str | None
+    record_valid_until: datetime | None = None
 
 
 def exact_decimal(value: Any, name: str) -> Decimal:
@@ -347,6 +348,7 @@ def evaluate_pilot_cap(
         reasons=tuple(reasons) or (NEW_RISK_ALLOWED,),
         latched=latched,
         state=state.dump() if changed and state is not None else None,
+        record_valid_until=record.valid_until if problem is None and record is not None else None,
     )
 
 

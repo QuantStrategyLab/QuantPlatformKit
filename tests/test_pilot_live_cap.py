@@ -518,3 +518,84 @@ def test_stale_future_or_broken_facts_refuse_everything():
 
 def test_other_delegate_methods_are_not_reachable():
     assert not hasattr(Harness().port, "submit_orders")
+
+
+def test_blocking_record_load_does_not_expire_reservation():
+    """P1 regression: slow record/store load before CAS must not consume reservation_hold."""
+    store = InMemoryPilotCapStateStore()
+    h1 = Harness(store=store)
+    h2 = Harness(store=store)
+    calls = 0
+
+    def slow_load_record():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            h1.clock = NOW + timedelta(seconds=31)
+        return h1.record
+
+    h1.port._load_record = slow_load_record
+
+    def intercept_delegate(order):
+        h2.clock = NOW + timedelta(seconds=31)
+        h2.facts["observed_at"] = NOW + timedelta(seconds=30)
+        assert h2.refused(buy(6, 100.0)) == ("CAPITAL_EXCEEDED",)
+        h1.sent.append(order)
+        return "report"
+
+    h1.port._delegate.submit_order = intercept_delegate
+    assert h1.port.submit_order(buy(6, 100.0)) == "report"
+    assert len(h1.sent) == 1
+
+
+def test_blocking_cas_keeps_full_hold_window_for_concurrent_wrapper():
+    """P1 regression: a 29s CAS delay must not let a concurrent wrapper drop the reservation at 30s."""
+    store = InMemoryPilotCapStateStore()
+    h1 = Harness(store=store)
+    h2 = Harness(store=store)
+    orig_cas = store.compare_and_set
+
+    def delayed_cas(document, version):
+        ok = orig_cas(document, version)
+        if body(document)["pending"] and h1.clock == NOW:
+            h1.clock = NOW + timedelta(seconds=29)
+        return ok
+
+    store.compare_and_set = delayed_cas
+
+    def submit(order):
+        h1.sent.append(order)
+        # Concurrent wrapper at t+30s with snapshot before order 1 settled must still see reservation.
+        h2.clock = NOW + timedelta(seconds=30)
+        h2.facts["observed_at"] = h2.clock
+        assert h2.refused(buy(6, 100.0)) == ("CAPITAL_EXCEEDED",)
+        return "report"
+
+    h1.port._delegate.submit_order = submit
+    assert h1.port.submit_order(buy(6, 100.0)) == "report"
+    assert len(h1.sent) == 1
+    # After submit_order finishes (at t+29s), reservation is tightened and expires cleanly after hold (t+59s).
+    store.compare_and_set = orig_cas
+    h2.clock = NOW + timedelta(seconds=60)
+    h2.facts["observed_at"] = h2.clock
+    assert h2.port.submit_order(buy(6, 100.0)) == "report"
+
+
+def test_record_expiration_rechecked_after_reservation_write():
+    """P2 regression: if CAS blocks past valid_until, buy is refused before delegate."""
+    expiring = record(valid_until=(NOW + timedelta(seconds=1)).isoformat().replace("+00:00", "Z"))
+    store = InMemoryPilotCapStateStore()
+    h = Harness(rec=expiring, store=store)
+    orig_cas = store.compare_and_set
+    cas_calls = 0
+
+    def slow_cas(document, version):
+        nonlocal cas_calls
+        cas_calls += 1
+        result = orig_cas(document, version)
+        if cas_calls == 2:
+            h.clock = NOW + timedelta(seconds=2)
+        return result
+
+    store.compare_and_set = slow_cas
+    assert h.refused(buy(6, 100.0)) == ("RECORD_EXPIRED",)
