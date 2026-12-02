@@ -166,9 +166,20 @@ def simulate_whole_share_portfolio(
             target = exec_map[pos]
             nav_open = cash + float((shares * opens[pos]).sum())
             desired = np.floor(target * nav_open / opens[pos])
-            for _ in range(2):
-                estimate = float(np.abs((desired - shares) * opens[pos]).sum()) * cost
-                desired = np.floor(target * (nav_open - estimate) / opens[pos])
+            while True:
+                trade = desired - shares
+                notional = float((trade * opens[pos]).sum())
+                traded = float(np.abs(trade * opens[pos]).sum())
+                if cash - notional - traded * cost >= -1e-9:
+                    break
+                buys = np.flatnonzero(trade > 0.0)
+                if buys.size == 0:
+                    raise ResearchInputError("rebalance cost exceeded available cash")
+                # Rounding can oscillate between two share counts; step the
+                # cheapest purchase down until the basket is affordable.
+                desired[buys[np.argmin(opens[pos][buys])]] -= 1
+                if desired.sum() <= 0.0:
+                    raise ResearchInputError("rebalance cost exceeded available cash")
             trade = desired - shares
             cash -= float((trade * opens[pos]).sum()) + float(np.abs(trade * opens[pos]).sum()) * cost
             if cash < -1e-6:

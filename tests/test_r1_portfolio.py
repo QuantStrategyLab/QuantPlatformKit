@@ -89,6 +89,17 @@ def test_first_session_gain_is_in_the_initial_tax_basis() -> None:
     assert taxed[-1] == pytest.approx(2000.0 - 0.20 * (2000.0 - 1000.0))
 
 
+def test_rounded_rebalance_stays_affordable() -> None:
+    opens = np.array([[10.0, 10.0], [10.0, 10.0]])
+    closes = opens.copy()
+    equity = simulate_whole_share_portfolio(
+        opens, closes, {1: np.array([0.0, 1.0])}, initial_weights=(1.0, 0.0), symbols=SYMBOLS,
+        notional=673.0, cost_bps=15.0,
+    )
+    assert np.all(np.isfinite(equity))
+    assert equity[-1] > 0.0
+
+
 def test_year_end_tax_is_funded_by_selling_assets() -> None:
     opens = np.array([[10.0, 10.0], [20.0, 10.0]])
     closes = np.array([[10.0, 10.0], [20.0, 10.0]])
