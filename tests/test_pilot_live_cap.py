@@ -243,6 +243,22 @@ def test_empty_documents_are_not_fresh(text):
     assert decide(record(), text).reasons == ("STATE_INVALID",)
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"deployed": "-1000", "added": "2000"},
+        {"deployed": "-Infinity"},
+        {"added": "-1"},
+        {"added": "NaN"},
+        {"pnl": ("Infinity", "0")},
+        {"pnl": ("0", "NaN")},
+    ],
+)
+def test_evaluator_rejects_malformed_numbers(kwargs):
+    with pytest.raises(PilotCapError):
+        decide(record(), **kwargs)
+
+
 # --- guarded port -------------------------------------------------------------
 
 
@@ -297,6 +313,33 @@ def test_dollar_buy_is_bounded_by_the_adapter_rounding():
     h.facts["deployed_capital"] = 994.98
     order = OrderIntent("QQQ", "buy", 0, metadata={"notional_usd": 5.025})
     assert h.refused(order) == ("CAPITAL_EXCEEDED",)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        OrderIntent("QQQ", "BUY", 1, "limit", 100.0),
+        OrderIntent("QQQ", "buy ", 1, "limit", 100.0),
+        OrderIntent("QQQ", "buy", 1, "LIMIT", 100.0),
+        OrderIntent("qqq", "buy", 1, "limit", 100.0),
+        OrderIntent("QQQ", "SELL", 1),
+        OrderIntent("QQQ", "sell", 1, "stop"),
+    ],
+)
+def test_noncanonical_orders_are_refused_not_reinterpreted(order):
+    assert Harness().refused(order) == ("ORDER_INVALID",)
+
+
+def test_facts_that_expire_while_loading_the_record_are_refused():
+    h = Harness()
+    original = h.record
+
+    def slow():
+        h.clock += timedelta(minutes=2)
+        return original
+
+    h.port._load_record = slow
+    assert h.refused(buy()) == ("FACTS_STALE",)
 
 
 def test_market_buy_by_quantity_is_refused():

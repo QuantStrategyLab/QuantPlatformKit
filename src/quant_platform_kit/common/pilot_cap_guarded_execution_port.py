@@ -204,7 +204,14 @@ class PilotCapGuardedExecutionPort:
             side, symbol, quantity = self._validate(order)
             amount = quantity if side == "sell" else self._buy_notional(order, quantity)
             self._commit(facts, _Pending(uuid.uuid4().hex, self._now(), side, symbol, amount))
+            # The store and the record loader may have blocked.  A refusal here
+            # leaves the reservation in place, which only errs on the safe side.
+            self._check_age(facts)
             return self._delegate.submit_order(order)
+
+    def _check_age(self, facts: PilotAccountFacts) -> None:
+        if not timedelta(0) <= self._now() - facts.observed_at <= self._max_facts_age:
+            raise PilotCapRejected("FACTS_STALE")
 
     def cancel_order(self, *args: Any, **kwargs: Any) -> Any:
         """Cancels never add risk, so they bypass every check."""
@@ -221,17 +228,24 @@ class PilotCapGuardedExecutionPort:
             or str(metadata.get("security_type") or "STK").upper() != "STK"
         ):
             raise PilotCapRejected("INSTRUMENT_UNSUPPORTED")
-        side = str(order.side).strip().lower()
-        symbol = str(order.symbol or "").strip().upper()
+        # Adapters compare these fields literally, so only canonical values pass:
+        # what is checked must mean the same to every delegate.
+        side, symbol = order.side, order.symbol
+        if (
+            side not in ("buy", "sell")
+            or order.order_type not in ("market", "limit")
+            or not isinstance(symbol, str)
+            or not symbol
+            or symbol != symbol.strip().upper()
+        ):
+            raise PilotCapRejected("ORDER_INVALID")
         dollars = metadata.get("notional_usd") is not None
         try:
             quantity = exact_decimal(order.quantity, "quantity")
         except PilotCapError:
             raise PilotCapRejected("ORDER_INVALID") from None
         if (
-            side not in {"buy", "sell"}
-            or not symbol
-            or quantity < 0
+            quantity < 0
             or (side == "sell" and dollars)
             or (quantity == 0) != dollars
         ):
@@ -243,15 +257,14 @@ class PilotCapGuardedExecutionPort:
             facts = self._load_facts()
             # Detach from the caller's mutable mapping.
             facts = replace(facts, sellable=dict(facts.sellable))
-            age = self._now() - facts.observed_at
+            self._now() - facts.observed_at  # both must be comparable
             for name in ("deployed_capital", "realized_pnl", "unrealized_pnl"):
                 exact_decimal(getattr(facts, name), name)
             if exact_decimal(facts.deployed_capital, "deployed_capital") < 0:
                 raise PilotCapError("deployed_capital must not be negative")
         except Exception as exc:
             raise PilotCapRejected("FACTS_UNAVAILABLE") from exc
-        if not timedelta(0) <= age <= self._max_facts_age:
-            raise PilotCapRejected("FACTS_STALE")
+        self._check_age(facts)
         return facts
 
     def _merge(self, stored: _Document, facts: PilotAccountFacts) -> _Document:
@@ -293,7 +306,7 @@ class PilotCapGuardedExecutionPort:
                     amount = max(
                         exact_decimal(notional, "notional_usd"), Decimal(str(round(float(notional), 2)))
                     )
-                elif str(order.order_type).strip().lower() == "limit":
+                elif order.order_type == "limit":
                     # Adapters may format the price to cents.
                     price = exact_decimal(order.limit_price, "limit_price")
                     amount = quantity * price.quantize(_CENT, ROUND_CEILING)

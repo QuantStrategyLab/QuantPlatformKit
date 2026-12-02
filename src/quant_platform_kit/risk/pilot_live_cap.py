@@ -258,6 +258,17 @@ def _record_problem(
     return None
 
 
+def _checked_amounts(
+    deployed_capital: Decimal, added_exposure: Decimal, pnl: tuple[Decimal, Decimal]
+) -> tuple[Decimal, Decimal]:
+    """Reject non-finite or negative amounts; return the two P&L parts."""
+
+    for name, value in (("deployed_capital", deployed_capital), ("added_exposure", added_exposure)):
+        if exact_decimal(value, name) < 0:
+            raise PilotCapError(f"{name} must not be negative")
+    return exact_decimal(pnl[0], "realized_pnl"), exact_decimal(pnl[1], "unrealized_pnl")
+
+
 def evaluate_pilot_cap(
     *,
     record_json: str | None,
@@ -279,13 +290,14 @@ def evaluate_pilot_cap(
     if now.utcoffset() is None:
         raise PilotCapError("now must carry a timezone")
     now = now.astimezone(timezone.utc)
+    realized, unrealized = _checked_amounts(deployed_capital, added_exposure, pnl_since_start)
     try:
         state = None if state_json is None else _parse_state(state_json)
     except PilotCapError:
         return PilotCapDecision(False, (STATE_INVALID,), False, None)
 
     with localcontext(_CONTEXT):
-        loss = -(pnl_since_start[0] + pnl_since_start[1])
+        loss = -(realized + unrealized)
         projected = deployed_capital + added_exposure
 
     # The stored copy of an accepted record must agree with the record itself.
