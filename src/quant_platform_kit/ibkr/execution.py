@@ -199,6 +199,7 @@ def submit_order_intent(
     combo_leg_factory: Callable[..., Any] | None = None,
     market_order_factory: Callable[..., Any] | None = None,
     limit_order_factory: Callable[..., Any] | None = None,
+    pre_place_check: Callable[[], Any] | None = None,
 ) -> ExecutionReport:
     metadata = dict(order_intent.metadata or {})
     notional_usd = metadata.get("notional_usd")
@@ -272,6 +273,12 @@ def submit_order_intent(
     if resolved_account_id:
         order.account = resolved_account_id
 
+    # Qualification and order construction above may block (network/calendar
+    # work).  Re-check the session at the last moment so a submit that began
+    # before the close cannot reach placeOrder after it.  Every order path
+    # (stock, single-leg option, combo) converges on this one call site.
+    if pre_place_check is not None:
+        pre_place_check()
     trade = ib.placeOrder(contract, order)
     if wait_seconds:
         import time as time_module

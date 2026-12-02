@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 import unittest
+from zoneinfo import ZoneInfo
 
 from quant_platform_kit.common.models import OrderIntent
+from quant_platform_kit.common.session_guarded_execution_port import (
+    FUSE_SESSION_BLOCKED,
+    SessionGuardedExecutionPort,
+    SessionGuardRejected,
+)
 from quant_platform_kit.ibkr.execution import submit_order_intent
+
+ET = ZoneInfo("America/New_York")
 
 
 @dataclass
@@ -244,6 +253,164 @@ class IbkrExecutionTests(unittest.TestCase):
         self.assertEqual([leg.action for leg in contract.comboLegs], ["SELL", "BUY"])
         self.assertEqual(order.side, "SELL")
         self.assertEqual(report.raw_payload["intent_type"], "multi_leg_option")
+
+
+class _FakeSchedule:
+    def __init__(self, row: dict[str, datetime] | None) -> None:
+        self._row = row
+        self.empty = row is None
+
+    @property
+    def iloc(self) -> list[dict[str, datetime]]:
+        return [] if self._row is None else [self._row]
+
+
+class _FakeCalendar:
+    """NYSE calendar with the two 2026 half-day closes used by the guard tests."""
+
+    _EARLY_CLOSE = frozenset({date(2026, 11, 27), date(2026, 12, 24)})
+    _FULL_CLOSE = frozenset({date(2026, 11, 26), date(2026, 12, 25)})
+
+    def schedule(self, *, start_date: date, end_date: date) -> _FakeSchedule:
+        if start_date.weekday() >= 5 or start_date in self._FULL_CLOSE:
+            return _FakeSchedule(None)
+        close = time(13, 0) if start_date in self._EARLY_CLOSE else time(16, 0)
+        return _FakeSchedule(
+            {
+                "market_open": datetime.combine(start_date, time(9, 30), tzinfo=ET),
+                "market_close": datetime.combine(start_date, close, tzinfo=ET),
+            }
+        )
+
+
+class _MutableClock:
+    def __init__(self, current: datetime) -> None:
+        self.current = current
+
+    def __call__(self) -> datetime:
+        return self.current
+
+
+class _ClockAdvancingFakeIB(FakeIB):
+    """Fake IB whose qualifying call advances the injected clock."""
+
+    def __init__(self, clock: _MutableClock, step: timedelta) -> None:
+        super().__init__()
+        self.clock = clock
+        self.step = step
+
+    def qualifyContracts(self, contract):
+        super().qualifyContracts(contract)
+        self.clock.current += self.step
+
+
+_DEFAULT_CHECK = object()
+
+
+class IbkrLastMomentSessionGuardTests(unittest.TestCase):
+    def _submit(
+        self,
+        ib: FakeIB,
+        clock: _MutableClock,
+        order: OrderIntent | None = None,
+        *,
+        pre_place_check=_DEFAULT_CHECK,
+    ):
+        guard = SessionGuardedExecutionPort(
+            object(),
+            now=clock,
+            calendar_factory=lambda _name: _FakeCalendar(),
+        )
+        check = guard.require_open_now if pre_place_check is _DEFAULT_CHECK else pre_place_check
+        return submit_order_intent(
+            ib,
+            order or OrderIntent(symbol="SPY", side="buy", quantity=5),
+            wait_seconds=0,
+            stock_factory=FakeContract,
+            option_factory=FakeOptionContract,
+            market_order_factory=FakeMarketOrder,
+            limit_order_factory=FakeLimitOrder,
+            pre_place_check=check,
+        )
+
+    def _option_order(self) -> OrderIntent:
+        return OrderIntent(
+            symbol="TQQQ",
+            side="buy_to_open",
+            quantity=2,
+            order_type="limit",
+            limit_price=32.5,
+            metadata={
+                "asset_class": "option",
+                "intent_type": "single_leg_option",
+                "underlier": "TQQQ",
+                "right": "C",
+                "expiration": "2028-01-21",
+                "strike": 70.0,
+            },
+        )
+
+    def test_qualification_crossing_regular_close_refuses_before_place_order(self) -> None:
+        clock = _MutableClock(datetime(2026, 11, 20, 15, 59, 59, tzinfo=ET))
+        ib = _ClockAdvancingFakeIB(clock, timedelta(seconds=2))
+
+        with self.assertRaises(SessionGuardRejected) as caught:
+            self._submit(ib, clock)
+
+        self.assertEqual(caught.exception.reason, FUSE_SESSION_BLOCKED)
+        self.assertIsNotNone(ib.qualified_contract)
+        self.assertGreaterEqual(clock.current, datetime(2026, 11, 20, 16, 0, tzinfo=ET))
+        self.assertEqual(ib.orders, [])
+
+    def test_qualification_crossing_half_day_close_refuses_before_place_order(self) -> None:
+        clock = _MutableClock(datetime(2026, 11, 27, 12, 59, 59, tzinfo=ET))
+        ib = _ClockAdvancingFakeIB(clock, timedelta(seconds=2))
+
+        with self.assertRaises(SessionGuardRejected) as caught:
+            self._submit(ib, clock)
+
+        self.assertEqual(caught.exception.reason, FUSE_SESSION_BLOCKED)
+        self.assertIsNotNone(ib.qualified_contract)
+        self.assertGreaterEqual(clock.current, datetime(2026, 11, 27, 13, 0, tzinfo=ET))
+        self.assertEqual(ib.orders, [])
+
+    def test_qualification_inside_session_places_once(self) -> None:
+        clock = _MutableClock(datetime(2026, 11, 20, 10, 0, 0, tzinfo=ET))
+        ib = _ClockAdvancingFakeIB(clock, timedelta(seconds=2))
+
+        report = self._submit(ib, clock)
+
+        self.assertEqual(report.status, "Submitted")
+        self.assertEqual(len(ib.orders), 1)
+
+    def test_option_path_qualification_crossing_close_refuses_before_place_order(self) -> None:
+        clock = _MutableClock(datetime(2026, 11, 27, 12, 59, 59, tzinfo=ET))
+        ib = _ClockAdvancingFakeIB(clock, timedelta(seconds=2))
+
+        with self.assertRaises(SessionGuardRejected) as caught:
+            self._submit(ib, clock, self._option_order())
+
+        self.assertEqual(caught.exception.reason, FUSE_SESSION_BLOCKED)
+        self.assertIsNotNone(ib.qualified_contract)
+        self.assertEqual(ib.orders, [])
+
+    def test_omitted_check_keeps_current_behaviour(self) -> None:
+        clock = _MutableClock(datetime(2026, 11, 20, 15, 59, 59, tzinfo=ET))
+        ib = _ClockAdvancingFakeIB(clock, timedelta(seconds=2))
+
+        # Call without the keyword at all: the default must keep today's behaviour.
+        report = submit_order_intent(
+            ib,
+            OrderIntent(symbol="SPY", side="buy", quantity=5),
+            wait_seconds=0,
+            stock_factory=FakeContract,
+            option_factory=FakeOptionContract,
+            market_order_factory=FakeMarketOrder,
+            limit_order_factory=FakeLimitOrder,
+        )
+
+        self.assertEqual(report.status, "Submitted")
+        self.assertEqual(len(ib.orders), 1)
 
 
 if __name__ == "__main__":

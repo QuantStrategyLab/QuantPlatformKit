@@ -88,6 +88,28 @@ class LongBridgeExecutionTests(unittest.TestCase):
         self.assertEqual(report.status, "submitted")
         self.assertEqual(report.broker_order_id, "OID-1")
 
+    def test_pre_place_check_runs_before_broker_and_can_block_it(self) -> None:
+        longport_module = types.ModuleType("longport")
+        openapi_module = types.ModuleType("longport.openapi")
+        openapi_module.OrderSide = types.SimpleNamespace(Buy="Buy", Sell="Sell")
+        openapi_module.OrderType = types.SimpleNamespace(LO="LO", MO="MO")
+        openapi_module.TimeInForceType = types.SimpleNamespace(Day="Day")
+
+        def refuse():
+            raise RuntimeError("closed")
+
+        ctx = FakeTradeContext()
+        with patch.dict(sys.modules, {"longport": longport_module, "longport.openapi": openapi_module}):
+            with self.assertRaises(RuntimeError):
+                submit_order(ctx, "SOXL.US", order_kind="limit", side="buy", quantity=5,
+                             submitted_price=100.25, pre_place_check=refuse)
+            self.assertFalse(hasattr(ctx, "submit_args"))
+            calls = []
+            submit_order(ctx, "SOXL.US", order_kind="limit", side="buy", quantity=5,
+                         submitted_price=100.25, pre_place_check=lambda: calls.append("check"))
+        self.assertEqual(calls, ["check"])
+        self.assertTrue(hasattr(ctx, "submit_args"))
+
     def test_submit_order_allows_whole_decimal_quantity(self) -> None:
         longport_module = types.ModuleType("longport")
         openapi_module = types.ModuleType("longport.openapi")
