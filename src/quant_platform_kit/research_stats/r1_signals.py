@@ -85,10 +85,13 @@ def blend_exposure(
         raise ResearchInputError("bucket_b_weight must lie in [0, 1)")
     if bucket_b_weight and not bucket_b_symbol:
         raise ResearchInputError("bucket_b_symbol is required when bucket_b_weight is positive")
-    total = math.fsum(float(v) for v in weights.values())
+    values = {str(k): float(v) for k, v in weights.items()}
+    if any(not np.isfinite(v) or v < 0.0 for v in values.values()):
+        raise ResearchInputError("weights must be finite and non-negative")
+    total = math.fsum(values.values())
     if not math.isclose(total, 1.0, abs_tol=1e-9):
         raise ResearchInputError("weights must sum to 1.0")
-    scaled = {str(k): float(v) for k, v in weights.items() if float(v) > 0.0}
+    scaled = {k: v for k, v in values.items() if v > 0.0}
     if bucket_b_weight:
         scaled = {k: v * (1.0 - bucket_b_weight) for k, v in scaled.items()}
         scaled[str(bucket_b_symbol)] = scaled.get(str(bucket_b_symbol), 0.0) + bucket_b_weight

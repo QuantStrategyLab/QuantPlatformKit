@@ -26,8 +26,41 @@ TargetBuilder = Callable[[pd.Timestamp, Mapping[str, list[float]], list[float], 
 
 
 def _month_ends(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
-    series = pd.Series(index, index=index)
-    return pd.DatetimeIndex(series.groupby([index.year, index.month]).max().values)
+    positions = pd.Series(range(len(index)), index=index).groupby([index.year, index.month]).max()
+    return index[positions.to_numpy()]
+
+
+def _collect_targets(
+    frames: Mapping[str, pd.DataFrame],
+    month_ends: pd.DatetimeIndex,
+    names: Sequence[str],
+    target_builder: TargetBuilder,
+) -> dict[pd.Timestamp, dict[str, float]]:
+    month_closes = {s: frames[s]["adjClose"].reindex(month_ends).ffill() for s in names}
+    targets: dict[pd.Timestamp, dict[str, float]] = {}
+    prior = False
+    for pos, me in enumerate(month_ends):
+        if pos < 12:
+            continue
+        monthly: dict[str, list[float]] = {}
+        ok = True
+        for symbol in names:
+            closes = month_closes[symbol].iloc[: pos + 1].dropna()
+            if len(closes) < 13:
+                ok = False
+                break
+            monthly[symbol] = (closes / closes.shift(1) - 1.0).dropna().tolist()
+        if not ok:
+            continue
+        weights, prior = target_builder(me, monthly, frames["SPY"]["adjClose"].loc[:me].tolist(), prior)
+        unknown = set(weights) - set(names)
+        if unknown:
+            raise ResearchInputError(f"target symbols outside the traded universe: {sorted(unknown)}")
+        total = float(sum(weights.values()))
+        if total > 1.0 + 1e-9 or any(v < 0.0 for v in weights.values()):
+            raise ResearchInputError(f"invalid target weights at {me.date()}")
+        targets[me] = {str(k): float(v) for k, v in weights.items() if v > 0.0}
+    return targets
 
 
 def continuous_bucket_a(
@@ -55,43 +88,29 @@ def continuous_bucket_a(
     if len(sessions) < 2:
         raise ResearchInputError("not enough sessions in the window")
     month_ends = _month_ends(frames["SPY"].loc[:end].index)
+    targets = _collect_targets(frames, month_ends, names, target_builder)
     cost = float(cost_bps) / 10_000.0
 
-    targets: dict[pd.Timestamp, dict[str, float]] = {}
-    prior = False
-    for me in month_ends:
-        monthly: dict[str, list[float]] = {}
-        ok = True
-        for symbol in names:
-            closes = frames[symbol]["adjClose"].loc[:me].dropna()
-            if len(closes) < 13:
-                ok = False
-                break
-            monthly[symbol] = (closes / closes.shift(1) - 1.0).dropna().tolist()
-        if not ok:
-            continue
-        weights, prior = target_builder(me, monthly, frames["SPY"]["adjClose"].loc[:me].tolist(), prior)
-        total = float(sum(weights.values()))
-        if total > 1.0 + 1e-9 or any(v < 0.0 for v in weights.values()):
-            raise ResearchInputError(f"invalid target weights at {me.date()}")
-        targets[me] = {str(k): float(v) for k, v in weights.items() if v > 0.0}
-
     signals = sorted(targets)
-    before = [d for d in signals if d < pd.Timestamp(start)]
+    start_ts = pd.Timestamp(start)
+    if getattr(sessions, "tz", None) is not None and start_ts.tzinfo is None:
+        start_ts = start_ts.tz_localize(sessions.tz)
+    before = [d for d in signals if d < start_ts]
     if not before:
         raise ResearchInputError("no causal signal before the start date")
     weights = np.array([targets[before[-1]].get(s, 0.0) for s in names])
     equity = 1.0 - cost * float(np.abs(weights).sum())
     path: list[float] = []
     for i, day in enumerate(sessions):
-        prev_closes = np.array([frames[s]["adjClose"].shift(1).loc[day] for s in names], dtype=float)
         opens = np.array([frames[s]["adjOpen"].loc[day] for s in names], dtype=float)
         closes = np.array([frames[s]["adjClose"].loc[day] for s in names], dtype=float)
-        overnight = opens / prev_closes - 1.0
-        port = float(np.dot(weights, overnight))
-        equity *= 1.0 + port
-        if (1.0 + port) != 0.0:
-            weights = weights * (1.0 + overnight) / (1.0 + port)
+        if i > 0:
+            prev_closes = np.array([frames[s]["adjClose"].shift(1).loc[day] for s in names], dtype=float)
+            overnight = opens / prev_closes - 1.0
+            port = float(np.dot(weights, overnight))
+            equity *= 1.0 + port
+            if (1.0 + port) != 0.0:
+                weights = weights * (1.0 + overnight) / (1.0 + port)
         if i > 0 and sessions[i - 1] in targets:
             target = np.array([targets[sessions[i - 1]].get(s, 0.0) for s in names])
             equity -= cost * float(np.abs(target - weights).sum()) * equity

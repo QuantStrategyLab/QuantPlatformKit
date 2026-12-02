@@ -37,6 +37,11 @@ def test_blend_exposure_adds_bucket_b_and_cash() -> None:
     assert blended["SCHD"] == pytest.approx(0.18)
 
 
+def test_blend_rejects_negative_weights() -> None:
+    with pytest.raises(ResearchInputError):
+        blend_exposure({"AAA": 1.2, "BBB": -0.2}, exposure=1.0)
+
+
 def test_invalid_inputs_fail_closed() -> None:
     with pytest.raises(ResearchInputError):
         inverse_volatility_weights({"ONLY": [0.01] * 70}, window=63)
