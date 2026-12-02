@@ -12,7 +12,7 @@ quant-platform-kit 云服务抽象层。
     from quant_platform_kit.cloud import get_secret_store, get_object_store
 
     secret = get_secret_store().get_secret("my_key")
-    data = get_object_store().read_text("gs://bucket/path")
+    data = get_object_store().read_text("gs://<bucket>/path")
 """
 
 from __future__ import annotations
@@ -207,10 +207,12 @@ from .fuse_readback_adapter import (
     load_cloud_fuse_readback_from_env,
     register_default_fuse_readback_gcs_reader,
 )
+from .gcs_pilot_cap_state_store import GcsPilotCapStateStore
 
 register_default_fuse_readback_gcs_reader()
 
 __all__ = [
+    "GcsPilotCapStateStore",
     "SecretStore",
     "SecretStoreReadWrite",
     "ObjectStore",
