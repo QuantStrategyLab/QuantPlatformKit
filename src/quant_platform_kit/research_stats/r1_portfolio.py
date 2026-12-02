@@ -41,9 +41,18 @@ class R1TaxPreset:
                 raise ResearchInputError("dividend yields must lie in [0, 1]")
 
 
-def summarize_equity(equity: Sequence[float]) -> dict[str, float]:
-    """CAGR, MaxDD, volatility and Sharpe from a daily equity path."""
+def summarize_equity(equity: Sequence[float], *, initial: float | None = None) -> dict[str, float]:
+    """CAGR, MaxDD, volatility and Sharpe from a daily equity path.
+
+    ``initial`` is the capital committed before the first simulated close. Pass
+    it whenever the path starts at the first close, so the entry cost and the
+    first open-to-close return stay inside the metrics.
+    """
     path = np.asarray(equity, dtype=np.float64)
+    if initial is not None:
+        if not np.isfinite(initial) or initial <= 0.0:
+            raise ResearchInputError("initial must be finite and positive")
+        path = np.concatenate([[float(initial)], path])
     if path.ndim != 1 or path.size < 2:
         raise ResearchInputError("equity must be a 1-D path with at least two points")
     if not bool(np.all(np.isfinite(path))) or bool(np.any(path <= 0.0)):
