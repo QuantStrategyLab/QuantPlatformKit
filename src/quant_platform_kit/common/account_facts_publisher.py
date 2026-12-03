@@ -14,7 +14,24 @@ from urllib import request as urllib_request
 
 ENVELOPE_SCHEMA_V2 = "qsl.account_facts_envelope.v2"
 DECIMAL_RE = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?$")
+_RFC3339_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
+)
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_ALLOWED_ENVELOPE_KEYS = frozenset(
+    {
+        "schema_version",
+        "platform",
+        "target_id",
+        "source_binding_id",
+        "account_scope",
+        "observed_started_at",
+        "observed_finished_at",
+        "broker_reported_balances",
+        "cash",
+        "broker_extensions",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -25,9 +42,9 @@ class AccountFactsPublishResult:
 
 
 class _NoRedirectHandler(urllib_request.HTTPRedirectHandler):
-    """Forbid all HTTP redirects so Bearer tokens never leak cross-origin or downgrade."""
+    """Forbid all HTTP redirects (including Location-less 3xx) so Bearer tokens never leak."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def _forbid_redirect(self, req, fp, code, headers):
         if fp is not None:
             try:
                 fp.close()
@@ -41,6 +58,14 @@ class _NoRedirectHandler(urllib_request.HTTPRedirectHandler):
             None,
         )
 
+    def http_error_302(self, req, fp, code, msg, headers):
+        self._forbid_redirect(req, fp, code, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._forbid_redirect(req, fp, code, headers)
+
 
 def _require_non_empty_str(value: Any, *, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
@@ -48,15 +73,40 @@ def _require_non_empty_str(value: Any, *, field: str) -> str:
     return value.strip()
 
 
-def _parse_iso8601_utc(value: Any, *, field: str) -> tuple[str, datetime]:
+def _parse_rfc3339_utc(value: Any, *, field: str) -> tuple[str, datetime]:
+    """Validate strict RFC 3339 date-time and normalize to canonical UTC 'Z' format."""
     text = _require_non_empty_str(value, field=field)
+    match = _RFC3339_RE.fullmatch(text)
+    if not match:
+        raise ValueError(f"invalid_{field}")
+    date_part, time_part, frac_part, tz_part = match.groups()
+    micros = f".{frac_part[:6].ljust(6, '0')}" if frac_part else ""
+    tz_norm = "+00:00" if tz_part == "Z" else tz_part
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(f"{date_part}T{time_part}{micros}{tz_norm}")
     except ValueError as exc:
         raise ValueError(f"invalid_{field}") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"invalid_{field}")
-    return text, parsed.astimezone(timezone.utc)
+    utc_dt = parsed.astimezone(timezone.utc)
+    if utc_dt.microsecond:
+        frac = f".{utc_dt.microsecond:06d}".rstrip("0")
+    else:
+        frac = ""
+    normalized = f"{utc_dt.strftime('%Y-%m-%dT%H:%M:%S')}{frac}Z"
+    return normalized, utc_dt
+
+
+def _has_control_char(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _is_valid_sync_token(sync_token: Any) -> bool:
+    return (
+        isinstance(sync_token, str)
+        and bool(sync_token)
+        and all(0x21 <= ord(ch) <= 0x7E for ch in sync_token)
+    )
 
 
 def _validate_money_rows(rows: list[dict[str, Any]], *, field: str, kind: str) -> list[dict[str, str]]:
@@ -83,7 +133,7 @@ def _validate_money_rows(rows: list[dict[str, Any]], *, field: str, kind: str) -
 
 
 def _validate_https_sync_url(sync_url: str) -> str:
-    if not isinstance(sync_url, str) or not sync_url.isascii():
+    if not isinstance(sync_url, str) or not sync_url.isascii() or _has_control_char(sync_url):
         raise ValueError("sync_url_invalid")
     trimmed = sync_url.strip()
     if not trimmed or any(ch.isspace() for ch in trimmed):
@@ -112,13 +162,16 @@ def build_account_facts_envelope_v2(
     cash: list[dict[str, str]] | None = None,
     broker_extensions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a platform-agnostic v2 account-facts envelope."""
+    """Build a platform-agnostic v2 account-facts envelope with UTC RFC 3339 timestamps.
+
+    Empty-dict ``broker_extensions`` is omitted from the emitted envelope (same as ``None``).
+    """
     norm_platform = _require_non_empty_str(platform, field="platform")
     norm_target_id = _require_non_empty_str(target_id, field="target_id")
     norm_binding_id = _require_non_empty_str(source_binding_id, field="source_binding_id")
     norm_scope = _require_non_empty_str(account_scope, field="account_scope")
-    started_str, started_dt = _parse_iso8601_utc(observed_started_at, field="observed_started_at")
-    finished_str, finished_dt = _parse_iso8601_utc(observed_finished_at, field="observed_finished_at")
+    started_str, started_dt = _parse_rfc3339_utc(observed_started_at, field="observed_started_at")
+    finished_str, finished_dt = _parse_rfc3339_utc(observed_finished_at, field="observed_finished_at")
     if finished_dt < started_dt:
         raise ValueError("observed_window_reversed")
     norm_balances = _validate_money_rows(balances, field="net_assets", kind="balance")
@@ -142,6 +195,28 @@ def build_account_facts_envelope_v2(
     return payload
 
 
+def validate_account_facts_envelope_v2(payload: Any) -> None:
+    """Validate an envelope dict strictly against the v2 account-facts contract."""
+    if not isinstance(payload, dict):
+        raise ValueError("invalid_envelope_schema")
+    if payload.get("schema_version") != ENVELOPE_SCHEMA_V2:
+        raise ValueError("invalid_envelope_schema")
+    if not set(payload.keys()).issubset(_ALLOWED_ENVELOPE_KEYS):
+        raise ValueError("invalid_envelope_schema")
+    _require_non_empty_str(payload.get("platform"), field="platform")
+    _require_non_empty_str(payload.get("target_id"), field="target_id")
+    _require_non_empty_str(payload.get("source_binding_id"), field="source_binding_id")
+    _require_non_empty_str(payload.get("account_scope"), field="account_scope")
+    _s_str, started_dt = _parse_rfc3339_utc(payload.get("observed_started_at"), field="observed_started_at")
+    _f_str, finished_dt = _parse_rfc3339_utc(payload.get("observed_finished_at"), field="observed_finished_at")
+    if finished_dt < started_dt:
+        raise ValueError("observed_window_reversed")
+    _validate_money_rows(payload.get("broker_reported_balances"), field="net_assets", kind="balance")
+    _validate_money_rows(payload.get("cash"), field="amount", kind="cash")
+    if "broker_extensions" in payload and not isinstance(payload["broker_extensions"], dict):
+        raise ValueError("invalid_broker_extensions")
+
+
 def publish_account_facts_envelope(
     *,
     sync_url: str,
@@ -150,15 +225,16 @@ def publish_account_facts_envelope(
     timeout_seconds: float = 15.0,
     opener: Callable[..., Any] | None = None,
 ) -> AccountFactsPublishResult:
-    """POST a validated v2 account-facts envelope with Bearer auth (no redirects, fail-closed)."""
-    if (
-        not isinstance(sync_token, str)
-        or not sync_token.isascii()
-        or not sync_token.strip()
-        or any(ch.isspace() for ch in sync_token)
-    ):
+    """POST a validated v2 account-facts envelope with Bearer auth (no redirects, fail-closed).
+
+    When ``opener`` is omitted, a redirect-forbidding HTTPS opener is used. Callers supplying
+    a custom ``opener`` (primarily for unit tests) assume responsibility for disabling redirects.
+    """
+    if not _is_valid_sync_token(sync_token):
         return AccountFactsPublishResult(ok=False, status_code=None, error_code="sync_config_invalid")
-    if not isinstance(payload, dict) or payload.get("schema_version") != ENVELOPE_SCHEMA_V2:
+    try:
+        validate_account_facts_envelope_v2(payload)
+    except ValueError:
         return AccountFactsPublishResult(ok=False, status_code=None, error_code="invalid_envelope_schema")
     try:
         validated_url = _validate_https_sync_url(sync_url)
@@ -174,7 +250,7 @@ def publish_account_facts_envelope(
             data=body,
             method="POST",
             headers={
-                "Authorization": f"Bearer {sync_token.strip()}",
+                "Authorization": f"Bearer {sync_token}",
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },

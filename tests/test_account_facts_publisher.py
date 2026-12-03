@@ -302,12 +302,144 @@ def test_publish_account_facts_envelope_blocks_redirects_via_real_opener_and_han
         opener=_http_exc,
     ).error_code == "network_error"
 
-    # Schema file parses cleanly and matches the builder's required fields.
+    # Schema file is valid Draft 2020-12 and builder output validates end-to-end.
+    jsonschema = pytest.importorskip("jsonschema")
     schema_path = Path(__file__).resolve().parents[1] / "schemas" / "account-facts-envelope.v2.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    assert schema["properties"]["schema_version"]["const"] == ENVELOPE_SCHEMA_V2
-    for req_key in schema["required"]:
-        assert req_key in payload
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+    validator.validate(payload)
+
+    # Offset RFC 3339 timestamps are normalized to canonical UTC 'Z' and validate against schema.
+    offset_env = build_account_facts_envelope_v2(
+        platform="schwab",
+        target_id="schwab:live",
+        source_binding_id="c" * 64,
+        account_scope="live",
+        observed_started_at="2026-12-03T23:00:00+08:00",
+        observed_finished_at="2026-12-03T23:01:00.500+08:00",
+        balances=[{"currency": "USD", "net_assets": "50.00"}],
+        broker_extensions={},
+    )
+    assert offset_env["observed_started_at"] == "2026-12-03T15:00:00Z"
+    assert offset_env["observed_finished_at"] == "2026-12-03T15:01:00.5Z"
+    assert "broker_extensions" not in offset_env
+    validator.validate(offset_env)
+
+    # Non-RFC3339 timestamps (space separator, basic format, colon-less offset) fail closed.
+    for bad_ts in (
+        "2026-12-03 15:00:00Z",
+        "20261203T150000Z",
+        "2026-12-03T15:00:00+0000",
+        "2026-12-03T15:00:00+00:00:00",
+    ):
+        with pytest.raises(ValueError, match="invalid_observed_started_at"):
+            build_account_facts_envelope_v2(
+                platform="ibkr",
+                target_id="ibkr:main",
+                source_binding_id="a" * 64,
+                account_scope="live",
+                observed_started_at=bad_ts,
+                observed_finished_at="2026-12-03T15:01:00Z",
+                balances=[],
+            )
+
+    # Non-list balance/cash rows and non-dict broker_extensions fail closed.
+    with pytest.raises(ValueError, match="invalid_balance_rows"):
+        build_account_facts_envelope_v2(
+            platform="ibkr",
+            target_id="ibkr:main",
+            source_binding_id="a" * 64,
+            account_scope="live",
+            observed_started_at="2026-12-03T15:00:00Z",
+            observed_finished_at="2026-12-03T15:01:00Z",
+            balances="not-a-list",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="invalid_cash_rows"):
+        build_account_facts_envelope_v2(
+            platform="ibkr",
+            target_id="ibkr:main",
+            source_binding_id="a" * 64,
+            account_scope="live",
+            observed_started_at="2026-12-03T15:00:00Z",
+            observed_finished_at="2026-12-03T15:01:00Z",
+            balances=[],
+            cash={"currency": "USD"},  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="invalid_broker_extensions"):
+        build_account_facts_envelope_v2(
+            platform="ibkr",
+            target_id="ibkr:main",
+            source_binding_id="a" * 64,
+            account_scope="live",
+            observed_started_at="2026-12-03T15:00:00Z",
+            observed_finished_at="2026-12-03T15:01:00Z",
+            balances=[],
+            broker_extensions=["bad"],  # type: ignore[arg-type]
+        )
+
+    # publish_account_facts_envelope rejects hand-crafted schema-invalid payloads even with v2 schema_version.
+    for invalid_payload in (
+        {"schema_version": ENVELOPE_SCHEMA_V2},
+        {**payload, "unexpected_key": 1},
+        {**payload, "broker_reported_balances": [{"currency": "USD", "net_assets": "NaN"}]},
+        {**payload, "observed_started_at": "2026-12-03 15:00:00Z"},
+    ):
+        res_bad = publish_account_facts_envelope(
+            sync_url="https://console.example.invalid/sync",
+            sync_token="tok-123",
+            payload=invalid_payload,
+            opener=_http_304,
+        )
+        assert res_bad.ok is False
+        assert res_bad.error_code == "invalid_envelope_schema"
+
+    # Control characters (e.g. NUL) in token or URL fail closed as sync_config_invalid.
+    assert publish_account_facts_envelope(
+        sync_url="https://console.example.invalid/sync",
+        sync_token="tok\x00evil",
+        payload=payload,
+        opener=_http_304,
+    ).error_code == "sync_config_invalid"
+    assert publish_account_facts_envelope(
+        sync_url="https://console.example.invalid/sync\x00evil",
+        sync_token="tok-123",
+        payload=payload,
+        opener=_http_304,
+    ).error_code == "sync_config_invalid"
+
+    # Location-less 302 and 308 redirects through real opener fail closed and close stream.
+    for status_code in (302, 308):
+        closed_edge: list[bool] = []
+
+        class _EdgeBytesIO(io.BytesIO):
+            def close(self):
+                closed_edge.append(True)
+                super().close()
+
+        class _EdgeHTTPSHandler(urllib_request.HTTPSHandler):
+            def https_open(self, req):
+                headers = Message()
+                if status_code == 308:
+                    headers["Location"] = "https://attacker.example.invalid/steal"
+                resp = addinfourl(_EdgeBytesIO(b""), headers, req.full_url, code=status_code)
+                resp.msg = "Redirect"
+                return resp
+
+        monkeypatch.setattr(
+            urllib_request,
+            "build_opener",
+            lambda *handlers, _h=_EdgeHTTPSHandler: real_build_opener(_h(), *handlers),
+        )
+        edge_res = publish_account_facts_envelope(
+            sync_url="https://console.example.invalid/api/account-facts/sync",
+            sync_token="tok-secret",
+            payload=payload,
+        )
+        assert edge_res.ok is False
+        assert edge_res.status_code == status_code
+        assert edge_res.error_code == "redirect_forbidden"
+        assert closed_edge
 
     def _buggy_opener(req, timeout=None):
         raise TypeError("unexpected_signature_bug")

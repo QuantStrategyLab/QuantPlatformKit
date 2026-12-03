@@ -40,6 +40,7 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Pending order evidence v1](pending-order-evidence-v1.md): optional journal evidence without budget release.
 - [Paper execution consumer](paper-execution-command-consumer.md), [portfolio action matrix](strategy-portfolio-action-matrix.md) and [evidence package](evidence-package-template.md).
 - [IBKR read-only order outcomes](ibkr-order-outcomes.md): identity-bound terminal observations without execution authority.
+- [Account-facts envelope v2 schema](../schemas/account-facts-envelope.v2.schema.json): additive, platform-agnostic `qsl.account_facts_envelope.v2` schema and fail-closed HTTPS publisher (`quant_platform_kit.common.account_facts_publisher`); existing broker v1 sync payloads remain unchanged until downstream repos opt in.
 
 ## Research, backtesting, and promotion
 
