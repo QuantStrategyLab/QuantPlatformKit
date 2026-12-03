@@ -29,7 +29,7 @@ spec = load_v2_policy()            # packaged frozen V2-S0 spec
 spec.status                        # "frozen"
 spec.spec_digest                   # sha256 of the canonical JSON
 spec.require_clock_stopped()       # passes while the clock is off
-spec.require_frozen()              # passes for the frozen spec; raises on drafts
+spec.require_frozen()              # passes when frozen; raises if spec or bucket B is unfrozen
 ```
 
 `load_v2_policy` rejects an unknown schema, an unknown status, a missing clock
