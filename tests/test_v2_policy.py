@@ -50,7 +50,8 @@ def _mutated_spec(tmp_path: Path, **changes: object) -> Path:
 def test_default_spec_matches_the_code_policy() -> None:
     spec = load_v2_policy()
     assert spec.policy == V2RegimePolicy()
-    assert spec.status == "draft_pending_owner_freeze"
+    assert spec.status == "frozen"
+    assert spec.spec.get("spec_version") == "v2-s0-frozen-2026-12-03"
     assert spec.bucket_b_symbol == "SCHD"
     assert spec.bucket_b_weight == pytest.approx(0.30)
     assert spec.clock_started is False
@@ -64,17 +65,19 @@ def test_spec_digest_is_canonical_across_formatting(tmp_path: Path) -> None:
     assert load_v2_policy(reformatted).spec_digest == load_v2_policy().spec_digest
 
 
-def test_draft_spec_cannot_start_a_clock() -> None:
-    spec = load_v2_policy()
+def test_draft_spec_cannot_start_a_clock(tmp_path: Path) -> None:
+    spec = load_v2_policy(_mutated_spec(tmp_path, **{"status": "draft_pending_owner_freeze"}))
     spec.require_clock_stopped()
     with pytest.raises(V2SpecNotFrozenError):
         spec.require_frozen()
 
 
 def test_frozen_spec_passes_the_clock_gate(tmp_path: Path) -> None:
-    spec = load_v2_policy(_mutated_spec(tmp_path, **{"status": "frozen"}))
+    spec = load_v2_policy()
     spec.require_frozen()
-    assert spec.spec_digest != load_v2_policy().spec_digest
+    spec.require_clock_stopped()
+    draft = load_v2_policy(_mutated_spec(tmp_path, **{"status": "draft_pending_owner_freeze"}))
+    assert spec.spec_digest != draft.spec_digest
 
 
 def test_candidate_record_is_deterministic_and_verifiable() -> None:
@@ -381,7 +384,8 @@ def test_valid_envelope_rejects_empty_weights() -> None:
 
 def test_e3_freeze_package_matches_calibrated_tiers_and_capital_scaling() -> None:
     spec = load_v2_policy()
-    assert spec.status == "draft_pending_owner_freeze"
+    assert spec.status == "frozen"
+    spec.require_frozen()
     assert spec.lambda_curve is not None
     expected_curve = {
         63: (
