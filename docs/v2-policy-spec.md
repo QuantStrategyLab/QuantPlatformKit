@@ -15,8 +15,10 @@ notional bankroll, execution assumptions, and evaluation budget, and
 `spec_digest` pins that document for the ledger and for downstream consumers.
 
 The current status is `frozen` (`v2-s0-frozen-2026-12-03`, owner-approved);
-bucket B is frozen to `SCHD`, while `clock.started` remains `false` until
-separate owner clock-start authorization.
+bucket B is frozen to `SCHD` (`bucket_b.status == "frozen"`). A caller that
+needs a forward observation clock must obtain an owner-frozen spec whose
+top-level `status` is `frozen` and whose `bucket_b.status` is `frozen`;
+`clock.started` remains `false` until separate owner clock-start authorization.
 
 ## Loading
 

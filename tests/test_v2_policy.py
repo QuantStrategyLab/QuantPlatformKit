@@ -52,6 +52,7 @@ def test_default_spec_matches_the_code_policy() -> None:
     assert spec.policy == V2RegimePolicy()
     assert spec.status == "frozen"
     assert spec.spec.get("spec_version") == "v2-s0-frozen-2026-12-03"
+    assert spec.spec["bucket_b"]["status"] == "frozen"
     assert spec.bucket_b_symbol == "SCHD"
     assert spec.bucket_b_weight == pytest.approx(0.30)
     assert spec.clock_started is False
@@ -69,6 +70,15 @@ def test_draft_spec_cannot_start_a_clock(tmp_path: Path) -> None:
     spec = load_v2_policy(_mutated_spec(tmp_path, **{"status": "draft_pending_owner_freeze"}))
     spec.require_clock_stopped()
     with pytest.raises(V2SpecNotFrozenError):
+        spec.require_frozen()
+
+
+def test_frozen_spec_requires_frozen_bucket_b(tmp_path: Path) -> None:
+    spec = load_v2_policy(
+        _mutated_spec(tmp_path, **{"bucket_b.status": "selected_pending_owner_freeze"})
+    )
+    spec.require_clock_stopped()
+    with pytest.raises(V2SpecNotFrozenError, match="bucket_b.status"):
         spec.require_frozen()
 
 

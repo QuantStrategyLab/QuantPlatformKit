@@ -472,10 +472,16 @@ class V2PolicySpec:
         object.__setattr__(self, "tier_scaling_configs", MappingProxyType(configs))
 
     def require_frozen(self) -> None:
-        """Raise unless the owner has frozen this spec for forward observation."""
+        """Raise unless the owner has frozen both the spec and bucket B."""
         if self.status != V2_SPEC_FROZEN:
             raise V2SpecNotFrozenError(
                 f"V2 spec status is {self.status!r}; owner freeze is required before a clock can start"
+            )
+        bucket_b = self.spec.get("bucket_b")
+        bucket_b_status = bucket_b.get("status") if isinstance(bucket_b, Mapping) else None
+        if bucket_b_status != V2_SPEC_FROZEN:
+            raise V2SpecNotFrozenError(
+                f"V2 bucket_b.status is {bucket_b_status!r}; bucket B must be frozen before a clock can start"
             )
         if self.lambda_curve is None or not self.tier_scaling_configs:
             raise V2PolicySpecError("frozen V2 spec must include validated lambda_curve and tier_scaling_configs")
