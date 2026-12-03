@@ -14,21 +14,22 @@ later edit cannot be distinguished from a documentation change. The packaged
 notional bankroll, execution assumptions, and evaluation budget, and
 `spec_digest` pins that document for the ledger and for downstream consumers.
 
-The current status is `draft_pending_owner_freeze`; bucket B is the selected
-`SCHD` sleeve, which still awaits the owner freeze. A caller that needs a
-forward observation clock must first obtain an owner-frozen spec whose status
-is `frozen` and whose bucket-B ETF is frozen.
+The current status is `frozen` (`v2-s0-frozen-2026-12-03`, owner-approved);
+bucket B is frozen to `SCHD` (`bucket_b.status == "frozen"`). A caller that
+needs a forward observation clock must obtain an owner-frozen spec whose
+top-level `status` is `frozen` and whose `bucket_b.status` is `frozen`;
+`clock.started` remains `false` until separate owner clock-start authorization.
 
 ## Loading
 
 ```python
 from quant_platform_kit.risk import load_v2_policy
 
-spec = load_v2_policy()            # packaged draft
-spec.status                        # "draft_pending_owner_freeze"
+spec = load_v2_policy()            # packaged frozen V2-S0 spec
+spec.status                        # "frozen"
 spec.spec_digest                   # sha256 of the canonical JSON
 spec.require_clock_stopped()       # passes while the clock is off
-spec.require_frozen()              # raises until the owner freezes the spec
+spec.require_frozen()              # passes when frozen; raises if spec or bucket B is unfrozen
 ```
 
 `load_v2_policy` rejects an unknown schema, an unknown status, a missing clock
