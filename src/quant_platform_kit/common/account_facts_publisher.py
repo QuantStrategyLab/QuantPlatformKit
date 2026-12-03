@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 from dataclasses import dataclass
@@ -64,7 +65,7 @@ def _validate_money_rows(rows: list[dict[str, Any]], *, field: str, kind: str) -
     normalized: list[dict[str, str]] = []
     seen_currencies: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or set(row.keys()) != {"currency", field}:
             raise ValueError(f"invalid_{kind}_row")
         raw_currency = row.get("currency")
         raw_amount = row.get(field)
@@ -82,7 +83,7 @@ def _validate_money_rows(rows: list[dict[str, Any]], *, field: str, kind: str) -
 
 
 def _validate_https_sync_url(sync_url: str) -> str:
-    if not isinstance(sync_url, str):
+    if not isinstance(sync_url, str) or not sync_url.isascii():
         raise ValueError("sync_url_invalid")
     trimmed = sync_url.strip()
     if not trimmed or any(ch.isspace() for ch in trimmed):
@@ -150,7 +151,12 @@ def publish_account_facts_envelope(
     opener: Callable[..., Any] | None = None,
 ) -> AccountFactsPublishResult:
     """POST a validated v2 account-facts envelope with Bearer auth (no redirects, fail-closed)."""
-    if not isinstance(sync_token, str) or not sync_token.strip() or any(ch.isspace() for ch in sync_token):
+    if (
+        not isinstance(sync_token, str)
+        or not sync_token.isascii()
+        or not sync_token.strip()
+        or any(ch.isspace() for ch in sync_token)
+    ):
         return AccountFactsPublishResult(ok=False, status_code=None, error_code="sync_config_invalid")
     if not isinstance(payload, dict) or payload.get("schema_version") != ENVELOPE_SCHEMA_V2:
         return AccountFactsPublishResult(ok=False, status_code=None, error_code="invalid_envelope_schema")
@@ -193,5 +199,5 @@ def publish_account_facts_envelope(
                 pass
         err_code = "redirect_forbidden" if exc.code in _REDIRECT_STATUS_CODES else f"http_{exc.code}"
         return AccountFactsPublishResult(ok=False, status_code=exc.code, error_code=err_code)
-    except (urllib_error.URLError, TimeoutError, OSError):
+    except (urllib_error.URLError, http.client.HTTPException, TimeoutError, OSError):
         return AccountFactsPublishResult(ok=False, status_code=None, error_code="network_error")

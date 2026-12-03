@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 from datetime import datetime
 from email.message import Message
+from pathlib import Path
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 from urllib.response import addinfourl
@@ -274,6 +276,38 @@ def test_publish_account_facts_envelope_blocks_redirects_via_real_opener_and_han
     )
     assert rnet.ok is False
     assert rnet.error_code == "network_error"
+
+    # Non-ASCII URL/token rejected cleanly, and http.client.HTTPException maps to network_error.
+    assert publish_account_facts_envelope(
+        sync_url="https://console.example.invalid/sync",
+        sync_token="tok-中文",
+        payload=payload,
+        opener=_http_304,
+    ).error_code == "sync_config_invalid"
+
+    assert publish_account_facts_envelope(
+        sync_url="https://console.example.invalid/sync/中文",
+        sync_token="tok-123",
+        payload=payload,
+        opener=_http_304,
+    ).error_code == "sync_config_invalid"
+
+    def _http_exc(req, timeout=None):
+        raise http.client.BadStatusLine("bad status line")
+
+    assert publish_account_facts_envelope(
+        sync_url="https://console.example.invalid/sync",
+        sync_token="tok-123",
+        payload=payload,
+        opener=_http_exc,
+    ).error_code == "network_error"
+
+    # Schema file parses cleanly and matches the builder's required fields.
+    schema_path = Path(__file__).resolve().parents[1] / "schemas" / "account-facts-envelope.v2.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert schema["properties"]["schema_version"]["const"] == ENVELOPE_SCHEMA_V2
+    for req_key in schema["required"]:
+        assert req_key in payload
 
     def _buggy_opener(req, timeout=None):
         raise TypeError("unexpected_signature_bug")
