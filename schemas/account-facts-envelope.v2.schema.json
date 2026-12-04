@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantstrategylab.github.io/QuantPlatformKit/schemas/account-facts-envelope.v2.schema.json",
+  "title": "QSL Account Facts Envelope v2",
+  "description": "Canonical platform-agnostic account-facts envelope produced by broker runtimes and published over HTTPS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "platform",
+    "target_id",
+    "source_binding_id",
+    "account_scope",
+    "observed_started_at",
+    "observed_finished_at",
+    "broker_reported_balances",
+    "cash"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "qsl.account_facts_envelope.v2"
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_binding_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "account_scope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "observed_started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "observed_finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "broker_reported_balances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["currency", "net_assets"],
+        "properties": {
+          "currency": { "type": "string", "minLength": 1 },
+          "net_assets": { "type": "string", "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$" }
+        }
+      }
+    },
+    "cash": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["currency", "amount"],
+        "properties": {
+          "currency": { "type": "string", "minLength": 1 },
+          "amount": { "type": "string", "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$" }
+        }
+      }
+    },
+    "broker_extensions": {
+      "type": "object"
+    }
+  }
+}
