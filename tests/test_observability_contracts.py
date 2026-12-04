@@ -781,3 +781,17 @@ def test_evaluator_accepts_builder_microsecond_timestamp_end_to_end() -> None:
     assert decision.healthy is True
     assert decision.reason_codes == ()
     assert decision.sources == {"ibkr-gateway": "ok"}
+
+    slow_obs = build_broker_heartbeat_observation(
+        source="ibkr-gateway",
+        status="ok",
+        observed_at=observed_at,
+        latency_ms=5000.5,
+    )
+    slow_decision = evaluate_broker_heartbeat(
+        [slow_obs],
+        required_sources=["ibkr-gateway"],
+        now=NOW,
+    )
+    assert slow_decision.healthy is False
+    assert "SLOW_SOURCE:ibkr-gateway" in slow_decision.reason_codes
