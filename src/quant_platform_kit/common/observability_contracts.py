@@ -14,12 +14,10 @@ import math
 import re
 from typing import AbstractSet
 
-from quant_platform_kit.risk.broker_heartbeat import (
-    HEARTBEAT_SCHEMA,
-    STATUS_DEGRADED,
-    STATUS_FAILED,
-    STATUS_OK,
-)
+HEARTBEAT_SCHEMA = "qsl.broker_heartbeat.v1"
+STATUS_OK = "ok"
+STATUS_DEGRADED = "degraded"
+STATUS_FAILED = "failed"
 
 STATIC_SOURCE_BINDING_KIND = "deployment_scope_stable"
 LEGACY_SOURCE_BINDING_KIND = "deployment_scope_token_version"
@@ -181,11 +179,15 @@ def validate_source_binding(
     return _unavailable_source_binding(kind=recognized_kind)
 
 
+_URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
 def _exception_words(exc: BaseException) -> frozenset[str]:
     parts = (type(exc).__name__, str(exc))
     words: list[str] = []
     for part in parts:
-        text = part.replace("_", " ").replace("-", " ")
+        cleaned = _URL_PATTERN.sub(" ", part)
+        text = cleaned.replace("_", " ").replace("-", " ")
         text = _CAMEL_BOUNDARY_PATTERN.sub(" ", text)
         text = _ACRONYM_BOUNDARY_PATTERN.sub(" ", text)
         words.extend(_WORD_PATTERN.findall(text.lower()))
@@ -207,7 +209,7 @@ def _is_upstream_timeout(words: frozenset[str]) -> bool:
         return True
     if words & {"connect", "connection", "network", "socket"}:
         return True
-    return "504" in words
+    return False
 
 
 def _is_auth_rejected(words: frozenset[str]) -> bool:
@@ -217,9 +219,7 @@ def _is_auth_rejected(words: frozenset[str]) -> bool:
         return True
     if "app" in words and "key" in words:
         return True
-    if ("permission" in words or "access" in words) and (
-        "denied" in words or "rejected" in words
-    ):
+    if "access" in words and ("denied" in words or "rejected" in words):
         return True
     if ("credential" in words or "credentials" in words) and (
         words & {"invalid", "missing", "rejected", "revoked"}
@@ -272,9 +272,7 @@ def classify_snapshot_failure_category(
     words = _exception_words(exc)
     if _is_token_expired(words):
         return _BROKER_TOKEN_EXPIRED
-    if isinstance(exc, (TimeoutError, ConnectionError)) or (
-        "504" in words and not (words & {"401", "403", "401004", "403205"})
-    ):
+    if isinstance(exc, (TimeoutError, ConnectionError)) or "504" in words:
         return _BROKER_UPSTREAM_TIMEOUT
     if _is_auth_rejected(words):
         return _BROKER_AUTH_REJECTED
@@ -344,7 +342,7 @@ def reconcile_routine_observation_counts(
             return False, None
         if old_value is None:
             return True, None
-        return True, dict(old_value)
+        return True, _validate_observation_counts(old_value, allowed_keys=allowed_keys)
 
     incoming_norm = _validate_observation_counts(incoming, allowed_keys=allowed_keys)
     if key_present:

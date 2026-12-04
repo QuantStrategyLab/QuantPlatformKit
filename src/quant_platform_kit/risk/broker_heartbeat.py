@@ -19,15 +19,17 @@ import math
 import re
 
 from quant_platform_kit.common.jsonio import strict_json_loads
+from quant_platform_kit.common.observability_contracts import (
+    HEARTBEAT_SCHEMA,
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_OK,
+)
 
-HEARTBEAT_SCHEMA = "qsl.broker_heartbeat.v1"
 DEFAULT_MAX_AGE = timedelta(minutes=2)
 DEFAULT_MAX_LATENCY_MS = 5_000
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 
-STATUS_OK = "ok"
-STATUS_DEGRADED = "degraded"
-STATUS_FAILED = "failed"
 _STATUSES = frozenset({STATUS_OK, STATUS_DEGRADED, STATUS_FAILED})
 
 _RFC3339_RE = re.compile(

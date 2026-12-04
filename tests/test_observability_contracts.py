@@ -727,6 +727,33 @@ def test_classifier_handles_exact_codes_and_504_url_with_auth_path() -> None:
         )
         == "broker_upstream_timeout"
     )
+    assert (
+        classify_snapshot_failure_category(
+            RuntimeError("HTTP Error 504: Gateway Timeout for url: https://host.example/403/x")
+        )
+        == "broker_upstream_timeout"
+    )
     assert classify_snapshot_failure_category(RuntimeError("401003 access token expired")) == "broker_token_expired"
     assert classify_snapshot_failure_category(RuntimeError("401004 token invalid")) == "broker_auth_rejected"
     assert classify_snapshot_failure_category(RuntimeError("403205 ip is not allowed")) == "broker_auth_rejected"
+
+
+def test_reconcile_validates_existing_mapping_when_incoming_is_none() -> None:
+    with pytest.raises(ValueError, match="candidate_plugin_observations_invalid"):
+        reconcile_routine_observation_counts({"routine_observation_counts": {"watch": True}}, None)
+
+
+def test_evaluator_accepts_matching_schema_and_schema_version() -> None:
+    dual = {
+        "schema": HEARTBEAT_SCHEMA,
+        "schema_version": HEARTBEAT_SCHEMA,
+        "source": "ibkr-gateway",
+        "status": "ok",
+        "observed_at": "2026-11-30T12:00:00Z",
+    }
+    decision = evaluate_broker_heartbeat(
+        [dual],
+        required_sources=["ibkr-gateway"],
+        now=NOW,
+    )
+    assert decision.healthy is True
