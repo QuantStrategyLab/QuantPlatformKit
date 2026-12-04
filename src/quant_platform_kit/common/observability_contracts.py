@@ -125,9 +125,12 @@ def build_static_source_binding(
 ) -> dict[str, object]:
     """Build a stable deployment-scope source binding.
 
-    The digest uses the same canonical JSON shape as the LongBridge
-    ``deployment_scope_stable`` binding: sorted keys, compact separators, and
-    ASCII escaping. Missing or non-string required fields stay unavailable.
+    The digest uses the same canonical JSON shape as
+    ``LongBridgePlatform/src/longbridge_platform/application/broker_reconciliation.py``
+    (``build_account_snapshot_source_binding(..., stable_binding=True)``):
+    sorted keys (``account_scope`` uppercased, ``project_id``, ``service``,
+    optional non-empty ``region``), compact separators, and ASCII escaping.
+    Missing or non-string required fields stay unavailable.
     """
     project = _required_text(project_id)
     service_name = _required_text(service)
@@ -411,9 +414,13 @@ def build_broker_heartbeat_observation(
 
 __all__ = (
     "ALLOWED_ROUTINE_OBSERVATION_KEYS",
+    "HEARTBEAT_SCHEMA",
     "LEGACY_SOURCE_BINDING_KIND",
     "SAFE_SNAPSHOT_FAILURE_CATEGORIES",
     "STATIC_SOURCE_BINDING_KIND",
+    "STATUS_DEGRADED",
+    "STATUS_FAILED",
+    "STATUS_OK",
     "VALID_SOURCE_BINDING_KINDS",
     "build_broker_heartbeat_observation",
     "build_static_source_binding",

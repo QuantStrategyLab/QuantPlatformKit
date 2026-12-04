@@ -34,6 +34,11 @@ SERVICE = "example-service"
 ACCOUNT_SCOPE = "U00000001"
 REGION = "us-central1"
 
+# Reference vectors independently verified byte-identical against
+# LongBridgePlatform/src/longbridge_platform/application/broker_reconciliation.py
+# build_account_snapshot_source_binding(..., stable_binding=True) for:
+#   BASE_DIGEST   = sha256('{"account_scope":"U00000001","project_id":"example-project","service":"example-service"}')
+#   REGION_DIGEST = sha256('{"account_scope":"U00000001","project_id":"example-project","region":"us-central1","service":"example-service"}')
 BASE_DIGEST = "341ae2c310ec7e05de7eec4ae7e669aeb272bb4957f031c9cc45172e56059037"
 REGION_DIGEST = "d18c4ebe015ca4629154274c776503bed08a423b16654b3fec985d14c970a180"
 
@@ -757,3 +762,22 @@ def test_evaluator_accepts_matching_schema_and_schema_version() -> None:
         now=NOW,
     )
     assert decision.healthy is True
+
+
+def test_evaluator_accepts_builder_microsecond_timestamp_end_to_end() -> None:
+    observed_at = datetime(2026, 11, 30, 11, 59, 58, 123456, tzinfo=timezone.utc)
+    observation = build_broker_heartbeat_observation(
+        source="ibkr-gateway",
+        status="ok",
+        observed_at=observed_at,
+        latency_ms=42,
+    )
+    assert observation["observed_at"] == "2026-11-30T11:59:58.123456Z"
+    decision = evaluate_broker_heartbeat(
+        [observation],
+        required_sources=["ibkr-gateway"],
+        now=NOW,
+    )
+    assert decision.healthy is True
+    assert decision.reason_codes == ()
+    assert decision.sources == {"ibkr-gateway": "ok"}
