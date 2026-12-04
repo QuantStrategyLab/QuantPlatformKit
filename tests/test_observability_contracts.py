@@ -710,20 +710,44 @@ def test_evaluator_still_accepts_legacy_schema_key() -> None:
 
 
 def test_evaluator_rejects_conflicting_schema_and_schema_version() -> None:
-    conflicting = {
-        "schema": HEARTBEAT_SCHEMA,
-        "schema_version": "other",
+    for conflicting in (
+        {
+            "schema": HEARTBEAT_SCHEMA,
+            "schema_version": "other",
+            "source": "ibkr-gateway",
+            "status": "ok",
+            "observed_at": "2026-11-30T12:00:00Z",
+        },
+        {
+            "schema": "other",
+            "schema_version": HEARTBEAT_SCHEMA,
+            "source": "ibkr-gateway",
+            "status": "ok",
+            "observed_at": "2026-11-30T12:00:00Z",
+        },
+    ):
+        decision = evaluate_broker_heartbeat(
+            [conflicting],
+            required_sources=["ibkr-gateway"],
+            now=NOW,
+        )
+        assert decision.healthy is False
+        assert "INVALID_SCHEMA" in decision.reason_codes
+
+
+def test_evaluator_accepts_schema_version_only_payload() -> None:
+    payload = {
+        "schema_version": HEARTBEAT_SCHEMA,
         "source": "ibkr-gateway",
         "status": "ok",
         "observed_at": "2026-11-30T12:00:00Z",
     }
     decision = evaluate_broker_heartbeat(
-        [conflicting],
+        [payload],
         required_sources=["ibkr-gateway"],
         now=NOW,
     )
-    assert decision.healthy is False
-    assert "INVALID_SCHEMA" in decision.reason_codes
+    assert decision.healthy is True
 
 
 def test_classifier_handles_exact_codes_and_504_url_with_auth_path() -> None:
