@@ -501,6 +501,7 @@ def test_reconcile_routine_observation_counts_accepts_mapping_proxy() -> None:
 def test_build_broker_heartbeat_observation_happy_path() -> None:
     observation = _observation(latency_ms=120, reason_code="gateway.ok")
     assert observation == {
+        "schema": HEARTBEAT_SCHEMA,
         "schema_version": HEARTBEAT_SCHEMA,
         "source": "ibkr-gateway",
         "status": "ok",
@@ -517,6 +518,7 @@ def test_build_broker_heartbeat_observation_accepts_positional_arguments() -> No
 def test_build_broker_heartbeat_observation_omits_optional_fields() -> None:
     observation = _observation()
     assert observation == {
+        "schema": HEARTBEAT_SCHEMA,
         "schema_version": HEARTBEAT_SCHEMA,
         "source": "ibkr-gateway",
         "status": "ok",
@@ -726,6 +728,11 @@ def test_evaluator_rejects_conflicting_schema_and_schema_version() -> None:
 
 def test_classifier_handles_exact_codes_and_504_url_with_auth_path() -> None:
     assert classify_snapshot_failure_category(RuntimeError("invalid row 4032")) == "snapshot_data_invalid"
+    assert classify_snapshot_failure_category(RuntimeError("invalid row 403")) == "snapshot_data_invalid"
+    assert classify_snapshot_failure_category(RuntimeError("api key invalid")) == "broker_auth_rejected"
+    assert classify_snapshot_failure_category(RuntimeError("denied")) == "broker_auth_rejected"
+    assert classify_snapshot_failure_category(RuntimeError("HTTP 403")) == "broker_auth_rejected"
+    assert classify_snapshot_failure_category(RuntimeError("HTTP status 401")) == "broker_auth_rejected"
     assert (
         classify_snapshot_failure_category(
             RuntimeError("HTTP Error 504: Gateway Timeout for url: https://example.com/auth")

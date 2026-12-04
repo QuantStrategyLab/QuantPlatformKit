@@ -10,6 +10,7 @@ authority.
 ```json
 {
   "schema": "qsl.broker_heartbeat.v1",
+  "schema_version": "qsl.broker_heartbeat.v1",
   "source": "ibkr-gateway",
   "status": "ok",
   "observed_at": "2026-11-30T11:59:50Z",
@@ -22,12 +23,12 @@ authority.
 a timezone (whole seconds or fractional seconds). `latency_ms` is optional (`int`
 or finite non-negative `float`).
 
-New collectors built with `build_broker_heartbeat_observation` emit
-`"schema_version": "qsl.broker_heartbeat.v1"`. The evaluator accepts either
-`schema_version` or legacy `schema` and fails closed (`INVALID_SCHEMA`) if both
-keys are present and disagree. Downstream platforms pinned to older
-`QuantPlatformKit` commits must upgrade to a commit containing this dual-key
-evaluator before switching collectors to `schema_version`-only payloads.
+New collectors built with `build_broker_heartbeat_observation` emit both
+`"schema": "qsl.broker_heartbeat.v1"` and
+`"schema_version": "qsl.broker_heartbeat.v1"` so legacy pinned evaluators and
+new evaluators stay mutually compatible during rollout. The evaluator accepts
+either key and fails closed (`INVALID_SCHEMA`) if both keys are present and
+disagree.
 
 ## Evaluation
 

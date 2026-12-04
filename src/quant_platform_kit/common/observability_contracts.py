@@ -71,8 +71,14 @@ _AUTH_WORDS = frozenset(
         "unauthenticated",
         "forbidden",
         "permission",
+        "denied",
         "signature",
     }
+)
+_HTTP_AUTH_STATUS_PATTERN = re.compile(
+    r"(?:\b(?:http|status|code|error|response|request|gateway|broker)\b[^a-z0-9]{0,16}\b(?:401|403)\b)"
+    r"|(?:\b(?:401|403)\b[^a-z0-9]{0,16}\b(?:unauthorized|forbidden|auth|denied|error)\b)",
+    re.IGNORECASE,
 )
 _DATA_INVALID_WORDS = frozenset(
     {
@@ -215,12 +221,14 @@ def _is_upstream_timeout(words: frozenset[str]) -> bool:
     return False
 
 
-def _is_auth_rejected(words: frozenset[str]) -> bool:
+def _is_auth_rejected(words: frozenset[str], cleaned_text: str = "") -> bool:
     if words & _AUTH_WORDS:
         return True
-    if words & {"401", "403", "401004", "403205"}:
+    if words & {"401004", "403205"}:
         return True
-    if "app" in words and "key" in words:
+    if cleaned_text and _HTTP_AUTH_STATUS_PATTERN.search(cleaned_text):
+        return True
+    if ("app" in words or "api" in words) and "key" in words:
         return True
     if "access" in words and ("denied" in words or "rejected" in words):
         return True
@@ -275,11 +283,12 @@ def classify_snapshot_failure_category(
             pass
 
     words = _exception_words(exc)
+    cleaned_text = _URL_PATTERN.sub(" ", f"{type(exc).__name__} {exc}")
     if _is_token_expired(words):
         return _BROKER_TOKEN_EXPIRED
     if isinstance(exc, (TimeoutError, ConnectionError)) or "504" in words:
         return _BROKER_UPSTREAM_TIMEOUT
-    if _is_auth_rejected(words):
+    if _is_auth_rejected(words, cleaned_text):
         return _BROKER_AUTH_REJECTED
     if _is_upstream_timeout(words):
         return _BROKER_UPSTREAM_TIMEOUT
@@ -389,6 +398,7 @@ def build_broker_heartbeat_observation(
         raise ValueError("invalid_status")
 
     observation: dict[str, object] = {
+        "schema": HEARTBEAT_SCHEMA,
         "schema_version": HEARTBEAT_SCHEMA,
         "source": source_name,
         "status": status,
