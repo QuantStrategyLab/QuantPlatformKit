@@ -124,17 +124,14 @@ def _index_observations(
             continue
         # New collectors emit schema_version; keep accepting legacy schema,
         # but reject payloads where both fields are present and disagree.
-        if "schema" in payload and "schema_version" in payload:
-            if payload.get("schema") != payload.get("schema_version"):
-                reasons.append("INVALID_SCHEMA")
-                continue
-            schema_value = payload.get("schema_version")
-        else:
-            schema_value = (
-                payload.get("schema")
-                if "schema" in payload
-                else payload.get("schema_version")
-            )
+        schema_value = payload.get("schema_version", payload.get("schema"))
+        if (
+            "schema" in payload
+            and "schema_version" in payload
+            and payload["schema"] != payload["schema_version"]
+        ):
+            reasons.append("INVALID_SCHEMA")
+            continue
         if schema_value != HEARTBEAT_SCHEMA:
             reasons.append("INVALID_SCHEMA")
             continue

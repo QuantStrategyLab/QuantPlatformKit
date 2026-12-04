@@ -270,6 +270,8 @@ def classify_snapshot_failure_category(
             if isinstance(exc, data_invalid_types):
                 return _SNAPSHOT_DATA_INVALID
         except TypeError:
+            # Never-raise invariant: malformed caller type tuples degrade safely
+            # to closed-set word heuristics instead of leaking raw exceptions.
             pass
 
     words = _exception_words(exc)
