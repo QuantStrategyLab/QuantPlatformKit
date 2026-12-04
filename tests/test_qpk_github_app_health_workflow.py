@@ -11,18 +11,21 @@ AUTH_DOC_PATH = ROOT / "docs" / "qpk-repo-sync-auth.zh-CN.md"
 
 EXPECTED_REPOS = (
     "QuantPlatformKit",
-    "CnEquityStrategies",
     "HkEquityStrategies",
     "UsEquityStrategies",
-    "CryptoStrategies",
     "InteractiveBrokersPlatform",
     "LongBridgePlatform",
     "CharlesSchwabPlatform",
     "FirstradePlatform",
     "BinancePlatform",
-    "CnEquitySnapshotPipelines",
     "HkEquitySnapshotPipelines",
     "UsEquitySnapshotPipelines",
+)
+
+ARCHIVED_REPOS = (
+    "CnEquityStrategies",
+    "CryptoStrategies",
+    "CnEquitySnapshotPipelines",
     "CryptoLivePoolPipelines",
 )
 
@@ -34,6 +37,8 @@ APP_TOKEN_ACTION = (
 def _assert_repo_list(workflow: str) -> None:
     for repo in EXPECTED_REPOS:
         assert repo in workflow
+    for repo in ARCHIVED_REPOS:
+        assert repo not in workflow
 
 
 def test_github_app_health_workflow_is_read_only_fail_closed() -> None:

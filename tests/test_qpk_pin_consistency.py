@@ -48,10 +48,8 @@ class QpkPinConsistencyTests(unittest.TestCase):
     def test_rollout_tiers_cover_every_direct_execution_and_p1_consumer(self) -> None:
         self.assertEqual(
             {
-                "CnEquityStrategies",
                 "HkEquityStrategies",
                 "UsEquityStrategies",
-                "CryptoStrategies",
             },
             {repo.name for repo in STRATEGY_REPOS},
         )
@@ -67,10 +65,8 @@ class QpkPinConsistencyTests(unittest.TestCase):
         )
         self.assertEqual(
             {
-                "CnEquitySnapshotPipelines",
                 "HkEquitySnapshotPipelines",
                 "UsEquitySnapshotPipelines",
-                "CryptoLivePoolPipelines",
             },
             {repo.name for repo in PIPELINE_CONSUMER_REPOS},
         )
