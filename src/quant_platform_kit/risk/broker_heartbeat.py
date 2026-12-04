@@ -120,7 +120,20 @@ def _index_observations(
         raw_source = payload.get("source")
         if isinstance(raw_source, str) and raw_source not in required:
             continue
-        if payload.get("schema") != HEARTBEAT_SCHEMA:
+        # New collectors emit schema_version; keep accepting legacy schema,
+        # but reject payloads where both fields are present and disagree.
+        if "schema" in payload and "schema_version" in payload:
+            if payload.get("schema") != payload.get("schema_version"):
+                reasons.append("INVALID_SCHEMA")
+                continue
+            schema_value = payload.get("schema_version")
+        else:
+            schema_value = (
+                payload.get("schema")
+                if "schema" in payload
+                else payload.get("schema_version")
+            )
+        if schema_value != HEARTBEAT_SCHEMA:
             reasons.append("INVALID_SCHEMA")
             continue
         try:
