@@ -765,14 +765,14 @@ def test_evaluator_accepts_matching_schema_and_schema_version() -> None:
 
 
 def test_evaluator_accepts_builder_microsecond_timestamp_end_to_end() -> None:
-    observed_at = datetime(2026, 11, 30, 11, 59, 58, 123456, tzinfo=timezone.utc)
+    observed_at = datetime(2026, 11, 30, 11, 59, 58, 120000, tzinfo=timezone.utc)
     observation = build_broker_heartbeat_observation(
         source="ibkr-gateway",
         status="ok",
         observed_at=observed_at,
-        latency_ms=42,
+        latency_ms=42.5,
     )
-    assert observation["observed_at"] == "2026-11-30T11:59:58.123456Z"
+    assert observation["observed_at"] == "2026-11-30T11:59:58.120000Z"
     decision = evaluate_broker_heartbeat(
         [observation],
         required_sources=["ibkr-gateway"],

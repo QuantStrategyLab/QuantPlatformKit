@@ -19,7 +19,15 @@ authority.
 ```
 
 `status` is `ok`, `degraded`, or `failed`. `observed_at` must be RFC 3339 with
-a timezone. `latency_ms` is optional.
+a timezone (whole seconds or fractional seconds). `latency_ms` is optional (`int`
+or finite non-negative `float`).
+
+New collectors built with `build_broker_heartbeat_observation` emit
+`"schema_version": "qsl.broker_heartbeat.v1"`. The evaluator accepts either
+`schema_version` or legacy `schema` and fails closed (`INVALID_SCHEMA`) if both
+keys are present and disagree. Downstream platforms pinned to older
+`QuantPlatformKit` commits must upgrade to a commit containing this dual-key
+evaluator before switching collectors to `schema_version`-only payloads.
 
 ## Evaluation
 
