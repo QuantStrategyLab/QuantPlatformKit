@@ -84,7 +84,6 @@ EXECUTION_CONSUMER_REPOS = (
     RepoSpec("LongBridgePlatform"),
     RepoSpec("CharlesSchwabPlatform"),
     RepoSpec("FirstradePlatform"),
-    RepoSpec("BinancePlatform"),
 )
 
 PIPELINE_CONSUMER_REPOS = (
