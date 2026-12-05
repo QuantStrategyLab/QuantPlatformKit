@@ -219,6 +219,18 @@ from quant_platform_kit.risk.synthetic_combo_evidence import (
     SyntheticComboMemberEvidence,
     evaluate_synthetic_combo_evidence,
 )
+from quant_platform_kit.risk.multi_account_identity import (
+    BENCHMARK_ONLY,
+    INDEPENDENT_POCKET,
+    LAYER_0_EMERGENCY,
+    LAYER_1_INVESTABLE,
+    BrokerAccountSnapshot,
+    CrossAccountCashFlow,
+    EstateTaxAlertConfig,
+    MultiAccountIdentityError,
+    UnifiedIdentityReport,
+    aggregate_multi_account_identity,
+)
 
 __all__ = [
     "RegimeContext",
@@ -381,4 +393,14 @@ __all__ = [
     "HaltDecision",
     "build_halt_marker",
     "evaluate_central_halt",
+    "BENCHMARK_ONLY",
+    "INDEPENDENT_POCKET",
+    "LAYER_0_EMERGENCY",
+    "LAYER_1_INVESTABLE",
+    "BrokerAccountSnapshot",
+    "CrossAccountCashFlow",
+    "EstateTaxAlertConfig",
+    "MultiAccountIdentityError",
+    "UnifiedIdentityReport",
+    "aggregate_multi_account_identity",
 ]
