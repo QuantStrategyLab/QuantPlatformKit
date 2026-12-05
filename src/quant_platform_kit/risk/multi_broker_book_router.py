@@ -110,8 +110,6 @@ class VenueBookPlan:
     held_value_usd: float
     current_shares: dict[str, int]
     plan: _b.MergedWholeSharePlan
-    def __getattr__(self, name: str):
-        return getattr(self.plan, name)
 
 @dataclass(frozen=True)
 class MultiBrokerBookPlan:
@@ -124,12 +122,21 @@ class MultiBrokerBookPlan:
     reason_code: str
     venue_plans: dict[str, VenueBookPlan] = field(default_factory=dict)
     live_switches_off: bool = True
-    def __getattr__(self, name: str):
-        if name in ("venue_orders", "orders_by_venue"): return self.venue_plans
-        return getattr(self.bucket_allocation, name)
     @property
     def tier(self) -> str:
         return self.capital_tier
+    @property
+    def bucket_weights(self) -> dict[str, float]:
+        return dict(self.bucket_allocation.bucket_weights)
+    @property
+    def bucket_d_active(self) -> bool:
+        return self.bucket_allocation.bucket_d_active
+    @property
+    def venue_orders(self) -> dict[str, VenueBookPlan]:
+        return self.venue_plans
+    @property
+    def orders_by_venue(self) -> dict[str, VenueBookPlan]:
+        return self.venue_plans
     @property
     def cross_venue_symbol_overlap(self) -> tuple[str, ...]:
         seen: dict[str, str] = {}
@@ -140,13 +147,21 @@ class MultiBrokerBookPlan:
                     dupes.add(symbol)
         return tuple(sorted(dupes))
 
-def _routes(plan: _b.BucketAllocationPlan, tier: str, enabled: bool, forced: str | None):
-    configured = {slot: plan.broker_routes[slot] for slot in ("A", "B", "D")}
+def _routes(plan: _b.BucketAllocationPlan, tier: str, enabled: bool, forced: str | None, active_slots: set[str] | None = None):
+    configured: dict[str, str] = {}
+    for slot in ("A", "B", "D"):
+        v = str(plan.broker_routes.get(slot, "")).strip().lower()
+        if not v:
+            raise ValueError(f"broker_routes[{slot!r}] must not be empty")
+        configured[slot] = v
     if forced:
         single = forced.strip().lower()
+        if not single:
+            raise ValueError("single_broker_venue must not be empty")
         return {slot: single for slot in configured}, False, SPLIT_REASON_DISABLED
     if enabled and tier in (TIER_2, TIER_3):
-        allowed = len(set(configured.values())) > 1
+        relevant = active_slots if active_slots else ({"A", "B", "D"} if plan.bucket_d_active else {"A", "B"})
+        allowed = len({configured[s] for s in relevant}) > 1
         return configured, allowed, SPLIT_REASON_ALLOWED if allowed else SPLIT_REASON_SINGLE_VENUE
     single = configured["A"]
     return {slot: single for slot in configured}, False, (
@@ -270,11 +285,13 @@ def _normalize_bucket_weights(bucket_symbol_weights: Mapping[str, Mapping[str, f
 def _group_allocations(
     buckets: Mapping[str, Mapping[str, Decimal]], nav: float, tier: str,
     allocation: _b.BucketAllocationPlan, routes: Mapping[str, str],
+    holdings: Mapping[str, Mapping[str, int]], prices: Mapping[str, float],
     bucket_d_approved: bool, forward_ok: bool, dd_budget: float, d_enabled: bool,
-) -> dict[str, dict[str, Decimal]]:
+) -> tuple[dict[str, dict[str, Decimal]], set[str]]:
     nav_dec = Decimal(str(nav))
     grouped: dict[str, dict[str, Decimal]] = {}
     symbol_venue: dict[str, str] = {}
+    active_slots: set[str] = set()
     for slot, normalized in buckets.items():
         budget = nav_dec * Decimal(str(allocation.bucket_weights[slot]))
         venue = routes[slot]
@@ -290,10 +307,35 @@ def _group_allocations(
                     bucket_a_weight=allocation.bucket_weights["A"], bucket_b_weight=allocation.bucket_weights["B"],
                     effective_dd_budget=dd_budget, enabled=d_enabled)
                 if not gate.active:
+                    if venue != routes["A"] and venue not in holdings:
+                        continue
                     target = Decimal("0")
+                else:
+                    active_slots.add("D")
+            elif target > 0:
+                active_slots.add(slot)
+            if target > 0 and symbol not in prices:
+                raise ValueError(f"missing price for symbol {symbol!r}")
+            if target > 0:
+                other_held = sum(
+                    (Decimal(qty) * Decimal(str(prices[symbol])) for v, h in holdings.items() if v != venue and (qty := h.get(symbol, 0)) > 0),
+                    Decimal("0"),
+                )
+                target = max(Decimal("0"), target - other_held)
             venue_alloc = grouped.setdefault(venue, {})
             venue_alloc[symbol] = venue_alloc.get(symbol, Decimal("0")) + target
-    return grouped
+    return grouped, active_slots
+
+def _cash_map(venue_settled_cash_usd: Mapping[str, float] | None) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for raw_v, val in (venue_settled_cash_usd or {}).items():
+        v = str(raw_v).strip().lower()
+        if not v:
+            raise ValueError("venue_settled_cash_usd must not contain an empty venue")
+        if v in out:
+            raise ValueError(f"duplicate normalized venue {v!r} in venue_settled_cash_usd")
+        out[v] = _number(val, f"venue_settled_cash_usd[{v}]")
+    return out
 
 def route_multi_broker_book(
     investable_nav_usd: float,
@@ -311,23 +353,34 @@ def route_multi_broker_book(
     bucket_d_forward_observation_passed: bool = False,
     bucket_d_effective_dd_budget: float = 0.0,
     bucket_d_enabled: bool = True,
+    hysteresis_decision: TierHysteresisDecision | None = None,
 ) -> MultiBrokerBookPlan:
     nav = _number(investable_nav_usd, "investable_nav_usd")
     if not isinstance(physical_split_enabled, bool):
         raise ValueError("physical_split_enabled must be a boolean")
+    cfg = config or _b.BucketLadderConfig()
     allocation = _b.evaluate_bucket_allocation(
-        investable_nav_usd=nav, bucket_d_approved=bucket_d_approved, prior_tier=prior_tier,
-        config=config or _b.BucketLadderConfig(),
+        investable_nav_usd=nav, bucket_d_approved=bucket_d_approved, prior_tier=prior_tier, config=cfg,
     )
-    resolved_tier = allocation.capital_tier if tier is None else tier
-    if resolved_tier not in VALID_TIERS:
-        raise ValueError(f"invalid capital tier: {resolved_tier!r}")
-    routes, split_allowed, reason = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue)
+    if hysteresis_decision is not None:
+        if not math.isclose(hysteresis_decision.investable_nav_usd, nav, rel_tol=0.0, abs_tol=1e-6):
+            raise ValueError("hysteresis_decision investable_nav_usd does not match")
+        if tier is not None and tier != hysteresis_decision.resolved_tier:
+            raise ValueError("tier conflicts with hysteresis_decision")
+        resolved_tier = hysteresis_decision.resolved_tier
+    else:
+        resolved_tier = allocation.capital_tier if tier is None else tier
+        if resolved_tier not in VALID_TIERS:
+            raise ValueError(f"invalid capital tier: {resolved_tier!r}")
+        if _RANK[resolved_tier] > _RANK[allocation.capital_tier]:
+            raise ValueError(f"tier {resolved_tier!r} exceeds classified tier {allocation.capital_tier!r} without hysteresis_decision")
+    pre_routes, _, _ = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue)
     prices, holdings = _inputs(prices_usd or {}, venue_current_shares)
-    grouped = _group_allocations(
-        _normalize_bucket_weights(bucket_symbol_weights), nav, resolved_tier, allocation, routes,
+    grouped, active_slots = _group_allocations(
+        _normalize_bucket_weights(bucket_symbol_weights), nav, resolved_tier, allocation, pre_routes, holdings, prices,
         bucket_d_approved, bucket_d_forward_observation_passed, bucket_d_effective_dd_budget, bucket_d_enabled)
-    cash_map = {str(k).strip().lower(): _number(v, f"venue_settled_cash_usd[{k}]") for k, v in (venue_settled_cash_usd or {}).items()}
+    routes, split_allowed, reason = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue, active_slots or None)
+    cash_map = _cash_map(venue_settled_cash_usd)
     venue_plans: dict[str, VenueBookPlan] = {}
     for venue in dict.fromkeys([*grouped, *{v for v, h in holdings.items() if h}]):
         current = dict(holdings.get(venue, {}))
@@ -379,12 +432,9 @@ def evaluate_bucket_d_cta_gate(
 ) -> BucketDCtaGateDecision:
     nav = _number(investable_nav_usd, "investable_nav_usd")
     sym = str(symbol).strip().upper()
-    try:
-        weight = _number(requested_weight, "requested_weight")
-    except ValueError:
-        weight = 0.0
-    a_w = _number(bucket_a_weight, "bucket_a_weight") if bucket_a_weight is not None else 0.70 * (1.0 - weight)
-    b_w = _number(bucket_b_weight, "bucket_b_weight") if bucket_b_weight is not None else 0.30 * (1.0 - weight)
+    weight = _number(requested_weight, "requested_weight")
+    a_w = _number(bucket_a_weight, "bucket_a_weight") if bucket_a_weight is not None else 0.70 * max(0.0, 1.0 - weight)
+    b_w = _number(bucket_b_weight, "bucket_b_weight") if bucket_b_weight is not None else 0.30 * max(0.0, 1.0 - weight)
     dd = _number(effective_dd_budget, "effective_dd_budget", allow_negative=True)
     combined = a_w + b_w + weight
     base = dict(symbol=sym, tier=tier, investable_nav_usd=nav, requested_weight=weight, bucket_a_weight=a_w,
@@ -442,8 +492,8 @@ def _drill_tier2() -> BookUpgradeScenario:
     entry, hold, exit_ = resolve_tier_with_hysteresis(15_500.0, TIER_1, True, cfg), resolve_tier_with_hysteresis(14_000.0, TIER_2, True, cfg), resolve_tier_with_hysteresis(13_000.0, TIER_2, True, cfg)
     split = route_multi_broker_book(15_500.0, {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}}, {"QLD": 100.0, "SCHD": 50.0}, {"ibkr": 11_000.0, "schwab": 4_650.0}, {"ibkr": {"QLD": 10}, "schwab": {"SCHD": 20}}, physical_split_enabled=True, tier=entry.tier, config=cfg)
     ibkr, schwab = split.venue_plans["ibkr"], split.venue_plans["schwab"]
-    passed = entry.tier == TIER_2 and hold.tier == TIER_2 and exit_.tier == TIER_1 and split.physical_split_allowed and set(ibkr.plan.target_shares) == {"QLD"} and set(schwab.plan.target_shares) == {"SCHD"} and all(0.0 <= b.idle_cash_usd <= b.settled_cash_usd + 1e-6 for b in (ibkr, schwab))
-    return BookUpgradeScenario("tier2_hysteresis_physical_split", passed, {"entry_tier": entry.tier, "hold_tier": hold.tier, "exit_tier": exit_.tier, "venues": sorted(split.venue_plans), "cross_venue_symbol_overlap": list(split.cross_venue_symbol_overlap), "venue_target_shares": {v: b.plan.target_shares for v, b in split.venue_plans.items()}, "venue_cash_after_usd": {v: round(b.idle_cash_usd, 6) for v, b in split.venue_plans.items()}})
+    passed = entry.tier == TIER_2 and hold.tier == TIER_2 and exit_.tier == TIER_1 and split.physical_split_allowed and set(ibkr.plan.target_shares) == {"QLD"} and set(schwab.plan.target_shares) == {"SCHD"} and all(0.0 <= b.plan.idle_cash_usd <= b.settled_cash_usd + 1e-6 for b in (ibkr, schwab))
+    return BookUpgradeScenario("tier2_hysteresis_physical_split", passed, {"entry_tier": entry.tier, "hold_tier": hold.tier, "exit_tier": exit_.tier, "venues": sorted(split.venue_plans), "cross_venue_symbol_overlap": list(split.cross_venue_symbol_overlap), "venue_target_shares": {v: b.plan.target_shares for v, b in split.venue_plans.items()}, "venue_cash_after_usd": {v: round(b.plan.idle_cash_usd, 6) for v, b in split.venue_plans.items()}})
 
 def _drill_tier3_refusals() -> BookUpgradeScenario:
     denied, rsst, nvda = (evaluate_bucket_d_cta_gate(TIER_3, nav, sym, 0.10, ok, True, 0.63, 0.27, 0.30) for nav, sym, ok in ((55_000.0, "DBMF", False), (60_000.0, "RSST", True), (60_000.0, "NVDA", True)))

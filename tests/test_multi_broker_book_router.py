@@ -150,3 +150,19 @@ def test_router_bucket_d_and_cash_regressions() -> None:
     assert eq.plan.delta_shares == {}
     edge = router.route_multi_broker_book(2_000.0, {"A": {"X": 0.025, "Y": 0.04}}, {"X": 33.333333333333336, "Y": 50.05}, {"ibkr": 50.40}, {"ibkr": {"X": 1}}, tier=TIER_1, slippage_bps=0.0).venue_plans["ibkr"]
     assert edge.plan.delta_shares == {"Y": 1}
+    with pytest.raises(ValueError, match="exceeds classified tier"):
+        router.route_multi_broker_book(3_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, tier=TIER_2)
+    hyst = router.resolve_tier_with_hysteresis(14_000.0, TIER_2, True)
+    held_split = router.route_multi_broker_book(14_000.0, {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}}, {"QLD": 100.0, "SCHD": 50.0}, {"ibkr": 10_000.0, "schwab": 5_000.0}, physical_split_enabled=True, hysteresis_decision=hyst, config=ladder.BucketLadderConfig(broker_routes={"A": "ibkr", "B": "schwab", "D": "ibkr"}))
+    assert held_split.capital_tier == TIER_2 and held_split.physical_split_allowed is True
+    netted = router.route_multi_broker_book(60_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, {"schwab": 42_000.0, "ibkr": 0.0}, {"ibkr": {"QLD": 100}}, physical_split_enabled=True, tier=TIER_2, config=ladder.BucketLadderConfig(broker_routes={"A": "schwab", "B": "ibkr", "D": "ibkr"}))
+    assert netted.venue_plans["schwab"].target_dollar_allocations["QLD"] == pytest.approx(32_000.0)
+    d_cfg = ladder.BucketLadderConfig(broker_routes={"A": "ibkr", "B": "ibkr", "D": "schwab"})
+    no_d = router.route_multi_broker_book(60_000.0, {"A": {"QLD": 1.0}, "D": {"DBMF": 1.0}}, {"QLD": 100.0, "DBMF": 25.0}, {"ibkr": 40_000.0}, physical_split_enabled=True, config=d_cfg)
+    assert no_d.physical_split_allowed is False and list(no_d.venue_plans) == ["ibkr"]
+    with pytest.raises(ValueError, match="requested_weight"):
+        router.evaluate_bucket_d_cta_gate(TIER_3, 60_000.0, "DBMF", "0.10", True, True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="duplicate normalized venue"):
+        router.route_multi_broker_book(20_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, {"ibkr": 1.0, "IBKR": 2.0})
+    with pytest.raises(ValueError, match="missing price"):
+        router.route_multi_broker_book(20_000.0, {"A": {"QQQ": 1.0}}, {})
