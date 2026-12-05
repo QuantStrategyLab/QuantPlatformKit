@@ -191,6 +191,30 @@ def test_hysteresis_tampering_sell_proceeds_bucket_d_active_and_cross_venue_exce
             14_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, prior_tier=TIER_1, hysteresis_decision=held
         )
 
+    # 1b. Forged small exit_ratio cannot authorize Tier 3 at $3,000 NAV; _number error messages match bounds.
+    with pytest.raises(ValueError, match="exit_ratio must be in"):
+        router.resolve_tier_with_hysteresis(3_000.0, TIER_3, True, exit_ratio=0.001)
+    forged_ratio = router.TierHysteresisDecision(
+        investable_nav_usd=3_000.0,
+        prior_tier=TIER_3,
+        raw_tier=TIER_1,
+        resolved_tier=TIER_3,
+        is_quarterly_review=True,
+        changed=False,
+        tier2_eligible=True,
+        tier3_eligible=True,
+        exit_ratio=0.001,
+        reason_code=router.TIER_REASON_HELD,
+    )
+    with pytest.raises(ValueError, match="exit_ratio conflicts with policy"):
+        router.route_multi_broker_book(
+            3_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, prior_tier=TIER_3, hysteresis_decision=forged_ratio
+        )
+    with pytest.raises(ValueError, match="must be a finite positive number"):
+        router._number(0.0, "ratio", allow_zero=False)
+    with pytest.raises(ValueError, match="must be a finite number"):
+        router._number(float("nan"), "delta", allow_negative=True)
+
     # 2. Sell-only rebalance keeps settled idle_cash_usd separate while reporting unsettled sale proceeds & projected total cash.
     sell_only = router.route_multi_broker_book(
         10_000.0,

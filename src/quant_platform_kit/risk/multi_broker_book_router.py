@@ -13,6 +13,7 @@ TIER_BELOW, TIER_1, TIER_2, TIER_3 = _b.TIER_BELOW, _b.TIER_1, _b.TIER_2, _b.TIE
 VALID_TIERS = frozenset({TIER_BELOW, TIER_1, TIER_2, TIER_3})
 ALLOWED_BUCKET_D_CTA_SYMBOLS = frozenset({"DBMF", "KMLM"})
 DEFAULT_EXIT_RATIO = 0.90
+MIN_EXIT_RATIO = 0.50
 BUCKET_D_MAX_WEIGHT = 0.20
 _RANK = {TIER_BELOW: 0, TIER_1: 1, TIER_2: 2, TIER_3: 3}
 TIER_REASON_HELD = "QUARTERLY_REVIEW_HELD"
@@ -41,7 +42,13 @@ def _number(value: object, label: str, *, allow_zero: bool = True, allow_negativ
         raise ValueError(f"{label} must be a finite number")
     num = float(value)
     if not math.isfinite(num) or (num < 0.0 and not allow_negative) or (not allow_zero and num == 0.0):
-        raise ValueError(f"{label} must be a finite non-negative number")
+        if not allow_negative and not allow_zero:
+            raise ValueError(f"{label} must be a finite positive number")
+        if not allow_negative:
+            raise ValueError(f"{label} must be a finite non-negative number")
+        if not allow_zero:
+            raise ValueError(f"{label} must be a finite non-zero number")
+        raise ValueError(f"{label} must be a finite number")
     return num
 
 @dataclass(frozen=True)
@@ -76,8 +83,8 @@ def resolve_tier_with_hysteresis(
     cfg = config or _b.BucketLadderConfig()
     nav = _number(investable_nav_usd, "investable_nav_usd")
     ratio = _number(exit_ratio, "exit_ratio", allow_zero=False)
-    if ratio > 1.0:
-        raise ValueError("exit_ratio must be <= 1.0")
+    if ratio < MIN_EXIT_RATIO or ratio > 1.0:
+        raise ValueError(f"exit_ratio must be in [{MIN_EXIT_RATIO}, 1.0]")
     if not isinstance(is_quarterly_review, bool):
         raise ValueError("is_quarterly_review must be a boolean")
     if prior_tier is not None and prior_tier not in VALID_TIERS:
@@ -377,6 +384,68 @@ def _cash_map(venue_settled_cash_usd: Mapping[str, float] | None) -> dict[str, f
         out[v] = _number(val, f"venue_settled_cash_usd[{v}]")
     return out
 
+def _resolve_routed_tier(
+    *,
+    nav: float,
+    tier: str | None,
+    prior_tier: str | None,
+    hysteresis_decision: TierHysteresisDecision | None,
+    hysteresis_exit_ratio: float,
+    bucket_d_approved: bool,
+    cfg: _b.BucketLadderConfig,
+) -> tuple[_b.BucketAllocationPlan, str]:
+    effective_prior = prior_tier
+    if hysteresis_decision is not None:
+        if not math.isclose(hysteresis_decision.investable_nav_usd, nav, rel_tol=0.0, abs_tol=1e-6):
+            raise ValueError("hysteresis_decision investable_nav_usd does not match")
+        if hysteresis_decision.prior_tier is not None and hysteresis_decision.prior_tier not in VALID_TIERS:
+            raise ValueError(f"invalid hysteresis_decision prior_tier: {hysteresis_decision.prior_tier!r}")
+        if (
+            prior_tier is not None
+            and hysteresis_decision.prior_tier is not None
+            and prior_tier != hysteresis_decision.prior_tier
+        ):
+            raise ValueError("prior_tier conflicts with hysteresis_decision.prior_tier")
+        effective_prior = prior_tier if prior_tier is not None else hysteresis_decision.prior_tier
+        policy_ratio = _number(hysteresis_exit_ratio, "hysteresis_exit_ratio", allow_zero=False)
+        if policy_ratio < MIN_EXIT_RATIO or policy_ratio > 1.0:
+            raise ValueError(f"hysteresis_exit_ratio must be in [{MIN_EXIT_RATIO}, 1.0]")
+        if not math.isclose(hysteresis_decision.exit_ratio, policy_ratio, rel_tol=0.0, abs_tol=1e-9):
+            raise ValueError("hysteresis_decision exit_ratio conflicts with policy")
+        expected = resolve_tier_with_hysteresis(
+            nav, effective_prior, hysteresis_decision.is_quarterly_review, cfg, policy_ratio
+        )
+        if any(
+            getattr(hysteresis_decision, attr) != getattr(expected, attr)
+            for attr in ("raw_tier", "resolved_tier", "changed", "tier2_eligible", "tier3_eligible", "reason_code")
+        ):
+            raise ValueError("hysteresis_decision conflicts with capital tier hysteresis policy")
+        if tier is not None and tier != hysteresis_decision.resolved_tier:
+            raise ValueError("tier conflicts with hysteresis_decision")
+        allocation = _b.evaluate_bucket_allocation(
+            investable_nav_usd=nav,
+            bucket_d_approved=bucket_d_approved,
+            prior_tier=effective_prior,
+            config=cfg,
+        )
+        return allocation, hysteresis_decision.resolved_tier
+
+    allocation = _b.evaluate_bucket_allocation(
+        investable_nav_usd=nav,
+        bucket_d_approved=bucket_d_approved,
+        prior_tier=effective_prior,
+        config=cfg,
+    )
+    resolved_tier = allocation.capital_tier if tier is None else tier
+    if resolved_tier not in VALID_TIERS:
+        raise ValueError(f"invalid capital tier: {resolved_tier!r}")
+    if _RANK[resolved_tier] > _RANK[allocation.capital_tier]:
+        raise ValueError(
+            f"tier {resolved_tier!r} exceeds classified tier {allocation.capital_tier!r} without hysteresis_decision"
+        )
+    return allocation, resolved_tier
+
+
 def route_multi_broker_book(
     investable_nav_usd: float,
     bucket_symbol_weights: Mapping[str, Mapping[str, float]] | None = None,
@@ -394,57 +463,21 @@ def route_multi_broker_book(
     bucket_d_effective_dd_budget: float = 0.0,
     bucket_d_enabled: bool = True,
     hysteresis_decision: TierHysteresisDecision | None = None,
+    hysteresis_exit_ratio: float = DEFAULT_EXIT_RATIO,
 ) -> MultiBrokerBookPlan:
     nav = _number(investable_nav_usd, "investable_nav_usd")
     if not isinstance(physical_split_enabled, bool):
         raise ValueError("physical_split_enabled must be a boolean")
     cfg = config or _b.BucketLadderConfig()
-    effective_prior = prior_tier
-    if hysteresis_decision is not None:
-        if not math.isclose(hysteresis_decision.investable_nav_usd, nav, rel_tol=0.0, abs_tol=1e-6):
-            raise ValueError("hysteresis_decision investable_nav_usd does not match")
-        if hysteresis_decision.prior_tier is not None and hysteresis_decision.prior_tier not in VALID_TIERS:
-            raise ValueError(f"invalid hysteresis_decision prior_tier: {hysteresis_decision.prior_tier!r}")
-        if (
-            prior_tier is not None
-            and hysteresis_decision.prior_tier is not None
-            and prior_tier != hysteresis_decision.prior_tier
-        ):
-            raise ValueError("prior_tier conflicts with hysteresis_decision.prior_tier")
-        effective_prior = prior_tier if prior_tier is not None else hysteresis_decision.prior_tier
-        expected_hysteresis = resolve_tier_with_hysteresis(
-            nav,
-            effective_prior,
-            hysteresis_decision.is_quarterly_review,
-            cfg,
-            hysteresis_decision.exit_ratio,
-        )
-        if (
-            hysteresis_decision.raw_tier != expected_hysteresis.raw_tier
-            or hysteresis_decision.resolved_tier != expected_hysteresis.resolved_tier
-        ):
-            raise ValueError("hysteresis_decision conflicts with capital tier hysteresis policy")
-        if tier is not None and tier != hysteresis_decision.resolved_tier:
-            raise ValueError("tier conflicts with hysteresis_decision")
-        allocation = _b.evaluate_bucket_allocation(
-            investable_nav_usd=nav,
-            bucket_d_approved=bucket_d_approved,
-            prior_tier=effective_prior,
-            config=cfg,
-        )
-        resolved_tier = hysteresis_decision.resolved_tier
-    else:
-        allocation = _b.evaluate_bucket_allocation(
-            investable_nav_usd=nav,
-            bucket_d_approved=bucket_d_approved,
-            prior_tier=effective_prior,
-            config=cfg,
-        )
-        resolved_tier = allocation.capital_tier if tier is None else tier
-        if resolved_tier not in VALID_TIERS:
-            raise ValueError(f"invalid capital tier: {resolved_tier!r}")
-        if _RANK[resolved_tier] > _RANK[allocation.capital_tier]:
-            raise ValueError(f"tier {resolved_tier!r} exceeds classified tier {allocation.capital_tier!r} without hysteresis_decision")
+    allocation, resolved_tier = _resolve_routed_tier(
+        nav=nav,
+        tier=tier,
+        prior_tier=prior_tier,
+        hysteresis_decision=hysteresis_decision,
+        hysteresis_exit_ratio=hysteresis_exit_ratio,
+        bucket_d_approved=bucket_d_approved,
+        cfg=cfg,
+    )
     pre_routes, _, _ = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue)
     prices, holdings = _inputs(prices_usd or {}, venue_current_shares)
     grouped, active_slots, routed_d_weight = _group_allocations(
