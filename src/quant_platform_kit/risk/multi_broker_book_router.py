@@ -110,6 +110,9 @@ class VenueBookPlan:
     held_value_usd: float
     current_shares: dict[str, int]
     plan: _b.MergedWholeSharePlan
+    unsettled_sell_proceeds_usd: float = 0.0
+    projected_total_cash_usd: float = 0.0
+    projected_total_cash_ratio: float = 0.0
 
 @dataclass(frozen=True)
 class MultiBrokerBookPlan:
@@ -122,14 +125,20 @@ class MultiBrokerBookPlan:
     reason_code: str
     venue_plans: dict[str, VenueBookPlan] = field(default_factory=dict)
     live_switches_off: bool = True
+    routed_bucket_weights: dict[str, float] | None = None
+    routed_bucket_d_active: bool | None = None
     @property
     def tier(self) -> str:
         return self.capital_tier
     @property
     def bucket_weights(self) -> dict[str, float]:
+        if self.routed_bucket_weights is not None:
+            return dict(self.routed_bucket_weights)
         return dict(self.bucket_allocation.bucket_weights)
     @property
     def bucket_d_active(self) -> bool:
+        if self.routed_bucket_d_active is not None:
+            return self.routed_bucket_d_active
         return self.bucket_allocation.bucket_d_active
     @property
     def venue_orders(self) -> dict[str, VenueBookPlan]:
@@ -202,8 +211,8 @@ def _inputs(prices_usd: Mapping[str, float], venue_current_shares: Mapping[str, 
     return prices, holdings
 
 def _merged_venue_plan(explicit: Mapping[str, Decimal], current: Mapping[str, int], prices: Mapping[str, float],
-                       settled: float, slippage_bps: float) -> _b.MergedWholeSharePlan:
-    """Size sells and settled-cash-bounded buys using exact Decimal arithmetic."""
+                       settled: float, slippage_bps: float) -> tuple[_b.MergedWholeSharePlan, float, float, float]:
+    """Size sells and settled-cash-bounded buys; separate settled idle cash from unsettled proceeds."""
     slip = Decimal(str(_number(slippage_bps, "slippage_bps"))) / Decimal("10000")
     if slip >= Decimal("0.5"):
         raise ValueError("slippage_bps must be < 5000")
@@ -227,35 +236,47 @@ def _merged_venue_plan(explicit: Mapping[str, Decimal], current: Mapping[str, in
             desired[s] = held_q + int((tgt - held_val) // (px[s] * (Decimal("1") + slip)))
     target = {s: current.get(s, 0) for s in symbols}
     fees = Decimal("0")
+    buy_cash = Decimal(str(settled))
+    unsettled_proceeds = Decimal("0")
     for s in symbols:
         if desired[s] < target[s]:
             sell_q = target[s] - desired[s]
             gross = Decimal(sell_q) * px[s] * (Decimal("1") - slip)
-            fees += Decimal(str(_b.modeled_ibkr_tiered_fee(sell_q, float(gross))))
+            sell_fee = Decimal(str(_b.modeled_ibkr_tiered_fee(sell_q, float(gross))))
+            unsettled_proceeds += gross - sell_fee
+            fees += sell_fee
             target[s] = desired[s]
-    cash = Decimal(str(settled))
     for s, need_q in sorted([(s, desired[s] - target[s]) for s in symbols if desired[s] > target[s]],
                             key=lambda item: Decimal(item[1]) * px[item[0]], reverse=True):
         buy_px = px[s] * (Decimal("1") + slip)
-        qty = min(need_q, int(cash // buy_px) if cash > 0 else 0)
+        qty = min(need_q, int(buy_cash // buy_px) if buy_cash > 0 else 0)
         while qty > 0:
             notional = Decimal(qty) * buy_px
             fee = Decimal(str(_b.modeled_ibkr_tiered_fee(qty, float(notional))))
-            if notional + fee <= cash:
-                cash -= notional + fee
+            if notional + fee <= buy_cash:
+                buy_cash -= notional + fee
                 fees += fee
                 target[s] += qty
                 break
             qty -= 1
     delta = {s: target[s] - current.get(s, 0) for s in symbols if target[s] != current.get(s, 0)}
-    idle = min(max(float(cash), 0.0), settled)
-    equity = cash + sum((Decimal(target[s]) * px[s] for s in symbols if s in px), Decimal("0"))
-    ratio = float(cash / equity) if equity > 0 else 0.0
-    return _b.MergedWholeSharePlan(
-        target_shares=target, delta_shares=delta, estimated_fees_usd=float(fees), idle_cash_usd=idle,
-        idle_cash_ratio=ratio, zero_share_target_symbols=tuple(
-            sorted(s for s, amount in explicit.items() if amount > 0 and target.get(s, 0) == 0)),
-        halted_retained_symbols=(), passive_breach_blocked_adds=(),
+    idle = min(max(float(buy_cash), 0.0), settled)
+    held_after = sum((Decimal(target[s]) * px[s] for s in symbols if s in px), Decimal("0"))
+    settled_equity = buy_cash + held_after
+    ratio = float(buy_cash / settled_equity) if settled_equity > 0 else 0.0
+    total_cash = max(Decimal("0"), buy_cash + unsettled_proceeds)
+    total_equity = total_cash + held_after
+    total_cash_ratio = float(total_cash / total_equity) if total_equity > 0 else 0.0
+    return (
+        _b.MergedWholeSharePlan(
+            target_shares=target, delta_shares=delta, estimated_fees_usd=float(fees), idle_cash_usd=idle,
+            idle_cash_ratio=ratio, zero_share_target_symbols=tuple(
+                sorted(s for s, amount in explicit.items() if amount > 0 and target.get(s, 0) == 0)),
+            halted_retained_symbols=(), passive_breach_blocked_adds=(),
+        ),
+        float(unsettled_proceeds),
+        float(total_cash),
+        total_cash_ratio,
     )
 
 def _normalize_bucket_weights(bucket_symbol_weights: Mapping[str, Mapping[str, float]] | None) -> dict[str, dict[str, Decimal]]:
@@ -287,11 +308,12 @@ def _group_allocations(
     allocation: _b.BucketAllocationPlan, routes: Mapping[str, str],
     holdings: Mapping[str, Mapping[str, int]], prices: Mapping[str, float],
     bucket_d_approved: bool, forward_ok: bool, dd_budget: float, d_enabled: bool,
-) -> tuple[dict[str, dict[str, Decimal]], set[str]]:
+) -> tuple[dict[str, dict[str, Decimal]], set[str], Decimal]:
     nav_dec = Decimal(str(nav))
     grouped: dict[str, dict[str, Decimal]] = {}
     symbol_venue: dict[str, str] = {}
     active_slots: set[str] = set()
+    routed_d_weight = Decimal("0")
     for slot, normalized in buckets.items():
         budget = nav_dec * Decimal(str(allocation.bucket_weights[slot]))
         venue = routes[slot]
@@ -300,9 +322,10 @@ def _group_allocations(
                 raise ValueError(f"symbol {symbol!r} routed to multiple venues; cross-venue leakage refused")
             target = budget * weight_dec
             if slot == "D":
+                req_d_w = Decimal(str(allocation.bucket_weights["D"])) * weight_dec
                 gate = evaluate_bucket_d_cta_gate(
                     tier=tier, investable_nav_usd=nav, symbol=symbol,
-                    requested_weight=float(Decimal(str(allocation.bucket_weights["D"])) * weight_dec),
+                    requested_weight=float(req_d_w),
                     owner_approved=bucket_d_approved, forward_observation_passed=forward_ok,
                     bucket_a_weight=allocation.bucket_weights["A"], bucket_b_weight=allocation.bucket_weights["B"],
                     effective_dd_budget=dd_budget, enabled=d_enabled)
@@ -312,19 +335,36 @@ def _group_allocations(
                     target = Decimal("0")
                 else:
                     active_slots.add("D")
+                    routed_d_weight += req_d_w
             elif target > 0:
                 active_slots.add(slot)
             if target > 0 and symbol not in prices:
                 raise ValueError(f"missing price for symbol {symbol!r}")
             if target > 0:
-                other_held = sum(
-                    (Decimal(qty) * Decimal(str(prices[symbol])) for v, h in holdings.items() if v != venue and (qty := h.get(symbol, 0)) > 0),
-                    Decimal("0"),
-                )
-                target = max(Decimal("0"), target - other_held)
+                other_held_by_venue = [
+                    (v, Decimal(qty) * Decimal(str(prices[symbol])))
+                    for v, h in sorted(holdings.items())
+                    if v != venue and (qty := h.get(symbol, 0)) > 0
+                ]
+                other_held = sum((val for _, val in other_held_by_venue), Decimal("0"))
+                if other_held > target:
+                    excess = other_held - target
+                    target = Decimal("0")
+                    remaining_trim = excess
+                    for hold_v, hold_val in other_held_by_venue:
+                        if remaining_trim <= 0:
+                            break
+                        trim_amt = min(hold_val, remaining_trim)
+                        hold_alloc = grouped.setdefault(hold_v, {})
+                        hold_alloc[symbol] = hold_val - trim_amt
+                        remaining_trim -= trim_amt
+                    if holdings.get(venue, {}).get(symbol, 0) == 0:
+                        continue
+                else:
+                    target = target - other_held
             venue_alloc = grouped.setdefault(venue, {})
             venue_alloc[symbol] = venue_alloc.get(symbol, Decimal("0")) + target
-    return grouped, active_slots
+    return grouped, active_slots, routed_d_weight
 
 def _cash_map(venue_settled_cash_usd: Mapping[str, float] | None) -> dict[str, float]:
     out: dict[str, float] = {}
@@ -359,16 +399,47 @@ def route_multi_broker_book(
     if not isinstance(physical_split_enabled, bool):
         raise ValueError("physical_split_enabled must be a boolean")
     cfg = config or _b.BucketLadderConfig()
-    allocation = _b.evaluate_bucket_allocation(
-        investable_nav_usd=nav, bucket_d_approved=bucket_d_approved, prior_tier=prior_tier, config=cfg,
-    )
+    effective_prior = prior_tier
     if hysteresis_decision is not None:
         if not math.isclose(hysteresis_decision.investable_nav_usd, nav, rel_tol=0.0, abs_tol=1e-6):
             raise ValueError("hysteresis_decision investable_nav_usd does not match")
+        if hysteresis_decision.prior_tier is not None and hysteresis_decision.prior_tier not in VALID_TIERS:
+            raise ValueError(f"invalid hysteresis_decision prior_tier: {hysteresis_decision.prior_tier!r}")
+        if (
+            prior_tier is not None
+            and hysteresis_decision.prior_tier is not None
+            and prior_tier != hysteresis_decision.prior_tier
+        ):
+            raise ValueError("prior_tier conflicts with hysteresis_decision.prior_tier")
+        effective_prior = prior_tier if prior_tier is not None else hysteresis_decision.prior_tier
+        expected_hysteresis = resolve_tier_with_hysteresis(
+            nav,
+            effective_prior,
+            hysteresis_decision.is_quarterly_review,
+            cfg,
+            hysteresis_decision.exit_ratio,
+        )
+        if (
+            hysteresis_decision.raw_tier != expected_hysteresis.raw_tier
+            or hysteresis_decision.resolved_tier != expected_hysteresis.resolved_tier
+        ):
+            raise ValueError("hysteresis_decision conflicts with capital tier hysteresis policy")
         if tier is not None and tier != hysteresis_decision.resolved_tier:
             raise ValueError("tier conflicts with hysteresis_decision")
+        allocation = _b.evaluate_bucket_allocation(
+            investable_nav_usd=nav,
+            bucket_d_approved=bucket_d_approved,
+            prior_tier=effective_prior,
+            config=cfg,
+        )
         resolved_tier = hysteresis_decision.resolved_tier
     else:
+        allocation = _b.evaluate_bucket_allocation(
+            investable_nav_usd=nav,
+            bucket_d_approved=bucket_d_approved,
+            prior_tier=effective_prior,
+            config=cfg,
+        )
         resolved_tier = allocation.capital_tier if tier is None else tier
         if resolved_tier not in VALID_TIERS:
             raise ValueError(f"invalid capital tier: {resolved_tier!r}")
@@ -376,9 +447,12 @@ def route_multi_broker_book(
             raise ValueError(f"tier {resolved_tier!r} exceeds classified tier {allocation.capital_tier!r} without hysteresis_decision")
     pre_routes, _, _ = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue)
     prices, holdings = _inputs(prices_usd or {}, venue_current_shares)
-    grouped, active_slots = _group_allocations(
+    grouped, active_slots, routed_d_weight = _group_allocations(
         _normalize_bucket_weights(bucket_symbol_weights), nav, resolved_tier, allocation, pre_routes, holdings, prices,
         bucket_d_approved, bucket_d_forward_observation_passed, bucket_d_effective_dd_budget, bucket_d_enabled)
+    routed_d_active = "D" in active_slots
+    routed_weights = dict(allocation.bucket_weights)
+    routed_weights["D"] = float(routed_d_weight) if routed_d_active else 0.0
     routes, split_allowed, reason = _routes(allocation, resolved_tier, physical_split_enabled, single_broker_venue, active_slots or None)
     cash_map = _cash_map(venue_settled_cash_usd)
     venue_plans: dict[str, VenueBookPlan] = {}
@@ -396,10 +470,24 @@ def route_multi_broker_book(
         for symbol, qty in current.items():
             if symbol not in explicit and symbol in prices:
                 alloc[symbol] = float(Decimal(qty) * Decimal(str(prices[symbol])))
-        merged = _merged_venue_plan(explicit, current, prices, settled, slippage_bps)
-        venue_plans[venue] = VenueBookPlan(venue, alloc, settled, float(held_dec), current, merged)
+        merged, unsettled_proceeds, projected_cash, projected_ratio = _merged_venue_plan(
+            explicit, current, prices, settled, slippage_bps
+        )
+        venue_plans[venue] = VenueBookPlan(
+            venue,
+            alloc,
+            settled,
+            float(held_dec),
+            current,
+            merged,
+            unsettled_sell_proceeds_usd=unsettled_proceeds,
+            projected_total_cash_usd=projected_cash,
+            projected_total_cash_ratio=projected_ratio,
+        )
     return MultiBrokerBookPlan(
         nav, resolved_tier, allocation, routes, physical_split_enabled, split_allowed, reason, venue_plans,
+        routed_bucket_weights=routed_weights,
+        routed_bucket_d_active=routed_d_active,
     )
 
 @dataclass(frozen=True)

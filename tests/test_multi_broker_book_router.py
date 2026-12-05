@@ -166,3 +166,96 @@ def test_router_bucket_d_and_cash_regressions() -> None:
         router.route_multi_broker_book(20_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, {"ibkr": 1.0, "IBKR": 2.0})
     with pytest.raises(ValueError, match="missing price"):
         router.route_multi_broker_book(20_000.0, {"A": {"QQQ": 1.0}}, {})
+
+
+def test_hysteresis_tampering_sell_proceeds_bucket_d_active_and_cross_venue_excess():
+    # 1. Forged hysteresis_decision asserting higher resolved_tier without prior_tier support fails closed.
+    forged = router.TierHysteresisDecision(
+        investable_nav_usd=3_000.0,
+        prior_tier=None,
+        raw_tier=TIER_1,
+        resolved_tier=TIER_3,
+        is_quarterly_review=True,
+        changed=True,
+        tier2_eligible=True,
+        tier3_eligible=True,
+        exit_ratio=0.9,
+        reason_code="forged",
+    )
+    with pytest.raises(ValueError, match="conflicts with capital tier hysteresis"):
+        router.route_multi_broker_book(3_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, hysteresis_decision=forged)
+
+    held = router.resolve_tier_with_hysteresis(14_000.0, TIER_2, True)
+    with pytest.raises(ValueError, match="conflicts with hysteresis_decision.prior_tier"):
+        router.route_multi_broker_book(
+            14_000.0, {"A": {"QLD": 1.0}}, {"QLD": 100.0}, prior_tier=TIER_1, hysteresis_decision=held
+        )
+
+    # 2. Sell-only rebalance keeps settled idle_cash_usd separate while reporting unsettled sale proceeds & projected total cash.
+    sell_only = router.route_multi_broker_book(
+        10_000.0,
+        {"A": {"QLD": 0.0}},
+        {"QLD": 100.0},
+        {"ibkr": 0.0},
+        {"ibkr": {"QLD": 50}},
+        tier=TIER_1,
+        slippage_bps=0.0,
+    ).venue_plans["ibkr"]
+    assert sell_only.plan.delta_shares == {"QLD": -50}
+    assert sell_only.plan.idle_cash_usd == 0.0
+    assert sell_only.unsettled_sell_proceeds_usd == pytest.approx(5_000.0 - sell_only.plan.estimated_fees_usd)
+    assert sell_only.projected_total_cash_usd == pytest.approx(5_000.0 - sell_only.plan.estimated_fees_usd)
+    assert sell_only.projected_total_cash_ratio == pytest.approx(1.0)
+
+    # 3. Pre-gate Bucket D weights are masked when CTA gate rejects Bucket D (e.g. forward_obs=False).
+    gated_off = router.route_multi_broker_book(
+        100_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}, "D": {"DBMF": 0.5, "KMLM": 0.5}},
+        {"QLD": 100.0, "SCHD": 50.0, "DBMF": 25.0, "KMLM": 25.0},
+        {"ibkr": 100_000.0},
+        bucket_d_approved=True,
+        bucket_d_forward_observation_passed=False,
+        bucket_d_effective_dd_budget=0.20,
+        config=ladder.BucketLadderConfig(bucket_d_weight=0.10, broker_routes={"A": "ibkr", "B": "ibkr", "D": "ibkr"}),
+    )
+    assert gated_off.bucket_d_active is False
+    assert gated_off.bucket_weights["D"] == 0.0
+    assert gated_off.venue_plans["ibkr"].plan.target_shares["DBMF"] == 0
+
+    # 4. Cross-venue excess holding (> target) trims the holding venue down to target instead of leaving overexposure.
+    over_cfg = ladder.BucketLadderConfig(broker_routes={"A": "schwab", "B": "ibkr", "D": "ibkr"})
+    trimmed = router.route_multi_broker_book(
+        20_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}},
+        {"QLD": 100.0, "SCHD": 50.0},
+        {"schwab": 0.0, "ibkr": 0.0},
+        {"ibkr": {"QLD": 200}},
+        physical_split_enabled=True,
+        tier=TIER_2,
+        slippage_bps=0.0,
+        config=over_cfg,
+    )
+    assert trimmed.venue_plans["ibkr"].plan.delta_shares["QLD"] == -60
+    assert trimmed.venue_plans["ibkr"].plan.target_shares["QLD"] == 140
+    assert "QLD" not in trimmed.venue_plans.get("schwab", trimmed.venue_plans["ibkr"]).plan.target_shares if "schwab" in trimmed.venue_plans else True
+
+    # 5. Active Bucket D end-to-end Tier-3 routing with DBMF + KMLM emits real D target shares, fees, and idle cash.
+    active_d = router.route_multi_broker_book(
+        100_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}, "D": {"DBMF": 0.5, "KMLM": 0.5}},
+        {"QLD": 100.0, "SCHD": 50.0, "DBMF": 25.0, "KMLM": 25.0},
+        {"ibkr": 100_000.0},
+        bucket_d_approved=True,
+        bucket_d_forward_observation_passed=True,
+        bucket_d_effective_dd_budget=0.20,
+        bucket_d_enabled=True,
+        slippage_bps=0.0,
+        config=ladder.BucketLadderConfig(bucket_d_weight=0.10, broker_routes={"A": "ibkr", "B": "ibkr", "D": "ibkr"}),
+    )
+    assert active_d.bucket_d_active is True
+    assert active_d.bucket_weights["D"] == pytest.approx(0.10)
+    plan_ibkr = active_d.venue_plans["ibkr"].plan
+    assert plan_ibkr.target_shares["DBMF"] == 200
+    assert 198 <= plan_ibkr.target_shares["KMLM"] <= 200
+    assert plan_ibkr.estimated_fees_usd > 0.0
+    assert 0.0 <= plan_ibkr.idle_cash_usd < 100.0
