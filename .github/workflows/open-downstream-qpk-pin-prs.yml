@@ -70,7 +70,6 @@ jobs:
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            BinancePlatform
             HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 
@@ -94,7 +93,6 @@ jobs:
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            BinancePlatform
             HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 

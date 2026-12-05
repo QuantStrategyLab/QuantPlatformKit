@@ -59,7 +59,6 @@ class QpkPinConsistencyTests(unittest.TestCase):
                 "LongBridgePlatform",
                 "CharlesSchwabPlatform",
                 "FirstradePlatform",
-                "BinancePlatform",
             },
             {repo.name for repo in EXECUTION_CONSUMER_REPOS},
         )

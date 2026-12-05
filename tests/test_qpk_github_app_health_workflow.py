@@ -17,7 +17,6 @@ EXPECTED_REPOS = (
     "LongBridgePlatform",
     "CharlesSchwabPlatform",
     "FirstradePlatform",
-    "BinancePlatform",
     "HkEquitySnapshotPipelines",
     "UsEquitySnapshotPipelines",
 )
@@ -25,6 +24,7 @@ EXPECTED_REPOS = (
 ARCHIVED_REPOS = (
     "CnEquityStrategies",
     "CryptoStrategies",
+    "BinancePlatform",
     "CnEquitySnapshotPipelines",
     "CryptoLivePoolPipelines",
 )
