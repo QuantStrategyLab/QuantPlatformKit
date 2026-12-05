@@ -215,6 +215,47 @@ def test_hysteresis_tampering_sell_proceeds_bucket_d_active_and_cross_venue_exce
     with pytest.raises(ValueError, match="must be a finite number"):
         router._number(float("nan"), "delta", allow_negative=True)
 
+    # 1c. Reconciled allocation matches resolved_tier under low-NAV tier clamping and hysteresis hold; ratio < 0.80 rejected.
+    with pytest.raises(ValueError, match="exit_ratio must be in"):
+        router.resolve_tier_with_hysteresis(10_000.0, TIER_2, True, exit_ratio=0.50)
+    clamped = router.route_multi_broker_book(
+        100_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}, "D": {"DBMF": 1.0}},
+        {"QLD": 100.0, "SCHD": 50.0, "DBMF": 25.0},
+        {"ibkr": 100_000.0},
+        tier=TIER_2,
+        bucket_d_approved=True,
+        bucket_d_forward_observation_passed=True,
+        bucket_d_effective_dd_budget=0.20,
+        config=ladder.BucketLadderConfig(bucket_d_weight=0.10, broker_routes={"A": "ibkr", "B": "ibkr", "D": "ibkr"}),
+    )
+    assert clamped.tier == TIER_2 and clamped.bucket_allocation.capital_tier == TIER_2
+    assert clamped.bucket_allocation.bucket_d_eligible is False and clamped.bucket_allocation.bucket_weights["D"] == 0.0
+    held_plan = router.route_multi_broker_book(
+        14_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}},
+        {"QLD": 100.0, "SCHD": 50.0},
+        {"ibkr": 14_000.0},
+        prior_tier=TIER_2,
+        hysteresis_decision=held,
+    )
+    assert held_plan.tier == TIER_2 and held_plan.bucket_allocation.capital_tier == TIER_2
+
+    # 1d. Gated-off Bucket D and zero-target symbols liquidate holdings held on other venues too.
+    cross_exit = router.route_multi_broker_book(
+        100_000.0,
+        {"A": {"QLD": 1.0}, "B": {"SCHD": 1.0}, "D": {"DBMF": 1.0}},
+        {"QLD": 100.0, "SCHD": 50.0, "DBMF": 25.0},
+        {"ibkr": 0.0},
+        {"ibkr": {"DBMF": 200}},
+        bucket_d_approved=False,
+        physical_split_enabled=True,
+        config=ladder.BucketLadderConfig(bucket_d_weight=0.10, broker_routes={"A": "ibkr", "B": "ibkr", "D": "schwab"}),
+    )
+    assert cross_exit.bucket_d_active is False
+    assert cross_exit.venue_plans["ibkr"].plan.delta_shares["DBMF"] == -200
+    assert cross_exit.venue_plans["ibkr"].plan.target_shares["DBMF"] == 0
+
     # 2. Sell-only rebalance keeps settled idle_cash_usd separate while reporting unsettled sale proceeds & projected total cash.
     sell_only = router.route_multi_broker_book(
         10_000.0,

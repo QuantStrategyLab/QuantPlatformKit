@@ -4,7 +4,7 @@ Composes ``bucket_capital_ladder`` only. No broker, network, filesystem, cloud o
 
 from __future__ import annotations
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 import math
 import quant_platform_kit.risk.bucket_capital_ladder as _b
@@ -13,7 +13,7 @@ TIER_BELOW, TIER_1, TIER_2, TIER_3 = _b.TIER_BELOW, _b.TIER_1, _b.TIER_2, _b.TIE
 VALID_TIERS = frozenset({TIER_BELOW, TIER_1, TIER_2, TIER_3})
 ALLOWED_BUCKET_D_CTA_SYMBOLS = frozenset({"DBMF", "KMLM"})
 DEFAULT_EXIT_RATIO = 0.90
-MIN_EXIT_RATIO = 0.50
+MIN_EXIT_RATIO = 0.80
 BUCKET_D_MAX_WEIGHT = 0.20
 _RANK = {TIER_BELOW: 0, TIER_1: 1, TIER_2: 2, TIER_3: 3}
 TIER_REASON_HELD = "QUARTERLY_REVIEW_HELD"
@@ -310,6 +310,39 @@ def _normalize_bucket_weights(bucket_symbol_weights: Mapping[str, Mapping[str, f
         buckets[slot] = normalized
     return buckets
 
+def _apply_cross_venue_holdings(
+    grouped: dict[str, dict[str, Decimal]],
+    holdings: Mapping[str, Mapping[str, int]],
+    prices: Mapping[str, float],
+    symbol: str,
+    venue: str,
+    target: Decimal,
+    skip_unheld_venue: bool,
+) -> Decimal | None:
+    """Apply cross-venue excess trims or zero-target liquidations; return remaining target for primary venue."""
+    if target <= 0:
+        for hold_v, h in sorted(holdings.items()):
+            if hold_v != venue and h.get(symbol, 0) > 0:
+                grouped.setdefault(hold_v, {}).setdefault(symbol, Decimal("0"))
+        return None if skip_unheld_venue else Decimal("0")
+    other_held_by_venue = [
+        (v, Decimal(qty) * Decimal(str(prices[symbol])))
+        for v, h in sorted(holdings.items())
+        if v != venue and (qty := h.get(symbol, 0)) > 0
+    ]
+    other_held = sum((val for _, val in other_held_by_venue), Decimal("0"))
+    if other_held <= target:
+        return target - other_held
+    remaining_trim = other_held - target
+    for hold_v, hold_val in other_held_by_venue:
+        if remaining_trim <= 0:
+            break
+        trim_amt = min(hold_val, remaining_trim)
+        grouped.setdefault(hold_v, {})[symbol] = hold_val - trim_amt
+        remaining_trim -= trim_amt
+    return None if holdings.get(venue, {}).get(symbol, 0) == 0 else Decimal("0")
+
+
 def _group_allocations(
     buckets: Mapping[str, Mapping[str, Decimal]], nav: float, tier: str,
     allocation: _b.BucketAllocationPlan, routes: Mapping[str, str],
@@ -337,8 +370,6 @@ def _group_allocations(
                     bucket_a_weight=allocation.bucket_weights["A"], bucket_b_weight=allocation.bucket_weights["B"],
                     effective_dd_budget=dd_budget, enabled=d_enabled)
                 if not gate.active:
-                    if venue != routes["A"] and venue not in holdings:
-                        continue
                     target = Decimal("0")
                 else:
                     active_slots.add("D")
@@ -347,30 +378,14 @@ def _group_allocations(
                 active_slots.add(slot)
             if target > 0 and symbol not in prices:
                 raise ValueError(f"missing price for symbol {symbol!r}")
-            if target > 0:
-                other_held_by_venue = [
-                    (v, Decimal(qty) * Decimal(str(prices[symbol])))
-                    for v, h in sorted(holdings.items())
-                    if v != venue and (qty := h.get(symbol, 0)) > 0
-                ]
-                other_held = sum((val for _, val in other_held_by_venue), Decimal("0"))
-                if other_held > target:
-                    excess = other_held - target
-                    target = Decimal("0")
-                    remaining_trim = excess
-                    for hold_v, hold_val in other_held_by_venue:
-                        if remaining_trim <= 0:
-                            break
-                        trim_amt = min(hold_val, remaining_trim)
-                        hold_alloc = grouped.setdefault(hold_v, {})
-                        hold_alloc[symbol] = hold_val - trim_amt
-                        remaining_trim -= trim_amt
-                    if holdings.get(venue, {}).get(symbol, 0) == 0:
-                        continue
-                else:
-                    target = target - other_held
+            adjusted = _apply_cross_venue_holdings(
+                grouped, holdings, prices, symbol, venue, target,
+                skip_unheld_venue=(slot == "D" and venue != routes["A"] and venue not in holdings),
+            )
+            if adjusted is None:
+                continue
             venue_alloc = grouped.setdefault(venue, {})
-            venue_alloc[symbol] = venue_alloc.get(symbol, Decimal("0")) + target
+            venue_alloc[symbol] = venue_alloc.get(symbol, Decimal("0")) + adjusted
     return grouped, active_slots, routed_d_weight
 
 def _cash_map(venue_settled_cash_usd: Mapping[str, float] | None) -> dict[str, float]:
@@ -383,6 +398,46 @@ def _cash_map(venue_settled_cash_usd: Mapping[str, float] | None) -> dict[str, f
             raise ValueError(f"duplicate normalized venue {v!r} in venue_settled_cash_usd")
         out[v] = _number(val, f"venue_settled_cash_usd[{v}]")
     return out
+
+def _reconcile_allocation_tier(
+    allocation: _b.BucketAllocationPlan,
+    resolved_tier: str,
+    bucket_d_approved: bool,
+    cfg: _b.BucketLadderConfig,
+) -> _b.BucketAllocationPlan:
+    if allocation.capital_tier == resolved_tier:
+        return allocation
+    d_eligible = resolved_tier == TIER_3 and allocation.investable_nav_usd >= _b.BUCKET_D_HARD_MIN_NAV_USD
+    wb_dec = Decimal(str(cfg.bucket_b_weight))
+    req_wd_dec = Decimal(str(cfg.bucket_d_weight))
+    if not d_eligible:
+        wd_dec, d_active, d_reason = Decimal("0"), False, "BELOW_TIER3_THRESHOLD"
+    elif not bucket_d_approved:
+        wd_dec, d_active, d_reason = Decimal("0"), False, "AWAITING_OWNER_APPROVAL_AND_12M_OOS"
+    elif req_wd_dec <= 0:
+        wd_dec, d_active, d_reason = Decimal("0"), False, "CONFIGURED_EMPTY_DEFAULT_ZERO"
+    else:
+        wd_dec, d_active, d_reason = req_wd_dec, True, "ACTIVE_APPROVED"
+    wa_dec = Decimal("1") - wb_dec - wd_dec
+    nav_dec = Decimal(str(allocation.investable_nav_usd))
+    weights = {"A": float(wa_dec), "B": float(wb_dec), "C": 0.0, "D": float(wd_dec)}
+    budgets = {slot: float(nav_dec * w) for slot, w in (("A", wa_dec), ("B", wb_dec), ("D", wd_dec))}
+    budgets["C"] = 0.0
+    prompts = tuple(
+        p for p in allocation.owner_decision_prompts
+        if d_eligible or p != "TIER3_ELIGIBLE_BUCKET_D_FORWARD_EVALUATION_REVIEW"
+    )
+    return replace(
+        allocation,
+        capital_tier=resolved_tier,
+        bucket_weights=weights,
+        bucket_budgets_usd=budgets,
+        bucket_d_eligible=d_eligible,
+        bucket_d_active=d_active,
+        bucket_d_reason=d_reason,
+        owner_decision_prompts=prompts,
+    )
+
 
 def _resolve_routed_tier(
     *,
@@ -428,7 +483,8 @@ def _resolve_routed_tier(
             prior_tier=effective_prior,
             config=cfg,
         )
-        return allocation, hysteresis_decision.resolved_tier
+        resolved = hysteresis_decision.resolved_tier
+        return _reconcile_allocation_tier(allocation, resolved, bucket_d_approved, cfg), resolved
 
     allocation = _b.evaluate_bucket_allocation(
         investable_nav_usd=nav,
@@ -443,7 +499,7 @@ def _resolve_routed_tier(
         raise ValueError(
             f"tier {resolved_tier!r} exceeds classified tier {allocation.capital_tier!r} without hysteresis_decision"
         )
-    return allocation, resolved_tier
+    return _reconcile_allocation_tier(allocation, resolved_tier, bucket_d_approved, cfg), resolved_tier
 
 
 def route_multi_broker_book(
