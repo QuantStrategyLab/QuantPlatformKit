@@ -72,10 +72,8 @@ class RepoSpec:
 
 
 STRATEGY_REPOS = (
-    RepoSpec("CnEquityStrategies"),
     RepoSpec("HkEquityStrategies"),
     RepoSpec("UsEquityStrategies"),
-    RepoSpec("CryptoStrategies"),
 )
 
 # These repositories receive generated dependency PRs only.  The workflow never
@@ -90,10 +88,8 @@ EXECUTION_CONSUMER_REPOS = (
 )
 
 PIPELINE_CONSUMER_REPOS = (
-    RepoSpec("CnEquitySnapshotPipelines"),
     RepoSpec("HkEquitySnapshotPipelines"),
     RepoSpec("UsEquitySnapshotPipelines"),
-    RepoSpec("CryptoLivePoolPipelines"),
 )
 
 CONSUMER_REPOS = (*EXECUTION_CONSUMER_REPOS, *PIPELINE_CONSUMER_REPOS)

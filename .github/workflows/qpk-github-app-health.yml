@@ -49,19 +49,15 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            CnEquityStrategies
             HkEquityStrategies
             UsEquityStrategies
-            CryptoStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
             BinancePlatform
-            CnEquitySnapshotPipelines
             HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
-            CryptoLivePoolPipelines
 
       - name: Mint App token (secondary)
         id: app_token_secondary
@@ -76,19 +72,15 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            CnEquityStrategies
             HkEquityStrategies
             UsEquityStrategies
-            CryptoStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
             BinancePlatform
-            CnEquitySnapshotPipelines
             HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
-            CryptoLivePoolPipelines
 
       - name: Select App token source
         id: select_token
@@ -112,19 +104,15 @@ jobs:
           set -euo pipefail
           repos=(
             QuantPlatformKit
-            CnEquityStrategies
             HkEquityStrategies
             UsEquityStrategies
-            CryptoStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
             BinancePlatform
-            CnEquitySnapshotPipelines
             HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
-            CryptoLivePoolPipelines
           )
           failed=0
           for repo in "${repos[@]}"; do
