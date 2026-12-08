@@ -291,3 +291,63 @@ def test_schwab_archive_uses_report_alias_without_changing_target():
         return source
     emit(env, now=NOW, read=read, upload=lambda *args: uploads.append(args))
     assert json.loads(uploads[0][1])["runs"][0]["platform_id"] == "schwab"
+
+
+def test_control_plane_paused_report_projects_clean_not_run_and_rejects_conflicts():
+    paused = report(run_id="paused-1")
+    paused["dry_run"] = True
+    paused["status"] = "ok"
+    paused["diagnostics"] = {
+        "runtime_control": {
+            "ok": True,
+            "found": True,
+            "trading_enabled": False,
+            "observation_role": "paused",
+            "reason": "control_plane_paused",
+        }
+    }
+    paused["summary"] = {"notification_digest": {"schema_version": "qsl.notification_cycle.v1", "dry_run": True, "routine": False}}
+    row = project([paused])[0]
+    assert row["actually_ran"] is False
+    assert row["status"] == "ok"
+    assert row["execution_status"] == "not_run"
+    assert row["reason_code"] == "paused"
+    assert row["cycle_count"] == 0
+    assert row["order_count"] is None and row["fill_count"] is None
+
+    # Unpaused dry_run still fails closed.
+    unpaused_dry = deepcopy(paused)
+    unpaused_dry["diagnostics"]["runtime_control"]["reason"] = "control_plane_unreachable"
+    with pytest.raises(ValueError, match="candidate_source_invalid"):
+        project([unpaused_dry])
+
+    # Paused report with broker order or runtime error raises non-execution conflict.
+    with_orders = deepcopy(paused)
+    with_orders["summary"]["orders_submitted_count"] = 1
+    with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
+        project([with_orders])
+
+    with_errors = deepcopy(paused)
+    with_errors["errors"] = ["boom"]
+    with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
+        project([with_errors])
+
+
+def test_skipped_market_closed_and_block_reason_hook():
+    closed = report(run_id="closed-1")
+    closed["status"] = "skipped"
+    closed["summary"] = {}
+    closed["diagnostics"] = {"skip_reason": "market_closed"}
+    row = project([closed])[0]
+    assert (row["actually_ran"], row["status"], row["execution_status"], row["reason_code"]) == (False, "ok", "not_run", "market_closed")
+
+    admitted = report(run_id="live-1")
+    annotated = project_reports(
+        [admitted],
+        expected_target=TARGET,
+        opaque_account_uid="synthetic-uid",
+        target_id="synthetic-target",
+        now=NOW,
+        annotate_block_reason=lambda sources: {"reason_code": "synthetic_block", "count": len(sources)},
+    )["runs"][0]
+    assert annotated["block_reason"] == {"reason_code": "synthetic_block", "count": 1}
