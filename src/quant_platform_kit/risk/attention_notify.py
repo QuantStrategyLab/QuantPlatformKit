@@ -129,4 +129,87 @@ def _default_telegram_sender(**kwargs: Any) -> bool:
     )
 
 
-__all__ = ["publish_attention_telegram_transition"]
+def resolve_attention_account_alias(
+    *sources: Mapping[str, Any] | None,
+    field_keys: Sequence[str] = ("account_alias", "account_hash", "account_id", "account"),
+    env_keys: Sequence[str] = ("ACCOUNT_ALIAS", "RUNTIME_CONTROL_ACCOUNT_KEY"),
+    env: Mapping[str, str] | None = None,
+    max_len: int = 8,
+) -> str:
+    """Resolve a bounded display-safe account alias across mappings and env fallbacks."""
+    for mapping in sources:
+        if not isinstance(mapping, Mapping):
+            continue
+        for key in field_keys:
+            value = mapping.get(key)
+            if value is not None and str(value).strip():
+                text = str(value).strip()
+                return text[-max_len:] if len(text) > max_len else text
+    env_source = os.environ if env is None else env
+    for env_key in env_keys:
+        raw = str(env_source.get(env_key) or "").strip()
+        if raw:
+            return raw[-max_len:] if len(raw) > max_len else raw
+    return "unknown"
+
+
+def should_suppress_dry_run_attention(
+    decision: AttentionDecision,
+    *,
+    dry_run_only: bool,
+    guard_reason_codes: Sequence[str] = (),
+    preserve_reason_codes: Sequence[str] = ("PRODUCTION_DRIFT_CRITICAL",),
+) -> bool:
+    """Suppress routine non-HALT ACTION pages during dry-run/Console-paused cycles.
+
+    HALT emergencies and explicitly preserved critical reason codes continue to page.
+    """
+    if not dry_run_only:
+        return False
+    if decision.level.value == "halt":
+        return False
+    preserved = set(preserve_reason_codes)
+    if preserved and any(code in preserved for code in guard_reason_codes):
+        return False
+    return True
+
+
+def extract_attention_run_context(
+    *sources: Mapping[str, Any] | None,
+    url_fields: Sequence[str] = ("console_run_url", "actions_run_url", "cloud_run_url", "strategy_cycle_url", "run_url"),
+) -> dict[str, Any]:
+    """Extract run timestamp and validated HTTPS run link from run/execution mappings."""
+    from quant_platform_kit.risk.attention_display import attention_details
+
+    valid_sources = [src for src in sources if isinstance(src, Mapping)]
+    occurred_at: Any = None
+    for source in valid_sources:
+        value = source.get("started_at") or source.get("occurred_at")
+        if value is not None:
+            occurred_at = value
+            break
+    run_url: str | None = None
+    for source in valid_sources:
+        for field in url_fields:
+            value = source.get(field)
+            if isinstance(value, str):
+                detail = attention_details(
+                    locale="en",
+                    daily_loss_context=None,
+                    occurred_at=None,
+                    run_url=value,
+                )[-1]
+                if detail.startswith("Run details: https://"):
+                    run_url = value
+                    break
+        if run_url:
+            break
+    return {"occurred_at": occurred_at, "run_url": run_url}
+
+
+__all__ = [
+    "extract_attention_run_context",
+    "publish_attention_telegram_transition",
+    "resolve_attention_account_alias",
+    "should_suppress_dry_run_attention",
+]
