@@ -167,3 +167,15 @@ def test_is_control_plane_paused_report_is_strict():
     assert is_control_plane_paused_report({"dry_run": True, "diagnostics": {"runtime_control": {**paused_diag, "ok": False}}}) is False
     assert is_control_plane_paused_report({"dry_run": True, "diagnostics": {"runtime_control": {**paused_diag, "reason": "control_plane_unreachable"}}}) is False
     assert is_control_plane_paused_report({"dry_run": True}) is False
+
+
+def test_no_redirect_handler_refuses_redirects():
+    import urllib.request
+    from quant_platform_kit.common.runtime_control_client import _NoRedirect
+
+    handler = _NoRedirect()
+    req = urllib.request.Request("https://console.example.com/api/internal/runtime-control-config")
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        handler.redirect_request(req, None, 302, "Found", {}, "https://other.example.com/steal")
+    assert exc_info.value.code == 302
+    assert "redirect_refused" in str(exc_info.value.reason)

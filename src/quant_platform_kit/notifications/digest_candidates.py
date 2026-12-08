@@ -89,7 +89,19 @@ def project_reports(reports: Sequence[Mapping], *, expected_target: Mapping,
         stamp = datetime.fromisoformat(str(report.get("started_at", "")).replace("Z", "+00:00"))
         if stamp.tzinfo is None or not timedelta(0) <= now - stamp <= timedelta(hours=36):
             raise ValueError("candidate_source_time_invalid")
-        skip_reason = (report.get("diagnostics") or {}).get("skip_reason")
+        raw_diagnostics = report.get("diagnostics")
+        if raw_diagnostics is not None and not isinstance(raw_diagnostics, Mapping):
+            raise ValueError("candidate_source_invalid")
+        diagnostics = raw_diagnostics or {}
+        raw_error_summary = report.get("error_summary")
+        if raw_error_summary is not None and not isinstance(raw_error_summary, Mapping):
+            raise ValueError("candidate_source_invalid")
+        error_summary = raw_error_summary or {}
+        raw_summary = report.get("summary")
+        if raw_summary is not None and not isinstance(raw_summary, Mapping):
+            raise ValueError("candidate_source_invalid")
+        summary = raw_summary or {}
+        skip_reason = diagnostics.get("skip_reason")
         not_run = control_paused or (
             report.get("status") == "skipped"
             and skip_reason in {"runtime_execution_not_admitted", "market_closed"}
@@ -104,13 +116,23 @@ def project_reports(reports: Sequence[Mapping], *, expected_target: Mapping,
         seen.add(run_id)
         day = (stamp.astimezone(ZoneInfo("Asia/Singapore")) - timedelta(hours=6)).date().isoformat()
         if not_run:
-            summary = report.get("summary") or {}
-            has_live_digest = bool(summary.get("notification_digest")) and not control_paused
+            raw_digest = summary.get("notification_digest")
+            if control_paused:
+                if report.get("status") not in {"ok", "completed", "success", "skipped"}:
+                    raise ValueError("candidate_non_execution_conflict")
+                has_conflicting_digest = raw_digest is not None and (
+                    not isinstance(raw_digest, Mapping)
+                    or raw_digest.get("dry_run") is not True
+                    or raw_digest.get("order_count") not in (None, 0)
+                    or raw_digest.get("fill_count") not in (None, 0)
+                )
+            else:
+                has_conflicting_digest = bool(raw_digest)
             has_orders = bool(summary.get("orders_submitted")) or any(
                 summary.get(k) for k in ("broker_submission_done", "orders_submitted_count", "orders_pending_count")
             )
-            if (has_live_digest or has_orders
-                    or report.get("errors") or (report.get("error_summary") or {}).get("errors")):
+            if (has_conflicting_digest or has_orders
+                    or report.get("errors") or error_summary.get("errors")):
                 raise ValueError("candidate_non_execution_conflict")
             effective_reason = "paused" if control_paused else skip_reason
             not_run_rows[day] = {
@@ -127,12 +149,11 @@ def project_reports(reports: Sequence[Mapping], *, expected_target: Mapping,
             continue
         if annotate_block_reason is not None:
             block_reports.setdefault(day, []).append(report)
-        summary = report.get("summary") or {}
         facts = summary.get("notification_digest") or {}
         known = (facts.get("schema_version") == "qsl.notification_cycle.v1" and facts.get("dry_run") is False
                  and type(facts.get("order_count")) is int and facts["order_count"] >= 0
                  and (facts.get("fill_count") is None or (type(facts["fill_count"]) is int and facts["fill_count"] >= 0)))
-        error = report.get("status") in {"error", "failed", "aborted"} or bool((report.get("error_summary") or {}).get("errors"))
+        error = report.get("status") in {"error", "failed", "aborted"} or bool(error_summary.get("errors"))
         alert = error or not known or facts.get("routine") is not True
         row = rows.setdefault(day, {
             "platform_id": expected_target["platform_id"], "strategy_profile": expected_target["strategy_profile"],
@@ -160,8 +181,10 @@ def project_reports(reports: Sequence[Mapping], *, expected_target: Mapping,
             reason = annotate_block_reason(sources)
             if reason:
                 rows[day]["block_reason"] = reason
+    # Executed cycles take precedence over skipped/paused rows on the same business day.
+    remaining_not_run = [row for day, row in not_run_rows.items() if day not in rows]
     return {"schema_version": "qsl.digest_candidates.v1", "producer_status": "projected",
-            "runs": [*rows.values(), *not_run_rows.values()]}
+            "runs": [*rows.values(), *remaining_not_run]}
 
 
 def summary_evidence(summary: Mapping, *, dry_run: bool = False, known_pending: bool = False) -> dict:

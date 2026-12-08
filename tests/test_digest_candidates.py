@@ -332,14 +332,54 @@ def test_control_plane_paused_report_projects_clean_not_run_and_rejects_conflict
     with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
         project([with_errors])
 
+    # Paused report carrying a live digest (dry_run=False) or failed/error status must fail closed.
+    with_live_digest = deepcopy(paused)
+    with_live_digest["summary"]["notification_digest"] = {
+        "schema_version": "qsl.notification_cycle.v1",
+        "dry_run": False,
+        "order_count": 1,
+        "routine": True,
+    }
+    with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
+        project([with_live_digest])
 
-def test_skipped_market_closed_and_block_reason_hook():
+    for bad_status in ("failed", "error", "aborted"):
+        bad_paused = deepcopy(paused)
+        bad_paused["status"] = bad_status
+        with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
+            project([bad_paused])
+
+    # Malformed non-mapping diagnostics/error_summary raises ValueError (not AttributeError).
+    bad_diag = deepcopy(report(run_id="bad-diag"))
+    bad_diag["diagnostics"] = "not-a-mapping"
+    with pytest.raises(ValueError, match="candidate_source_invalid"):
+        project([bad_diag])
+
+    # Mixed day (executed + paused) produces strictly one executed row regardless of order.
+    live = report(run_id="live-same-day")
+    for pair in ([paused, live], [live, paused]):
+        rows = project(pair)
+        assert len(rows) == 1
+        assert rows[0]["actually_ran"] is True
+        assert rows[0]["cycle_count"] == 1
+
+
+def test_skipped_market_closed_not_admitted_and_block_reason_hook():
     closed = report(run_id="closed-1")
     closed["status"] = "skipped"
     closed["summary"] = {}
     closed["diagnostics"] = {"skip_reason": "market_closed"}
     row = project([closed])[0]
     assert (row["actually_ran"], row["status"], row["execution_status"], row["reason_code"]) == (False, "ok", "not_run", "market_closed")
+
+    not_admitted = report(run_id="na-1")
+    not_admitted["status"] = "skipped"
+    not_admitted["summary"] = {}
+    not_admitted["diagnostics"] = {"skip_reason": "runtime_execution_not_admitted"}
+    na_row = project([not_admitted])[0]
+    assert (na_row["actually_ran"], na_row["status"], na_row["execution_status"], na_row["reason_code"]) == (
+        False, "alert", "not_run", "runtime_execution_not_admitted"
+    )
 
     admitted = report(run_id="live-1")
     annotated = project_reports(

@@ -10,7 +10,7 @@ from quant_platform_kit.risk.attention_notify import (
 )
 
 
-def test_resolve_attention_account_alias_priority_and_truncation():
+def test_resolve_attention_account_alias_priority_and_truncation(monkeypatch):
     assert resolve_attention_account_alias(
         {"account_id": "1234567890"},
         env={"ACCOUNT_ALIAS": "fallback"},
@@ -25,6 +25,9 @@ def test_resolve_attention_account_alias_priority_and_truncation():
         env={"ACCOUNT_GROUP": "grp-09"},
     ) == "grp-09"
     assert resolve_attention_account_alias({}, env={}) == "unknown"
+    monkeypatch.delenv("ACCOUNT_ALIAS", raising=False)
+    monkeypatch.setenv("RUNTIME_CONTROL_ACCOUNT_KEY", "live-env07")
+    assert resolve_attention_account_alias({}) == "ve-env07"
 
 
 def test_should_suppress_dry_run_attention_preserves_halt_and_critical_drift():

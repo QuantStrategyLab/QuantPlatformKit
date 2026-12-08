@@ -174,13 +174,31 @@ def should_suppress_dry_run_attention(
     return True
 
 
+def _is_safe_https_run_url(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return False
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
 def extract_attention_run_context(
     *sources: Mapping[str, Any] | None,
     url_fields: Sequence[str] = ("console_run_url", "actions_run_url", "cloud_run_url", "strategy_cycle_url", "run_url"),
 ) -> dict[str, Any]:
     """Extract run timestamp and validated HTTPS run link from run/execution mappings."""
-    from quant_platform_kit.risk.attention_display import attention_details
-
     valid_sources = [src for src in sources if isinstance(src, Mapping)]
     occurred_at: Any = None
     for source in valid_sources:
@@ -192,16 +210,9 @@ def extract_attention_run_context(
     for source in valid_sources:
         for field in url_fields:
             value = source.get(field)
-            if isinstance(value, str):
-                detail = attention_details(
-                    locale="en",
-                    daily_loss_context=None,
-                    occurred_at=None,
-                    run_url=value,
-                )[-1]
-                if detail.startswith("Run details: https://"):
-                    run_url = value
-                    break
+            if _is_safe_https_run_url(value):
+                run_url = str(value).strip()
+                break
         if run_url:
             break
     return {"occurred_at": occurred_at, "run_url": run_url}
