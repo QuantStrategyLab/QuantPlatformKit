@@ -100,6 +100,7 @@ def fetch_runtime_control_config(
     env: Mapping[str, str] | None = None,
     opener: Any = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    allow_null_strategy_profile: bool = False,
 ) -> RuntimeControlDecision:
     """Query Console runtime-control config for one broker account.
 
@@ -206,12 +207,16 @@ def fetch_runtime_control_config(
     profile = raw_profile.strip() or None if isinstance(raw_profile, str) else None
     risk_tier = raw_risk_tier.strip().upper() or None if isinstance(raw_risk_tier, str) else None
     revision = raw_revision
+    profile_allowed = (
+        (profile is None or profile.lower() != "snapshot_only")
+        if allow_null_strategy_profile
+        else (profile is not None and profile.lower() != "snapshot_only")
+    )
     trading_enabled = bool(
         found
         and raw_trading_enabled
         and role == "active"
-        and profile is not None
-        and profile.lower() != "snapshot_only"
+        and profile_allowed
         and mode == "live"
     )
     if not found:

@@ -179,3 +179,34 @@ def test_no_redirect_handler_refuses_redirects():
         handler.redirect_request(req, None, 302, "Found", {}, "https://other.example.com/steal")
     assert exc_info.value.code == 302
     assert "redirect_refused" in str(exc_info.value.reason)
+
+
+def test_allow_null_strategy_profile_policy_is_opt_in():
+    env = {
+        CONTROL_ENDPOINT_ENV: "https://console.example.com/api/internal/runtime-control-config",
+        CONTROL_TOKEN_ENV: "synthetic-read-token",
+    }
+    null_live = _valid_payload(strategy_profile=None)
+    strict = fetch_runtime_control_config(platform="firstrade", account="live", env=env, opener=_FakeOpener(null_live))
+    assert strict.ok is True
+    assert strict.trading_enabled is False
+
+    permissive = fetch_runtime_control_config(
+        platform="longbridge",
+        account="hk",
+        env=env,
+        opener=_FakeOpener(null_live),
+        allow_null_strategy_profile=True,
+    )
+    assert permissive.ok is True
+    assert permissive.trading_enabled is True
+    assert permissive.reason == "control_plane_active"
+
+    snapshot_only = fetch_runtime_control_config(
+        platform="longbridge",
+        account="hk",
+        env=env,
+        opener=_FakeOpener(_valid_payload(strategy_profile="snapshot_only")),
+        allow_null_strategy_profile=True,
+    )
+    assert snapshot_only.trading_enabled is False
