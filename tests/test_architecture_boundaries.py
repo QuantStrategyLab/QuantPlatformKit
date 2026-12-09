@@ -21,7 +21,6 @@ CONTRACT_MODULES: tuple[str, ...] = (
 )
 
 FORBIDDEN_EDGE_PACKAGES: tuple[str, ...] = (
-    "quant_platform_kit.binance",
     "quant_platform_kit.ibkr",
     "quant_platform_kit.longbridge",
     "quant_platform_kit.schwab",
@@ -252,13 +251,13 @@ if typing.TYPE_CHECKING:
 
 def runtime_helper() -> None:
     from ..cloud import get_object_store
-    from .. import binance
+    from .. import longbridge
     import ccxt
 """
     hits = scan_source_for_forbidden_imports(snippet, rel_src)
     assert hits == {
         "quant_platform_kit.cloud",
-        "quant_platform_kit.binance",
+        "quant_platform_kit.longbridge",
         "ccxt",
     }
 

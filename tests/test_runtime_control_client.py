@@ -210,3 +210,56 @@ def test_allow_null_strategy_profile_policy_is_opt_in():
         allow_null_strategy_profile=True,
     )
     assert snapshot_only.trading_enabled is False
+
+
+def test_explicit_control_plane_pause_accepts_paused_and_snapshot_only():
+    from quant_platform_kit.common.runtime_control_client import (
+        RuntimeControlDecision,
+        is_control_plane_paused_report,
+        is_explicit_control_plane_pause,
+    )
+
+    paused = RuntimeControlDecision(
+        configured=True,
+        ok=True,
+        found=True,
+        observation_role="paused",
+        execution_mode="paused",
+        strategy_profile="core",
+        trading_enabled=False,
+        risk_tier=None,
+        revision=1,
+        reason="control_plane_paused",
+    )
+    snapshot = RuntimeControlDecision(
+        configured=True,
+        ok=True,
+        found=True,
+        observation_role="snapshot_only",
+        execution_mode="snapshot_only",
+        strategy_profile="core",
+        trading_enabled=False,
+        risk_tier=None,
+        revision=2,
+        reason="control_plane_snapshot_only",
+    )
+    active = RuntimeControlDecision(
+        configured=True,
+        ok=True,
+        found=True,
+        observation_role="active",
+        execution_mode="live",
+        strategy_profile="core",
+        trading_enabled=True,
+        risk_tier=None,
+        revision=3,
+        reason="control_plane_active",
+    )
+    assert is_explicit_control_plane_pause(paused) is True
+    assert is_explicit_control_plane_pause(snapshot) is True
+    assert is_explicit_control_plane_pause(active) is False
+    assert is_explicit_control_plane_pause(None) is False
+    assert is_control_plane_paused_report({"dry_run": True, "diagnostics": {"runtime_control": paused.to_diagnostics()}}) is True
+    assert is_control_plane_paused_report({"dry_run": True, "diagnostics": {"runtime_control": snapshot.to_diagnostics()}}) is True
+    assert is_control_plane_paused_report({"dry_run": False, "diagnostics": {"runtime_control": snapshot.to_diagnostics()}}) is False
+    assert is_control_plane_paused_report({"dry_run": True, "diagnostics": {"runtime_control": active.to_diagnostics()}}) is False
