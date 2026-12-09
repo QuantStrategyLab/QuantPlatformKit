@@ -261,8 +261,31 @@ def apply_runtime_control_gate(
     return dry_run_only, decision
 
 
+_EXPLICIT_NON_TRADING_PAIRS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("paused", "control_plane_paused"),
+        ("snapshot_only", "control_plane_snapshot_only"),
+    }
+)
+
+
+def is_explicit_control_plane_pause(decision: RuntimeControlDecision | None) -> bool:
+    """Return True only when Console explicitly set the account to paused or snapshot_only."""
+    if not isinstance(decision, RuntimeControlDecision):
+        return False
+    role = str(decision.observation_role or "").strip().lower()
+    reason = str(decision.reason or "").strip()
+    return (
+        decision.configured is True
+        and decision.ok is True
+        and decision.found is True
+        and decision.trading_enabled is False
+        and (role, reason) in _EXPLICIT_NON_TRADING_PAIRS
+    )
+
+
 def is_control_plane_paused_report(report: Mapping[str, Any] | None) -> bool:
-    """Return True only when explicit Console control-plane pause clamped dry_run."""
+    """Return True only when explicit Console paused/snapshot_only clamped dry_run."""
     if not isinstance(report, Mapping) or report.get("dry_run") is not True:
         return False
     diagnostics = report.get("diagnostics") if isinstance(report.get("diagnostics"), Mapping) else {}
@@ -271,12 +294,13 @@ def is_control_plane_paused_report(report: Mapping[str, Any] | None) -> bool:
         ctrl = report.get("runtime_control")
     if not isinstance(ctrl, Mapping):
         return False
+    role = str(ctrl.get("observation_role") or "").strip().lower()
+    reason = str(ctrl.get("reason") or "").strip()
     return (
         ctrl.get("ok") is True
         and ctrl.get("found") is True
         and ctrl.get("trading_enabled") is False
-        and str(ctrl.get("observation_role") or "").strip().lower() == "paused"
-        and str(ctrl.get("reason") or "").strip() == "control_plane_paused"
+        and (role, reason) in _EXPLICIT_NON_TRADING_PAIRS
     )
 
 
@@ -291,4 +315,5 @@ __all__ = [
     "apply_runtime_control_gate",
     "fetch_runtime_control_config",
     "is_control_plane_paused_report",
+    "is_explicit_control_plane_pause",
 ]

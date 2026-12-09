@@ -29,6 +29,7 @@ def test_urgent_or_unknown_results_are_never_deferred(status):
     ("errors", ["storage_failed"]), ("orders_pending_count", 1),
     ("reconciliation_required", True), ("broker_submission_done", True),
     ("no_op_reason", "RECONCILE_ONLY"), ("notification_error", "unknown_result"),
+    ("trim_alert_triggered", True),
 ])
 def test_healthy_label_cannot_hide_guard_or_operational_evidence(field, value):
     assert not defer_routine_cycle_to_digest(

@@ -8,7 +8,7 @@ Local rules for `src/quant_platform_kit/`, complementing the root `AGENTS.md`.
   `risk`, `strategy_lifecycle.contracts`): define schemas, domain models,
   validation, and port interfaces. Do not import edge/adapter subpackages or
   external broker/cloud SDKs at module or runtime scope.
-- **Edge and adapter subpackages** (`binance`, `ibkr`, `longbridge`, `schwab`,
+- **Edge and adapter subpackages** (`ibkr`, `longbridge`, `schwab`,
   `quantconnect`, `cloud`, `notifications`): implement broker clients, cloud
   storage/runtime bindings, and notification delivery. Keep SDK imports
   (`ib_insync`, `ibapi`, `longport`, `binance`, `ccxt`, `boto3`, `google.cloud`,
