@@ -395,116 +395,6 @@ class FactoryIntegrationTests(unittest.TestCase):
         self.assertFalse(hasattr(ro, "destroy_latest_secret"))
 
 
-class AwsProviderRegistrationTests(unittest.TestCase):
-    """Verify AWS provider is correctly registered in factory functions."""
-
-    def setUp(self):
-        set_provider("aws")
-
-    def tearDown(self):
-        reset_provider()
-
-    def test_aws_secret_store_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsSecretStore
-        store = get_secret_store()
-        self.assertIsInstance(store, AwsSecretStore)
-
-    def test_aws_secret_store_rw_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsSecretStoreReadWrite
-        rw = get_secret_store_rw()
-        self.assertIsInstance(rw, AwsSecretStoreReadWrite)
-
-    def test_aws_object_store_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsObjectStore
-        store = get_object_store()
-        self.assertIsInstance(store, AwsObjectStore)
-
-    def test_aws_document_store_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsDocumentStore
-        store = get_document_store()
-        self.assertIsInstance(store, AwsDocumentStore)
-
-    def test_aws_compute_discovery_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsComputeDiscovery
-        disc = get_compute_discovery()
-        self.assertIsInstance(disc, AwsComputeDiscovery)
-
-    def test_aws_deployment_context_resolves(self):
-        from quant_platform_kit.cloud.aws_provider import AwsDeploymentContext
-        ctx = get_deployment_context()
-        self.assertIsInstance(ctx, AwsDeploymentContext)
-
-    def test_aws_providers_satisfy_port_interfaces(self):
-        """All AWS providers should pass runtime_checkable Protocol checks."""
-        from quant_platform_kit.cloud.ports import (
-            SecretStore,
-            SecretStoreReadWrite,
-            ObjectStore,
-            DocumentStore,
-            ComputeDiscovery,
-            DeploymentContext,
-        )
-        self.assertIsInstance(get_secret_store(), SecretStore)
-        self.assertIsInstance(get_secret_store_rw(), SecretStoreReadWrite)
-        self.assertIsInstance(get_object_store(), ObjectStore)
-        self.assertIsInstance(get_document_store(), DocumentStore)
-        self.assertIsInstance(get_compute_discovery(), ComputeDiscovery)
-        self.assertIsInstance(get_deployment_context(), DeploymentContext)
-
-
-class AzureProviderRegistrationTests(unittest.TestCase):
-    """Verify Azure provider is correctly registered in factory functions."""
-
-    def setUp(self):
-        set_provider("azure")
-
-    def tearDown(self):
-        reset_provider()
-
-    def test_azure_secret_store_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureSecretStore
-        store = get_secret_store()
-        self.assertIsInstance(store, AzureSecretStore)
-
-    def test_azure_secret_store_rw_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureSecretStoreReadWrite
-        rw = get_secret_store_rw()
-        self.assertIsInstance(rw, AzureSecretStoreReadWrite)
-
-    def test_azure_object_store_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureObjectStore
-        store = get_object_store()
-        self.assertIsInstance(store, AzureObjectStore)
-
-    def test_azure_document_store_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureDocumentStore
-        store = get_document_store()
-        self.assertIsInstance(store, AzureDocumentStore)
-
-    def test_azure_compute_discovery_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureComputeDiscovery
-        disc = get_compute_discovery()
-        self.assertIsInstance(disc, AzureComputeDiscovery)
-
-    def test_azure_deployment_context_resolves(self):
-        from quant_platform_kit.cloud.azure_provider import AzureDeploymentContext
-        ctx = get_deployment_context()
-        self.assertIsInstance(ctx, AzureDeploymentContext)
-
-    def test_azure_providers_satisfy_port_interfaces(self):
-        """All Azure providers should pass runtime_checkable Protocol checks."""
-        self.assertIsInstance(get_secret_store(), SecretStore)
-        self.assertIsInstance(get_secret_store_rw(), SecretStoreReadWrite)
-        self.assertIsInstance(get_object_store(), ObjectStore)
-        self.assertIsInstance(get_document_store(), DocumentStore)
-        self.assertIsInstance(get_compute_discovery(), ComputeDiscovery)
-        self.assertIsInstance(get_deployment_context(), DeploymentContext)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GcpDocumentOwnershipTests(unittest.TestCase):
     """Deterministic SDK conflict simulations, not real Firestore validation."""
 
@@ -582,17 +472,14 @@ class GcpDocumentOwnershipTests(unittest.TestCase):
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
-    def test_optional_protocol_leaves_existing_providers_compatible(self):
+    def test_optional_protocol_leaves_local_provider_compatible(self):
         from quant_platform_kit.cloud import DocumentStoreAtomicOwnership
-        from quant_platform_kit.cloud.aws_provider import AwsDocumentStore
-        from quant_platform_kit.cloud.azure_provider import AzureDocumentStore
 
         self.assertIsInstance(self.store, DocumentStore)
         self.assertIsInstance(self.store, DocumentStoreAtomicOwnership)
-        for store in (LocalDocumentStore(), AwsDocumentStore(), AzureDocumentStore()):
-            with self.subTest(provider=type(store).__name__):
-                self.assertIsInstance(store, DocumentStore)
-                self.assertNotIsInstance(store, DocumentStoreAtomicOwnership)
+        store = LocalDocumentStore()
+        self.assertIsInstance(store, DocumentStore)
+        self.assertNotIsInstance(store, DocumentStoreAtomicOwnership)
 
     def test_create_does_not_reacquire_even_for_same_owner(self):
         self.assertTrue(self.store.create_if_absent("locks", "state", {"owner_id": "one"}))
@@ -803,3 +690,7 @@ class GcpSecretMetadataTests(unittest.TestCase):
         from quant_platform_kit.cloud.gcp_provider import GcpSecretStoreReadWrite
 
         self.assertFalse(hasattr(GcpSecretStoreReadWrite, "get_secret_with_metadata"))
+
+
+if __name__ == "__main__":
+    unittest.main()

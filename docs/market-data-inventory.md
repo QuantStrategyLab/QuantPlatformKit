@@ -76,7 +76,7 @@ Waves:
 | DS-16 | calendar | Universe audit and a LongBridge fallback use weekday ranges, which include holidays and cannot prove actual sessions. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/universe_audit_engine.py |
 | DS-17 | calendar | The CN calendar is a finite hand-maintained holiday set with a stated date range, distinct from the exchange-calendar profiles. | QuantPlatformKit/src/quant_platform_kit/common/cn_equity_calendar.py |
 | DS-18 | calendar | Some consumers strip timezones or derive dates in UTC rather than market-local time. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/yfinance_prices.py |
-| DS-19 | calendar | Binance helpers take the last returned daily row without proving that bar has closed. | QuantPlatformKit/src/quant_platform_kit/binance/market_data.py |
+| DS-19 | calendar (retired) | Binance helpers took the last returned daily row without proving bar close; `quant_platform_kit.binance` has since been removed. | QuantPlatformKit/src/quant_platform_kit/binance/market_data.py (retired) |
 | DS-20 | provenance | A per-symbol CSV cache is updated in place with no provider/basis/calendar identity in the filename. | CryptoLivePoolPipelines/src/binance_client.py |
 | DS-21 | provenance | Schwab `QuoteSnapshot` stamps `as_of` from the client clock, conflating fetch time with quote time. | QuantPlatformKit/src/quant_platform_kit/schwab/market_data.py |
 | DS-22 | basis conflict | HK staging chooses volume or turnover or 0, while QAR uses 0 when volume is absent; these are different units and missing is not zero. | HkEquitySnapshotPipelines/src/hk_equity_snapshot_pipelines/low_vol_dividend_longbridge_snapshot.py |

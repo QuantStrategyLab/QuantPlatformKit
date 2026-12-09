@@ -3,8 +3,6 @@ quant-platform-kit 云服务抽象层。
 
 通过环境变量 QSL_CLOUD_PROVIDER 选择后端：
   "gcp"   — Google Cloud（默认，保持现有行为）
-  "aws"   — Amazon Web Services
-  "azure" — Microsoft Azure
   "local" — 本地文件系统（开发/测试，无需云账号）
   "env"   — 环境变量 + 本地文件系统（CI）
 
@@ -88,16 +86,12 @@ def _lazy_object_store_factory(
 
 _SECRET_STORE_FACTORIES: dict[str, Callable[[], SecretStore]] = {
     "gcp": _lazy_factory(".gcp_provider", "GcpSecretStore"),
-    "aws": _lazy_factory(".aws_provider", "AwsSecretStore"),
-    "azure": _lazy_factory(".azure_provider", "AzureSecretStore"),
     "local": _lazy_factory(".local_provider", "LocalSecretStore"),
     "env": _lazy_factory(".env_provider", "EnvSecretStore"),
 }
 
 _SECRET_STORE_RW_FACTORIES: dict[str, Callable[[], SecretStoreReadWrite]] = {
     "gcp": _lazy_factory(".gcp_provider", "GcpSecretStoreReadWrite"),
-    "aws": _lazy_factory(".aws_provider", "AwsSecretStoreReadWrite"),
-    "azure": _lazy_factory(".azure_provider", "AzureSecretStoreReadWrite"),
     "local": _lazy_factory(".local_provider", "LocalSecretStoreReadWrite"),
     "env": _lazy_factory(".env_provider", "EnvSecretStoreReadWrite"),
 }
@@ -106,32 +100,24 @@ _OBJECT_STORE_FACTORIES: dict[str, Callable[[str | None], ObjectStore]] = {
     "gcp": _lazy_object_store_factory(
         ".gcp_provider", "GcpObjectStore", accepts_project_id=True
     ),
-    "aws": _lazy_object_store_factory(".aws_provider", "AwsObjectStore"),
-    "azure": _lazy_object_store_factory(".azure_provider", "AzureObjectStore"),
     "local": _lazy_object_store_factory(".local_provider", "LocalObjectStore"),
     "env": _lazy_object_store_factory(".local_provider", "LocalObjectStore"),
 }
 
 _DOCUMENT_STORE_FACTORIES: dict[str, Callable[[], DocumentStore]] = {
     "gcp": _lazy_factory(".gcp_provider", "GcpDocumentStore"),
-    "aws": _lazy_factory(".aws_provider", "AwsDocumentStore"),
-    "azure": _lazy_factory(".azure_provider", "AzureDocumentStore"),
     "local": _lazy_factory(".local_provider", "LocalDocumentStore"),
     "env": _lazy_factory(".local_provider", "LocalDocumentStore"),
 }
 
 _COMPUTE_DISCOVERY_FACTORIES: dict[str, Callable[[], ComputeDiscovery]] = {
     "gcp": _lazy_factory(".gcp_provider", "GcpComputeDiscovery"),
-    "aws": _lazy_factory(".aws_provider", "AwsComputeDiscovery"),
-    "azure": _lazy_factory(".azure_provider", "AzureComputeDiscovery"),
     "local": _lazy_factory(".local_provider", "LocalComputeDiscovery"),
     "env": _lazy_factory(".local_provider", "LocalComputeDiscovery"),
 }
 
 _DEPLOYMENT_CONTEXT_FACTORIES: dict[str, Callable[[], DeploymentContext]] = {
     "gcp": _lazy_factory(".gcp_provider", "GcpDeploymentContext"),
-    "aws": _lazy_factory(".aws_provider", "AwsDeploymentContext"),
-    "azure": _lazy_factory(".azure_provider", "AzureDeploymentContext"),
     "local": _lazy_factory(".local_provider", "LocalDeploymentContext"),
     "env": _lazy_factory(".local_provider", "LocalDeploymentContext"),
 }

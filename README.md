@@ -77,8 +77,6 @@ QuantPlatformKit includes a cloud provider abstraction layer at `quant_platform_
 | Provider | Env var | Description |
 |----------|---------|-------------|
 | **Google Cloud** (default) | `QSL_CLOUD_PROVIDER=gcp` | Uses GCP Secret Manager, Cloud Storage, Firestore — original behavior, no config change needed. |
-| **AWS** | `QSL_CLOUD_PROVIDER=aws` | Uses AWS Secrets Manager, S3, DynamoDB — requires boto3 and valid AWS credentials. |
-| **Azure** | `QSL_CLOUD_PROVIDER=azure` | Uses Azure Key Vault, Blob Storage, Cosmos DB — requires azure-identity and Azure SDK packages. |
 | **Local filesystem** | `QSL_CLOUD_PROVIDER=local` | Reads secrets and stores data under `~/.qsl/`. No cloud credentials required — ideal for development and testing. |
 | **Environment variables** | `QSL_CLOUD_PROVIDER=env` | Reads secrets from environment variables; uses local filesystem for object/document storage. Suitable for CI. |
 
@@ -88,7 +86,7 @@ QuantPlatformKit includes a cloud provider abstraction layer at `quant_platform_
 from quant_platform_kit.cloud import (
     get_secret_store,      # SecretStore (read-only)
     get_secret_store_rw,   # SecretStoreReadWrite (for token rotation)
-    get_object_store,      # ObjectStore (GCS, S3, or local)
+    get_object_store,      # ObjectStore (GCS or local)
     get_document_store,    # DocumentStore (Firestore or JSON files)
     get_compute_discovery, # ComputeDiscovery (GCE or env var)
     get_deployment_context,# DeploymentContext (Cloud Run or local mock)

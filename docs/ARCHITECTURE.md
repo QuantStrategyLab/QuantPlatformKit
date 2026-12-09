@@ -62,9 +62,9 @@ QuantStrategyLab is a multi-broker, multi-market quantitative trading system. It
 │  │  ┌─────────────┐ ┌──────────────┐ ┌──────────────────┐  │    │
 │  │  │ Broker      │ │ Cloud        │ │ Strategy         │  │    │
 │  │  │ Adapters    │ │ Abstraction  │ │ Lifecycle        │  │    │
-│  │  │ (Schwab/    │ │ (GCP/AWS/    │ │ (BT orchestration│  │    │
-│  │  │  IBKR/LB/   │ │  Azure/Local │ │  drift detection │  │    │
-│  │  │  Binance)   │ │  /Env)       │ │  performance mon │  │    │
+│  │  │ (Schwab/    │ │ (GCP/Local   │ │ (BT orchestration│  │    │
+│  │  │  IBKR/LB)   │ │  /Env)       │ │  drift detection │  │    │
+│  │  │             │ │              │ │  performance mon │  │    │
 │  │  └─────────────┘ └──────────────┘ │  AI review /      │  │    │
 │  │  ┌─────────────┐ ┌──────────────┐ │  rollback mgmt)  │  │    │
 │  │  │ Notifications│ │ Runtime      │ └──────────────────┘  │    │
@@ -94,8 +94,8 @@ QuantStrategyLab is a multi-broker, multi-market quantitative trading system. It
 
 | Subsystem | Module | Responsibility |
 |---|---|---|
-| Broker Adapters | `schwab/`, `ibkr/`, `longbridge/`, `binance/` | Broker-specific API wrappers: auth, execution, market data, portfolio snapshots |
-| Cloud Abstraction | `cloud/` | Provider-agnostic interfaces for secrets, storage, document DB. Implementations: GCP, AWS, Azure, Local, Env. Switch via `QSL_CLOUD_PROVIDER` |
+| Broker Adapters | `schwab/`, `ibkr/`, `longbridge/` | Broker-specific API wrappers: auth, execution, market data, portfolio snapshots |
+| Cloud Abstraction | `cloud/` | Provider-agnostic interfaces for secrets, storage, document DB. Implementations: GCP, Local, Env. Switch via `QSL_CLOUD_PROVIDER` |
 | Notifications | `notifications/` | Multi-channel notification pipeline: Email, SMS, Push, Telegram, Webhook. Shared envelope (`RenderedNotification`, `NotificationPublisher`) for consistent delivery |
 | Strategy Lifecycle | `strategy_lifecycle/` | Backtest orchestration, drift detection, performance monitoring, AI review, rollback management, health scoring, return collection, audit logging |
 | Runtime Contracts | `common/` | Strategy contracts, runtime assembly, runtime reports, plugin artifact parsing (legacy wide re-exports; prefer subpackages below) |
@@ -112,8 +112,6 @@ Cloud provider selection is done through environment variables:
 
 ```
 QSL_CLOUD_PROVIDER=gcp       # Default: Google Cloud
-QSL_CLOUD_PROVIDER=aws       # Amazon Web Services
-QSL_CLOUD_PROVIDER=azure     # Microsoft Azure
 QSL_CLOUD_PROVIDER=local     # Local filesystem (dev without cloud creds)
 QSL_CLOUD_PROVIDER=env       # Environment variables only
 ```
@@ -456,11 +454,11 @@ Plugins are mounted via JSON env vars (`STRATEGY_PLUGIN_MOUNTS_JSON`) and parsed
 
 `QuantPlatformKit.cloud` defines protocol interfaces for three cloud primitives:
 
-| Interface | GCP | AWS | Azure | Local | Env |
-|---|---|---|---|---|---|
-| Secrets | Secret Manager | Secrets Manager | Key Vault | `.env` file | Env vars |
-| Object Storage | GCS | S3 | Blob Storage | Local filesystem | Env override |
-| Document DB | Firestore | DynamoDB | Cosmos DB | JSON file | Env override |
+| Interface | GCP | Local | Env |
+|---|---|---|---|
+| Secrets | Secret Manager | `.env` file | Env vars |
+| Object Storage | GCS | Local filesystem | Env override |
+| Document DB | Firestore | JSON file | Env override |
 
 Selection is driven by `QSL_CLOUD_PROVIDER` env var. No platform code imports cloud SDKs directly — always through the abstraction layer. Lazy imports ensure SDKs are only loaded when the corresponding provider is active.
 
