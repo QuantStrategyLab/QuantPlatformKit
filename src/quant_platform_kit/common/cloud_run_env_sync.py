@@ -70,12 +70,15 @@ def coerce_env_value(value: object) -> str:
 
 
 def target_field(target: Mapping[str, object], *keys: str) -> object:
-    """First field found on ``target`` or its nested ``env`` object."""
+    """First non-empty field found on ``target`` or its nested ``env`` object."""
 
     for source in (target, _mapping_field(target, "env")):
         for key in keys:
-            if key in source:
-                return source[key]
+            if not isinstance(key, str):
+                raise TypeError("field key must be a string")
+            value = source.get(key)
+            if _is_present(value):
+                return value
     return None
 
 
@@ -121,10 +124,7 @@ def target_env_value(
     environment when root fallback is allowed.
     """
 
-    raw = _first_present(
-        _field_value(target, defaults, key),
-        _field_value(target, defaults, key.lower()),
-    )
+    raw = _field_value(target, defaults, key, key.lower())
     if raw is None and (allow_root_fallback or key in shared_fallback_env):
         raw = str(env.get(key, "") or "").strip() or None
     return coerce_env_value(raw)
@@ -140,9 +140,7 @@ def resolve_runtime_target(
     """Resolve a target's ``runtime_target`` object, including JSON strings."""
 
     configured_service = first_non_empty(
-        _field_value(target, defaults, "service"),
-        _field_value(target, defaults, "service_name"),
-        _field_value(target, defaults, "cloud_run_service"),
+        _field_value(target, defaults, "service", "service_name", "cloud_run_service"),
     ).strip()
     current_service = str(env.get("CLOUD_RUN_SERVICE", "") or "").strip()
     environment_target = str(env.get("RUNTIME_TARGET_JSON", "") or "").strip()
@@ -155,10 +153,7 @@ def resolve_runtime_target(
     raw: object | None = (
         environment_target
         if per_service_mode and environment_target and configured_service == current_service
-        else _first_present(
-            _field_value(target, defaults, "runtime_target"),
-            _field_value(target, defaults, "runtime_target_json"),
-        )
+        else _field_value(target, defaults, "runtime_target", "runtime_target_json")
     )
     if raw is None and not per_service_mode:
         raw = environment_target or None
@@ -193,7 +188,7 @@ def derive_strategy_env_defaults(
         ("income_layer", "INCOME_LAYER_ENABLED"),
         ("option_overlay", "OPTION_OVERLAY_ENABLED"),
     ):
-        if feature_key in features:
+        if feature_key in features and features[feature_key] is not None:
             defaults[env_key] = str(features[feature_key]).lower()
 
     for config_key, env_key in (
@@ -282,8 +277,9 @@ def load_platform_config(
     config_env: str = PLATFORM_CONFIG_ENV,
     require_non_empty: bool = False,
     gh_runner: Callable[..., Any] | None = None,
+    gh_repo: str | None = None,
 ) -> dict[str, object]:
-    """Load ``platform-config.json`` from env, bundle, or the settings repo.
+    """Load ``platform-config.json`` from env, bundle, or a configured repo.
 
     ``require_non_empty`` makes planning fail closed when no usable source is
     available; otherwise callers get an empty object and own the fallback.
@@ -299,7 +295,10 @@ def load_platform_config(
             loaded, "bundled platform-config.json", require_non_empty
         )
 
-    return _load_config_from_gh(require_non_empty, gh_runner)
+    repo = (
+        str(gh_repo or env.get("PLATFORM_CONFIG_GH_REPO") or "").strip()
+    )
+    return _load_config_from_gh(require_non_empty, gh_runner, repo)
 
 
 def _load_config_from_env_value(
@@ -320,14 +319,19 @@ def _load_config_from_env_value(
 def _load_config_from_gh(
     require_non_empty: bool,
     gh_runner: Callable[..., Any] | None,
+    gh_repo: str,
 ) -> dict[str, object]:
+    if not gh_repo:
+        if require_non_empty:
+            raise RuntimeError(_PLATFORM_CONFIG_UNAVAILABLE)
+        return {}
     runner = gh_runner or subprocess.run
     try:
         result = runner(
             [
                 "gh",
                 "api",
-                "repos/QuantStrategyLab/QuantRuntimeSettings/contents/platform-config.json",
+                f"repos/{gh_repo}/contents/platform-config.json",
                 "--jq",
                 ".content",
             ],
@@ -406,7 +410,10 @@ def validate_managed_control_plane_env(
 def _valid_control_endpoint(endpoint: str) -> bool:
     try:
         parsed = urlsplit(endpoint)
+        port = parsed.port
     except ValueError:
+        return False
+    if port is not None and not (1 <= port <= 65535):
         return False
     if parsed.scheme == "https":
         return bool(parsed.hostname)
@@ -445,7 +452,7 @@ def _mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, objec
 def _field_value(
     target: Mapping[str, object],
     defaults: Mapping[str, object],
-    name: str,
+    *names: str,
 ) -> object | None:
     for source in (
         target,
@@ -453,18 +460,27 @@ def _field_value(
         defaults,
         _mapping_field(defaults, "env"),
     ):
-        if name in source:
-            return source[name]
+        for name in names:
+            if not isinstance(name, str):
+                raise TypeError("field name must be a string")
+            value = source.get(name)
+            if _is_present(value):
+                return value
     return None
+
+
+def _is_present(value: object | None) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str) and not value.strip():
+        return False
+    return True
 
 
 def _first_present(*values: object | None) -> object | None:
     for value in values:
-        if value is None:
-            continue
-        if isinstance(value, str) and not value.strip():
-            continue
-        return value
+        if _is_present(value):
+            return value
     return None
 
 

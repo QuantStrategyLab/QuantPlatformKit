@@ -176,14 +176,18 @@ def test_load_platform_config_sources_and_fail_closed(tmp_path: Path) -> None:
     assert load_platform_config(
         {},
         bundled_path=tmp_path / "absent.json",
+        gh_repo="example-org/example-settings",
         gh_runner=lambda *args, **kwargs: _completed(encoded),
     ) == {"from": "gh"}
+
+    assert load_platform_config({}, bundled_path=tmp_path / "absent.json") == {}
 
     with pytest.raises(RuntimeError, match="platform config unavailable"):
         load_platform_config(
             {},
             bundled_path=tmp_path / "absent.json",
             require_non_empty=True,
+            gh_repo="example-org/example-settings",
             gh_runner=lambda *args, **kwargs: _completed("", "denied", code=1),
         )
 
@@ -259,3 +263,21 @@ def test_codex_review_regressions() -> None:
 
     with pytest.raises(TypeError, match="features"):
         derive_strategy_env_defaults({"features": None})
+
+    # None/blank fields skip through source precedence cleanly
+    assert target_env_value({"FOO": None}, {"FOO": "default"}, {"FOO": "root"}, "FOO") == "default"
+    assert runtime_target_enabled(
+        {"RUNTIME_TARGET_ENABLED": None, "env": {"RUNTIME_TARGET_ENABLED": False}},
+        {"RUNTIME_TARGET_ENABLED": "true"},
+    ) is False
+    assert derive_strategy_env_defaults({"features": {"income_layer": None}}) == {}
+
+    bad_port_errors = validate_managed_control_plane_env(
+        {
+            "RUNTIME_CONTROL_CONFIG_ENDPOINT": "https://control.example.test:99999/config",
+            "RUNTIME_CONTROL_ACCOUNT_KEY": "acct-example",
+            "RUNTIME_CONTROL_CONFIG_READ_TOKEN": "token",
+        },
+        managed=True,
+    )
+    assert len(bad_port_errors) == 1 and "RUNTIME_CONTROL_CONFIG_ENDPOINT" in bad_port_errors[0]

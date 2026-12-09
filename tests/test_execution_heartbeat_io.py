@@ -397,3 +397,30 @@ def test_codex_review_regressions(monkeypatch) -> None:
         dt.datetime(2026, 1, 4, 12, 0),
         exchange="XASX",
     ) is None
+
+    # Blank RUNTIME_TARGET_ENABLED falls back to RUNTIME_TARGET_JSON
+    assert runtime_target_enabled(
+        {"RUNTIME_TARGET_ENABLED": "  ", "RUNTIME_TARGET_JSON": '{"runtime_target_enabled": false}'}
+    ) is False
+
+    # Cron step N/S and OR day-of-week fail-open
+    assert parse_schedule_day_of_month_field("25/3") == {25, 28, 31}
+    assert heartbeat_skip_reason_for_schedule(
+        dt.datetime(2026, 1, 12, 10, tzinfo=dt.timezone.utc),
+        dt.datetime(2026, 1, 12, 16, tzinfo=dt.timezone.utc),
+        env={"RUNTIME_TARGET_JSON": '{"scheduler": {"main_time": "45 15 25 * 1", "timezone": "UTC"}}'},
+    ) is None
+
+    # Runner spawn error in secret lookup returns None cleanly
+    from quant_platform_kit.common.execution_heartbeat_io import load_telegram_token_from_secret
+
+    assert load_telegram_token_from_secret(
+        "secret-name",
+        env={},
+        runner=lambda args: (_ for _ in ()).throw(FileNotFoundError("gcloud missing")),
+    ) is None
+
+    # Cross-scope notification_suppressed suppresses error
+    assert report_notification_failure(
+        {"notification_suppressed": True, "summary": {"notification_error": "ignored"}}
+    ) is None

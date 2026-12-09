@@ -117,7 +117,7 @@ def runtime_target_payload(
 def runtime_target_enabled(env: Mapping[str, str] | None = None) -> bool:
     environment = _environment(env)
     value: Any = environment.get("RUNTIME_TARGET_ENABLED")
-    if value is None:
+    if value is None or not str(value).strip():
         value = runtime_target_payload(environment).get("runtime_target_enabled")
     return enabled_value(value, default=True)
 
@@ -130,6 +130,37 @@ def runtime_target_scheduler(
     return scheduler if isinstance(scheduler, dict) else {}
 
 
+def _parse_dom_part(part: str) -> set[int] | None:
+    has_step = "/" in part
+    step = 1
+    if has_step:
+        part, step_text = part.split("/", 1)
+        try:
+            step = int(step_text)
+        except ValueError:
+            return None
+        if step <= 0:
+            return None
+    if part in {"*", "?"}:
+        return set(range(1, 32, step)) if has_step else None
+    if "-" in part:
+        start_text, end_text = part.split("-", 1)
+        try:
+            start, end = int(start_text), int(end_text)
+        except ValueError:
+            return None
+        if start > end:
+            return None
+        return {day for day in range(start, end + 1, step) if 1 <= day <= 31}
+    try:
+        day = int(part)
+    except ValueError:
+        return None
+    if not (1 <= day <= 31):
+        return set()
+    return set(range(day, 32, step)) if has_step else {day}
+
+
 def parse_schedule_day_of_month_field(raw: str) -> set[int] | None:
     """Parse a cron day-of-month field; ``None`` means "any day"."""
 
@@ -137,36 +168,14 @@ def parse_schedule_day_of_month_field(raw: str) -> set[int] | None:
     if not text or text in {"*", "?"}:
         return None
     days: set[int] = set()
-    for part in text.split(","):
-        part = part.strip()
+    for chunk in text.split(","):
+        part = chunk.strip()
         if not part:
             continue
-        step = 1
-        if "/" in part:
-            part, step_text = part.split("/", 1)
-            try:
-                step = max(1, int(step_text))
-            except ValueError:
-                return None
-        if "-" in part:
-            start_text, end_text = part.split("-", 1)
-            try:
-                start = int(start_text)
-                end = int(end_text)
-            except ValueError:
-                return None
-            if start > end:
-                return None
-            days.update(
-                day for day in range(start, end + 1, step) if 1 <= day <= 31
-            )
-            continue
-        try:
-            day = int(part)
-        except ValueError:
+        parsed = _parse_dom_part(part)
+        if parsed is None:
             return None
-        if 1 <= day <= 31:
-            days.add(day)
+        days.update(parsed)
     return days or None
 
 
@@ -182,6 +191,10 @@ def heartbeat_skip_reason_for_schedule(
     cron = str(scheduler.get("main_time") or "").strip()
     fields = cron.split()
     if len(fields) != 5:
+        return None
+    # Standard 5-field cron ORs a restricted day-of-week with day-of-month and
+    # honors month restrictions; fail open whenever those fields are restricted.
+    if fields[3] not in {"*", "?"} or fields[4] not in {"*", "?"}:
         return None
     expected_days = parse_schedule_day_of_month_field(fields[2])
     if not expected_days:
@@ -241,7 +254,7 @@ def market_closed_by_calendar(
             closed = _as_utc_aware(calendar.session_close(session))
             if closed <= opened:
                 return None
-            if started < closed and finished >= opened:
+            if started <= closed and finished >= opened:
                 return False
         return True
     except Exception:  # noqa: BLE001 - an unreadable calendar is never closure
@@ -440,11 +453,12 @@ def report_notification_failure(payload: Mapping[str, Any]) -> str | None:
     summary = payload.get("summary")
     if isinstance(summary, Mapping):
         scopes.append(summary)
+    suppressed = any(scope.get("notification_suppressed") is True for scope in scopes)
     for scope in scopes:
         delivery_summary = scope.get("notification_delivery_summary")
         if isinstance(delivery_summary, Mapping) and delivery_summary.get("all_acknowledged") is False:
             return "notification delivery not acknowledged"
-        if scope.get("notification_error") and scope.get("notification_suppressed") is not True:
+        if scope.get("notification_error") and not suppressed:
             return "notification delivery failed"
     return None
 
@@ -458,7 +472,10 @@ def list_gcs_objects(
     *,
     runner: Callable[[Sequence[str]], subprocess.CompletedProcess[str]] = run_gcloud,
 ) -> list[dict[str, Any]]:
-    result = runner(["gcloud", "storage", "ls", "--json", glob])
+    try:
+        result = runner(["gcloud", "storage", "ls", "--json", glob])
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"gcloud storage ls failed for {glob}: {type(exc).__name__}") from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         if "matched no objects" in detail.lower() or "no urls matched" in detail.lower():
@@ -481,7 +498,11 @@ def cat_gcs_json(
     runner: Callable[[Sequence[str]], subprocess.CompletedProcess[str]] = run_gcloud,
 ) -> dict[str, Any]:
     clean_uri = uri.split("#", 1)[0]
-    result = runner(["gcloud", "storage", "cat", clean_uri])
+    try:
+        result = runner(["gcloud", "storage", "cat", clean_uri])
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Unable to read report {clean_uri}: {type(exc).__name__}", file=sys.stderr)
+        return {}
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         print(f"Unable to read report {clean_uri}: {detail}", file=sys.stderr)
@@ -523,7 +544,12 @@ def describe_scheduler_job(
     ]
     if project:
         command.extend(["--project", project])
-    result = runner(command)
+    try:
+        result = runner(command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            f"gcloud scheduler jobs describe failed for {job_name}: {type(exc).__name__}"
+        ) from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         if "not_found" in detail.lower() or "not found" in detail.lower():
@@ -615,7 +641,15 @@ def load_telegram_token_from_secret(
     project = telegram_secret_project(env)
     if project:
         command.extend(["--project", project])
-    result = runner(command)
+    try:
+        result = runner(command)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            "Unable to read Telegram token from Secret Manager: "
+            f"{type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return None
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         print(
