@@ -8,8 +8,8 @@
 ┌──────────────────────────────────────────────────────────┐
 │  执行层 (Execution Layer)                                 │
 │  SchwabPlatform / IBKRPlatform / LongBridgePlatform      │
-│  BinancePlatform / FirstradePlatform                     │
-│  部署: Cloud Run (GCP) / GitHub Actions + VPS            │
+│  FirstradePlatform (BinancePlatform 已退役归档)           │
+│  部署: Cloud Run (GCP)                                    │
 ├──────────────────────────────────────────────────────────┤
 │  策略层 (Strategy Layer)                                  │
 │  UsEquityStrategies / HkEquityStrategies                 │
@@ -25,7 +25,7 @@
 │  基础设施层 (Infrastructure Layer)                        │
 │  QuantPlatformKit / QuantRuntimeSettings                 │
 │  QuantStrategyPlugins / MarketSignalSources              │
-│  提供: 共享契约、适配器、运行时工具、通知                  │
+│  提供: 共享契约、控制面/日报/告警/心跳/环境同步底座        │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -80,3 +80,4 @@ Scheduler cron 的时区必须等于策略对应的市场时区，不是 Cloud R
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | 1.0 | 2026-06-30 | 初始版本 |
+| 1.1 | 2026-12-10 | 标注 `BinancePlatform` 退役归档；补充 `QuantPlatformKit` 共享控制面、日报、告警、心跳与环境同步底座 |
