@@ -502,3 +502,33 @@ def test_project_archived_reports_preserves_summary_errors_and_picks_newer_probe
     )
     assert persisted[0][0]["event_kind"] == "real_error"
     assert persisted[0][1]["account_snapshot"] == {"equity": 200}
+
+
+
+def test_project_archived_reports_empty_own_snapshot_marks_borrowed_and_threads_order_keys():
+    probe = report(run_id="probe-1", dry_run=True, diagnostics={"probe": True})
+    exec_row = report(
+        run_id="exec-1",
+        summary={
+            "execution_status": "completed",
+            "broker_orders": [{"broker_order_id": "b-9", "status": "filled"}],
+            "notification_digest": {
+                "schema_version": "qsl.notification_cycle.v1",
+                "dry_run": False, "routine": True, "order_count": 1, "fill_count": 1,
+            },
+        },
+    )
+    persisted = []
+    project_archived_reports(
+        [probe, exec_row],
+        expected_target=TARGET, platform_id="synthetic",
+        opaque_account_uid="acc-synthetic-1", target_id="target-1", now=NOW,
+        is_probe_report=lambda r: bool((r.get("diagnostics") or {}).get("probe")),
+        extract_snapshot=lambda r, stamp, now: {"equity": 500} if (r.get("diagnostics") or {}).get("probe") else {},
+        classify_report=lambda r, s, e: "order_submitted",
+        persist_entry=lambda fact, **kw: persisted.append((fact, kw)) or True,
+        order_keys=("broker_orders",),
+    )
+    assert persisted[0][1]["account_snapshot"] == {"equity": 500}
+    assert persisted[0][1]["account_snapshot_borrowed"] is True
+    assert persisted[0][0]["order_execution_digest"] == order_identity_digest(json.dumps(["b-9"]))

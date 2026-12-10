@@ -84,7 +84,11 @@ def is_clean_control_paused_block(
     report: Mapping[str, Any] | None, execution: Mapping[str, Any] | None = None, *,
     attention: bool = False,
 ) -> bool:
-    """A pause must not hide an error, submitted/pending order, or attention."""
+    """A pause must not hide an error, submitted/pending order, or attention.
+
+    When ``execution`` is passed as an inline override, it replaces
+    ``report["summary"]`` during validation and the caller owns its completeness.
+    """
     if attention or not isinstance(report, Mapping) or report.get("errors"):
         return False
     if not is_control_plane_paused_report(report):
@@ -150,7 +154,11 @@ def classify_cycle_kind(  # noqa: C901 - explicit branch order is the contract
         "option_orders_pending_count", "pending_reconciliation", "reconciliation_required",
     ),
 ) -> str:
-    """Classify a cycle; ``known_pending`` requires producer proof and is not a fill."""
+    """Classify a cycle; ``known_pending`` requires producer proof and is not a fill.
+
+    Control-plane paused summaries intentionally classify as ``real_error`` here
+    unless pre-handled inline or rescued via ``classify_archived_report_kind``.
+    """
     if execution.get("auth_expired") or execution.get("auth_failure"):
         return "auth_failure"
     if _has_any(execution, (
@@ -205,11 +213,20 @@ def classify_cycle_kind(  # noqa: C901 - explicit branch order is the contract
         }:
             return "real_error"
     normal_skips = DEFAULT_NORMAL_SKIP_REASONS | set(extra_normal_skips)
-    if any(str(skip).partition(":")[0] not in normal_skips
-           for skip in execution.get("skipped_reasons", ()) or ()):
+    raw_skips = execution.get("skipped_reasons")
+    if raw_skips is not None and not isinstance(raw_skips, (list, tuple, set, frozenset)):
+        return "real_error"
+    if any(str(skip).partition(":")[0] not in normal_skips for skip in (raw_skips or ())):
         return "real_error"
 
-    orders = [order for key in order_keys for order in (execution.get(key) or ())]
+    orders: list[Any] = []
+    for key in order_keys:
+        raw_orders = execution.get(key)
+        if raw_orders is None:
+            continue
+        if not isinstance(raw_orders, (list, tuple)):
+            return "order_status_unknown" if not dry_run else "real_error"
+        orders.extend(raw_orders)
     if not dry_run and orders:
         if any(not isinstance(order, Mapping)
                or str(order.get("status") or "").lower() not in {"filled", "completed", "executed"}

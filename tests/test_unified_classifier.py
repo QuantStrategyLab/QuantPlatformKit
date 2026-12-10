@@ -346,3 +346,10 @@ def test_control_paused_rejects_top_level_orders_digest_fill_and_singular_error(
     assert is_clean_control_paused_block(singular_error) is False
     with pytest.raises(ValueError, match="candidate_non_execution_conflict"):
         validate_control_paused_report(singular_error)
+
+
+
+def test_classify_cycle_kind_malformed_iterables_and_paused_layering():
+    assert classify_cycle_kind({"execution_status": "no_action", "skipped_reasons": 123}) == "real_error"
+    assert classify_cycle_kind({"execution_status": "completed", "orders_submitted": 123}) == "order_status_unknown"
+    assert classify_cycle_kind(build_control_plane_paused_summary(), dry_run=True) == "real_error"

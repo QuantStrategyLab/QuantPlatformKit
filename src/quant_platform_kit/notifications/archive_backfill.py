@@ -318,6 +318,7 @@ def project_archived_reports(
     extract_block_reason: Callable[[Mapping[str, Any]], Any] | None = None,
     decorate_fact: Callable[[dict[str, Any], Mapping[str, Any]], dict[str, Any]] | None = None,
     snapshot_as_of_fn: Callable[[Mapping[str, Any]], datetime | None] | None = None,
+    order_keys: tuple[str, ...] = ("orders_submitted", "option_orders_submitted"),
 ) -> dict[str, Any]:
     """Project archived reports; broker callbacks classify, extract, decorate, and persist."""
     validate_runtime_target(expected_target)
@@ -337,7 +338,7 @@ def project_archived_reports(
     if expected_target.get("dry_run_only") is not True and extract_snapshot is not None:
         for report, stamp in probe_reports:
             snapshot = extract_snapshot(report, stamp, now)
-            if snapshot is not None:
+            if snapshot:
                 cand_stamp = as_of(snapshot) or stamp
                 if probe_snapshot is None or probe_snapshot_stamp is None or cand_stamp > probe_snapshot_stamp:
                     probe_snapshot = snapshot
@@ -357,8 +358,9 @@ def project_archived_reports(
         kind = classify_report(report, summary, execution)
         valid_facts = (facts.get("schema_version") == "qsl.notification_cycle.v1"
                        and facts.get("dry_run") is report["dry_run"])
-        digest = (extract_order_execution_digest(summary, valid_facts=valid_facts, facts=facts)
-                  if kind in {"order_submitted", "fill"} else None)
+        digest = (extract_order_execution_digest(
+            summary, valid_facts=valid_facts, facts=facts, order_keys=order_keys)
+            if kind in {"order_submitted", "fill"} else None)
         event = NotificationEvent(
             kind, stamp, platform_id=platform_id, opaque_account_uid=opaque_account_uid,
             target_id=target_id, strategy_profile=expected_target["strategy_profile"],
@@ -368,8 +370,9 @@ def project_archived_reports(
             fill_count=facts.get("fill_count") if valid_facts and not report["dry_run"] else None,
         )
         block_reason = extract_block_reason(report) if extract_block_reason is not None else None
-        own_snapshot = extract_snapshot(report, stamp, now) if extract_snapshot is not None else None
-        snapshot = own_snapshot or probe_snapshot
+        raw_own = extract_snapshot(report, stamp, now) if extract_snapshot is not None else None
+        own_snapshot = raw_own if raw_own else None
+        snapshot = own_snapshot if own_snapshot is not None else probe_snapshot
         borrowed = own_snapshot is None and snapshot is not None
         archived_paused = is_control_plane_paused_report(report) and kind == "routine_cycle"
         fact = event.to_candidate()
