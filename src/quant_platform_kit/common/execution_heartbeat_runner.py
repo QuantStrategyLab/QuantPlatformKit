@@ -412,8 +412,15 @@ def run_heartbeat(  # noqa: C901 - branch-per-fail-closed outcome
             "no enabled runtime target matches this heartbeat",
         )
 
-    lookback = float(env.get("RUNTIME_HEARTBEAT_LOOKBACK_HOURS") or "36")
-    max_reports = int(env.get("RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ") or "20")
+    try:
+        lookback = float(env.get("RUNTIME_HEARTBEAT_LOOKBACK_HOURS") or "36")
+        max_reports = int(env.get("RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ") or "20")
+    except ValueError as exc:
+        raise HeartbeatConfigurationError(f"Invalid numeric heartbeat limit: {exc}") from exc
+    if not (lookback > 0 and lookback < float("inf")):
+        raise HeartbeatConfigurationError("RUNTIME_HEARTBEAT_LOOKBACK_HOURS must be finite and positive")
+    if max_reports <= 0:
+        raise HeartbeatConfigurationError("RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ must be positive")
     now = now or dt.datetime.now(dt.timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=dt.timezone.utc)

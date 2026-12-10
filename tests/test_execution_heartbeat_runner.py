@@ -421,3 +421,27 @@ def test_rolling_schedule_window_is_clamped_to_report_lookback():
     result = _run_beat(env, profile=HeartbeatProfile(schedule_window="rolling"),
                        read_report=lambda uri, project: None)
     assert (result.status, result.exit_code) == ("no_due", 0)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ": "-1"},
+        {"RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ": "0"},
+        {"RUNTIME_HEARTBEAT_MAX_REPORTS_TO_READ": "abc"},
+        {"RUNTIME_HEARTBEAT_LOOKBACK_HOURS": "0"},
+        {"RUNTIME_HEARTBEAT_LOOKBACK_HOURS": "-2"},
+        {"RUNTIME_HEARTBEAT_LOOKBACK_HOURS": "nan_str"},
+    ],
+)
+def test_invalid_numeric_scan_limits_fail_closed(overrides):
+    env = {"RUNTIME_HEARTBEAT_GCS_URIS": "gs://example-bucket/reports", **overrides}
+    with pytest.raises(HeartbeatConfigurationError):
+        _run_beat(
+            env,
+            entries=[
+                _entry("gs://example-bucket/reports/new-fail.json", updated=NOW),
+                _entry("gs://example-bucket/reports/old-ok.json", updated=NOW - dt.timedelta(hours=1)),
+            ],
+            read_report=lambda uri, project: _report(status="failed") if "new-fail" in uri else _report(),
+        )
