@@ -93,6 +93,7 @@ max-complexity = 15
 "src/quant_platform_kit/strategy_lifecycle/drift_alerts.py" = ["F401"]
 "src/quant_platform_kit/strategy_lifecycle/drift_detector.py" = ["C901"]
 "src/quant_platform_kit/strategy_lifecycle/evidence_gate.py" = ["C901"]
+"src/quant_platform_kit/strategy_lifecycle/_evidence_package_v2_helpers.py" = ["B", "C901"]
 "src/quant_platform_kit/strategy_lifecycle/evidence_package_v2.py" = ["B", "C901"]
 "src/quant_platform_kit/strategy_lifecycle/forward_observation.py" = ["C901", "F401"]
 "src/quant_platform_kit/strategy_lifecycle/forward_observation_receipt.py" = ["C901", "F401"]
