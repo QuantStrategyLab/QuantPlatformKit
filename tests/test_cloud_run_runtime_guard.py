@@ -353,3 +353,48 @@ def test_cli_parser_and_main(tmp_path) -> None:
         guard.main(guard.RuntimeGuardProfile(), [], env={}, stdout=out,
                    stderr=__import__("io").StringIO())
     assert exc.value.code == 2
+
+
+def test_default_telegram_fallback_loads_secret_and_redacts_errors(monkeypatch) -> None:
+    calls: list[list[str]] = []
+    sent_payloads: list[tuple[str, str]] = []
+
+    def fake_send_telegram(message, *, env, disable_link_preview=False, token_loader=None):
+        token = token_loader("example-telegram-secret") if token_loader else ""
+        sent_payloads.append((token, message))
+        return bool(token)
+
+    monkeypatch.setattr(guard, "send_telegram", fake_send_telegram)
+
+    def ok_runner(cmd):
+        calls.append(list(cmd))
+        if cmd[:2] == ["gcloud", "secrets"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="example-token\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([{"severity": "ERROR"}]), stderr="")
+
+    out, err = __import__("io").StringIO(), __import__("io").StringIO()
+    code = guard.run_runtime_guard(
+        guard.RuntimeGuardProfile(verbose_gcloud_errors=False),
+        env={"GCP_PROJECT_ID": "env-project", "CLOUD_RUN_SERVICE": "example-service"},
+        options=guard.GuardOptions(project="cli-project", check_scheduler=False, ignore_pre_ready_logs=False),
+        gcloud=ok_runner, stdout=out, stderr=err,
+    )
+    assert code == 1
+    assert any(c[:5] == ["gcloud", "secrets", "versions", "access", "latest"] and "--project=cli-project" in c for c in calls)
+    assert sent_payloads and sent_payloads[0][0] == "example-token"
+
+    def fail_runner(cmd):
+        if cmd[:2] == ["gcloud", "secrets"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="RAW_INTERNAL_SECRET_DETAIL")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([{"severity": "ERROR"}]), stderr="")
+
+    out2, err2 = __import__("io").StringIO(), __import__("io").StringIO()
+    code2 = guard.run_runtime_guard(
+        guard.RuntimeGuardProfile(verbose_gcloud_errors=False),
+        env={"GCP_PROJECT_ID": "env-project", "CLOUD_RUN_SERVICE": "example-service"},
+        options=guard.GuardOptions(check_scheduler=False, ignore_pre_ready_logs=False),
+        gcloud=fail_runner, stdout=out2, stderr=err2,
+    )
+    assert code2 == 1
+    assert "Failed to load Telegram bot token from Secret Manager" in err2.getvalue()
+    assert "RAW_INTERNAL_SECRET_DETAIL" not in err2.getvalue()

@@ -29,6 +29,7 @@ from quant_platform_kit.common.operational_notification_localization import (
 )
 
 from . import _runtime_guard_checks as checks
+from ._runtime_guard_checks import RuntimeGuardProfile
 
 Entry = Mapping[str, Any]
 GcloudRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -37,53 +38,6 @@ Notifier = Callable[[str], bool]
 
 class GuardConfigurationError(ValueError):
     pass
-
-
-@dataclass(frozen=True)
-class RuntimeGuardProfile:
-    """Platform-specific guard behavior; defaults are the shared contract."""
-
-    alert_name: str = "Cloud Run"
-    default_service_names: tuple[str, ...] = ()
-    default_region: str = ""
-    project_env_vars: tuple[str, ...] = (
-        "RUNTIME_GUARD_GCP_PROJECT_ID", "GCP_PROJECT_ID", "GOOGLE_CLOUD_PROJECT",
-    )
-    service_env_vars: tuple[str, ...] = (
-        "RUNTIME_GUARD_CLOUD_RUN_SERVICES", "CLOUD_RUN_SERVICES", "CLOUD_RUN_SERVICE",
-    )
-    name_env_vars: tuple[str, ...] = ("RUNTIME_GUARD_NAME", "GITHUB_REPOSITORY")
-    region_env_vars: tuple[str, ...] = (
-        "RUNTIME_GUARD_CLOUD_RUN_REGION", "CLOUD_RUN_REGION",
-        "CLOUD_RUN_LOCATION", "GOOGLE_CLOUD_REGION",
-    )
-    default_lookback_minutes: int = 180
-    default_log_limit: int = 200
-    require_success_default: bool = False
-    fail_workflow_default: bool = True
-    check_scheduler_default: bool = True
-    ignore_pre_ready_logs_default: bool = True
-    explicit_services_override_targets: bool = False
-    fail_on_enabled_targets_without_services: bool = False
-    timestamp_filter_last: bool = False
-    ignore_active_lkg_reconcile_gates: bool = False
-    localize_alert_issues: bool = False
-    include_project_in_alert_context: bool = True
-    alert_name_from_env: bool = False
-    scheduler_regex_error_fails_run: bool = False
-    disable_link_preview: bool = True
-    verbose_gcloud_errors: bool = True
-    success_line_style: str = "services"
-
-    def __post_init__(self) -> None:
-        if not self.alert_name.strip() or not self.project_env_vars:
-            raise ValueError("alert_name and project_env_vars must not be empty")
-        if self.default_lookback_minutes <= 0 or self.default_log_limit <= 0:
-            raise ValueError("default lookback and log limit must be positive")
-        if self.success_line_style not in {"count", "services", "no-alerts"}:
-            raise ValueError(
-                "success_line_style must be 'count', 'services' or 'no-alerts'"
-            )
 
 
 @dataclass(frozen=True)
@@ -569,15 +523,19 @@ def run_runtime_guard(
         def _load_secret(secret: str) -> str:
             if profile.verbose_gcloud_errors:
                 return load_telegram_token_from_secret(secret, env=secret_env, runner=runner)
+            secret_project = secret_env.get("TELEGRAM_TOKEN_SECRET_PROJECT") or settings.project
             try:
-                return runner(
-                    ["secrets", "versions", "access", "latest", f"--secret={secret}",
-                     f"--project={secret_env.get('TELEGRAM_TOKEN_SECRET_PROJECT') or settings.project}"],
-                    False,
-                ).strip()
-            except RuntimeError:
+                proc = runner([
+                    "gcloud", "secrets", "versions", "access", "latest",
+                    f"--secret={secret}", f"--project={secret_project}",
+                ])
+            except (OSError, subprocess.SubprocessError):
                 print("Failed to load Telegram bot token from Secret Manager", file=err)
                 return ""
+            if proc.returncode != 0:
+                print("Failed to load Telegram bot token from Secret Manager", file=err)
+                return ""
+            return (proc.stdout or "").strip()
 
         send_telegram(
             message[:3900], env=secret_env, disable_link_preview=profile.disable_link_preview,

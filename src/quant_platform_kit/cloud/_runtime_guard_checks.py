@@ -6,7 +6,8 @@ import datetime as dt
 import json
 import re
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 from quant_platform_kit.common.operational_notification_localization import (
@@ -14,8 +15,53 @@ from quant_platform_kit.common.operational_notification_localization import (
     resolve_operational_notification_locale,
 )
 
-if TYPE_CHECKING:  # pragma: no cover
-    from .cloud_run_runtime_guard import RuntimeGuardProfile
+
+@dataclass(frozen=True)
+class RuntimeGuardProfile:
+    """Platform-specific guard behavior; defaults are the shared contract."""
+
+    alert_name: str = "Cloud Run"
+    default_service_names: tuple[str, ...] = ()
+    default_region: str = ""
+    project_env_vars: tuple[str, ...] = (
+        "RUNTIME_GUARD_GCP_PROJECT_ID", "GCP_PROJECT_ID", "GOOGLE_CLOUD_PROJECT",
+    )
+    service_env_vars: tuple[str, ...] = (
+        "RUNTIME_GUARD_CLOUD_RUN_SERVICES", "CLOUD_RUN_SERVICES", "CLOUD_RUN_SERVICE",
+    )
+    name_env_vars: tuple[str, ...] = ("RUNTIME_GUARD_NAME", "GITHUB_REPOSITORY")
+    region_env_vars: tuple[str, ...] = (
+        "RUNTIME_GUARD_CLOUD_RUN_REGION", "CLOUD_RUN_REGION",
+        "CLOUD_RUN_LOCATION", "GOOGLE_CLOUD_REGION",
+    )
+    default_lookback_minutes: int = 180
+    default_log_limit: int = 200
+    require_success_default: bool = False
+    fail_workflow_default: bool = True
+    check_scheduler_default: bool = True
+    ignore_pre_ready_logs_default: bool = True
+    explicit_services_override_targets: bool = False
+    fail_on_enabled_targets_without_services: bool = False
+    timestamp_filter_last: bool = False
+    ignore_active_lkg_reconcile_gates: bool = False
+    localize_alert_issues: bool = False
+    include_project_in_alert_context: bool = True
+    alert_name_from_env: bool = False
+    scheduler_regex_error_fails_run: bool = False
+    disable_link_preview: bool = True
+    verbose_gcloud_errors: bool = True
+    success_line_style: str = "services"
+
+    def __post_init__(self) -> None:
+        if not self.alert_name.strip() or not self.project_env_vars:
+            raise ValueError("alert_name and project_env_vars must not be empty")
+        if self.default_lookback_minutes <= 0 or self.default_log_limit <= 0:
+            raise ValueError("default lookback and log limit must be positive")
+        if self.success_line_style not in {"count", "services", "no-alerts"}:
+            raise ValueError(
+                "success_line_style must be 'count', 'services' or 'no-alerts'"
+            )
+
 
 Entry = Mapping[str, Any]
 ERROR_SEVERITIES = frozenset({"ERROR", "CRITICAL", "ALERT", "EMERGENCY"})
