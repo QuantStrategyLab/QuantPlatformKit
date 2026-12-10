@@ -476,3 +476,29 @@ def test_runtime_risk_limits_for_daily_loss_axis():
     for invalid in (0, -1.0, float("nan"), float("inf"), True):
         with pytest.raises(ValueError):
             support.runtime_risk_limits_for_daily_loss_axis(invalid)
+
+
+
+def test_merge_fuse_telemetry_preserves_implicit_enforce_and_numeric_scale_never_relaxes():
+    merged = support.merge_fuse_telemetry(
+        {"fuse_readback_would_block": True},
+        {"fuse_readback_effective_mode": "observe", "fuse_readback_would_block": False},
+    )
+    assert merged["fuse_readback_effective_mode"] == "enforce"
+    assert merged["fuse_readback_would_block"] is True
+    adm = support.prohibited_admission("X", fuse_telemetry=merged)
+    assert adm.fuse_decision is not None and adm.fuse_decision.blocks_new_risk is True
+
+    stale_adm = support.prohibited_admission(
+        "X",
+        fuse_telemetry={
+            "fuse_readback_effective_mode": "enforce",
+            "fuse_readback_would_block": True,
+            "fuse_readback_reason_codes": ["FUSE_STALE_SNAPSHOT"],
+        },
+    )
+    assert stale_adm.fuse_decision is not None and stale_adm.fuse_decision.stale_or_invalid is True
+
+    assert support.apply_combined_scale_to_allocation_targets(
+        {"AAPL": 100.0}, 0.25, combined_scale=1.0, allocation=False
+    ) == {"AAPL": 25.0}

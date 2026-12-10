@@ -232,7 +232,7 @@ def attach_snapshot_fuse_metadata(
     return target
 
 def _telemetry_copy(source: Mapping[str, Any] | None) -> dict[str, Any]:
-    copied = dict(source or {})
+    copied = dict(source) if isinstance(source, Mapping) else {}
     reasons = copied.get("fuse_readback_reason_codes")
     if isinstance(reasons, (list, tuple)):
         copied["fuse_readback_reason_codes"] = list(reasons)
@@ -281,16 +281,30 @@ def merge_fuse_telemetry(
         return existing
     if not existing:
         return added
-    merged_mode = "enforce" if "enforce" in (
-        existing.get("fuse_readback_effective_mode"),
-        added.get("fuse_readback_effective_mode"),
+    existing_blocks = (
+        bool(existing.get("fuse_readback_would_block"))
+        and not existing.get("fuse_readback_effective_mode")
+    )
+    added_blocks = (
+        bool(added.get("fuse_readback_would_block"))
+        and not added.get("fuse_readback_effective_mode")
+    )
+    merged_mode = "enforce" if (
+        "enforce" in (
+            existing.get("fuse_readback_effective_mode"),
+            added.get("fuse_readback_effective_mode"),
+        )
+        or existing_blocks
+        or added_blocks
     ) else (
         added.get("fuse_readback_effective_mode")
         or existing.get("fuse_readback_effective_mode")
     )
+    existing_reasons = existing.get("fuse_readback_reason_codes")
+    added_reasons = added.get("fuse_readback_reason_codes")
     merged_reasons = list(dict.fromkeys((
-        *(existing.get("fuse_readback_reason_codes") or ()),
-        *(added.get("fuse_readback_reason_codes") or ()),
+        *(existing_reasons if isinstance(existing_reasons, (list, tuple)) else ()),
+        *(added_reasons if isinstance(added_reasons, (list, tuple)) else ()),
     )))
     return {
         "fuse_readback_effective_mode": merged_mode,
@@ -437,7 +451,7 @@ def apply_combined_scale_to_allocation_targets(
         wrapper = bool(allocation) if allocation is not None else (
             isinstance(targets, Mapping) and "targets" in targets)
     else:
-        scale = admission if combined_scale is None else combined_scale
+        scale = _tighter_scale(admission, combined_scale)
         wrapper = bool(allocation) if allocation is not None else True
     if not wrapper:
         return apply_combined_scale_to_targets(targets, scale)
