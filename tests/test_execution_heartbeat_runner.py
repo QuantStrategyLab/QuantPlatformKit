@@ -162,11 +162,12 @@ def test_read_report_json_distinguishes_empty_readable_and_failed_reads() -> Non
         "gs://example-bucket/x.json", project=None, gcloud=lambda args: _completed("", "denied", 1)
     ) is None
     seen: list[list[str]] = []
-    assert read_report_json(
+    loaded = read_report_json(
         "gs://example-bucket/x.json",
         project="example-project",
         gcloud=lambda args: (seen.append(list(args)), _completed('{"status":"ok"}'))[1],
-    ) == {"status": "ok"}
+    )
+    assert loaded == {"status": "ok"}
     assert seen[0][-2:] == ["--project", "example-project"]
 
 def test_list_report_objects_parses_json_and_honors_project() -> None:
