@@ -136,7 +136,7 @@ def _target_field(
         _mapping(defaults.get("env")),
     ):
         for name in names:
-            if name in source:
+            if isinstance(name, str) and name in source:
                 return source[name]
     return None
 
@@ -147,7 +147,7 @@ def _first_setting(
 ) -> Any:
     for source in sources:
         for name in names:
-            if name in source:
+            if isinstance(name, str) and name in source:
                 return source[name]
     return None
 
