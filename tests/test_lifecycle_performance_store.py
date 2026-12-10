@@ -2351,3 +2351,27 @@ class ResearchCostFactsTest(unittest.TestCase):
                 separators=(",", ":"), allow_nan=False).encode()).hexdigest()
             with self.assertRaisesRegex(ValueError, "COST_PREVIOUS_PREFIX"):
                 self.validate(c, ledger, facts, c.ResearchCostValidationReceipt.from_dict(altered))
+
+
+class HelperSymbolReexportTest(unittest.TestCase):
+    def test_helper_module_symbols_are_reexported_with_identity(self) -> None:
+        import ast
+
+        from quant_platform_kit.strategy_lifecycle import (
+            _performance_store_helpers as helpers,
+            performance_store as store,
+        )
+
+        tree = ast.parse(Path(helpers.__file__).read_text(encoding="utf-8"))
+        defined = {
+            node.name for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+        } | {
+            target.id
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        self.assertTrue(defined)
+        for name in sorted(defined):
+            self.assertIs(getattr(store, name), getattr(helpers, name), name)
