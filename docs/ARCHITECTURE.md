@@ -21,14 +21,12 @@ QuantStrategyLab is a multi-broker, multi-market quantitative trading system. It
 │  │ Schwab API (REST) │  │ ib_insync (TWS/GW) │                  │
 │  └────────┬───────────┘  └────────┬───────────┘                  │
 │           │                       │                              │
-│  ┌────────▼───────────┐  ┌────────▼───────────┐                  │
-│  │ LongBridge         │  │ BinancePlatform    │  VPS / GH        │
-│  │ Platform           │  │                    │  Actions Runner  │
-│  │                    │  │ Binance WebSocket   │                  │
-│  │ LongPort OpenAPI   │  │ + REST             │  ┌──────────┐   │
-│  └────────┬───────────┘  └────────┬───────────┘  │Firstrade│   │
-│           │                       │              │Platform │   │
-│           │                       │              └──────────┘   │
+│  ┌────────▼───────────┐  ┌────────────────────────┐              │
+│  │ LongBridge         │  │ FirstradePlatform      │  Cloud Run   │
+│  │ Platform           │  │                        │  (Flask +    │
+│  │ LongPort OpenAPI   │  │ Firstrade SDK          │   Gunicorn)  │
+│  └────────┬───────────┘  └────────┬───────────────┘              │
+│           │  (BinancePlatform retired & archived)                │
 ├───────────┼───────────────────────┼──────────────────────────────┤
 │           │                       │                              │
 │  ┌────────▼───────────────────────▼───────────┐                  │
@@ -230,8 +228,17 @@ Every platform exposes these HTTP endpoints:
 | CharlesSchwabPlatform | US Equity | schwab-py (REST) | GCP Cloud Run | live, dry-run |
 | InteractiveBrokersPlatform | US Equity, HK Equity | ib_insync (TWS/IBGW) | GCP Cloud Run | live, dry-run, paper |
 | LongBridgePlatform | US Equity, HK Equity | longport (LongPort OpenAPI) | GCP Cloud Run (3 services) | live, dry-run, paper |
-| BinancePlatform | Crypto | python-binance | GH Actions VPS | live, dry-run |
 | FirstradePlatform | US Equity | firstrade (SDK) | GCP Cloud Run | live, dry-run |
+| BinancePlatform *(retired & archived)* | Crypto *(retired)* | — | Retired (decommissioned) | — |
+
+#### Shared Cross-Platform Modules in `QuantPlatformKit`
+
+To avoid cross-repository drift, shared runtime control, digest, notification, heartbeat, and Cloud Run deployment helpers live in `QuantPlatformKit` and are consumed via thin adapters in each broker repository:
+
+- `runtime_control_client` (3-mode fail-closed console switch: `snapshot_only` / `paused` / `active`)
+- `digest_candidates` & `attention_notify` (canonical daily digest projections and bilingual alerting)
+- `OrderedMarkerStore` (pure-stdlib ordered marker storage; retired `binance/` and unused `aws`/`azure` providers removed)
+- `execution_report_heartbeat` & `cloud_run_env_sync` (shared execution-report heartbeat orchestration and Cloud Run environment sync planner)
 
 ## 3. Data Flow
 
@@ -548,8 +555,8 @@ Used in `RUNTIME_TARGET_JSON.platform_id`, capability matrices, and logs:
 | CharlesSchwabPlatform | `schwab` |
 | InteractiveBrokersPlatform | `interactive_brokers` |
 | LongBridgePlatform | `longbridge` |
-| BinancePlatform | `binance` |
 | FirstradePlatform | `firstrade` |
+| BinancePlatform *(retired & archived)* | `binance` *(historical)* |
 
 ### 5.5 Strategy Profile Names
 

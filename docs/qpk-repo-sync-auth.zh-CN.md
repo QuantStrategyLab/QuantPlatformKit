@@ -15,12 +15,9 @@ fail-closed，摘要不含任何 secret / token / 私钥内容。
 - GitHub Actions Secret 的环境变量名统一使用大写下划线。`QSL_REPO_SYNC_TOKEN`
   仅作为历史工作流引用名保留在说明中，不再配置为现役仓库级或组织级 Secret。
 - 其他平台的 token 迁移时沿用同一格式，例如
-  `qsl-binance-authority-maintenance-annual`；替换前必须先确认实际消费者和完整验证链路。
+  `qsl-platform-maintenance-annual`；替换前必须先确认实际消费者和完整验证链路。
 
-**明确边界：Binance authority PAT（以及任何券商/交易相关 Secret）与本 App / repo-sync
-凭据完全分离。** 不得把 Binance authority token 写入
-`QSL_GITHUB_APP_*` 或 `QSL_REPO_SYNC_TOKEN`，也不要用本 App 私钥去代替 Binance 恢复或
-authority 维护。
+**明确边界：任何券商/交易相关 Secret（含已退役的历史 Binance authority 凭据）与本 App / repo-sync 凭据完全分离。** 不得把券商或交易凭据写入 `QSL_GITHUB_APP_*` 或 `QSL_REPO_SYNC_TOKEN`，也不要用本 App 私钥去代替实盘执行或权限维护。
 
 ## Secret 清单（QuantPlatformKit 仓库级）
 
@@ -56,7 +53,7 @@ QPK 发布采用 release-set 两阶段流程：先生成候选 QPK 版本并验�
 3. 将 App ID 写入 `QSL_GITHUB_APP_ID`，将主私钥写入 `QSL_GITHUB_APP_PRIVATE_KEY`。
 4. 在 App 设置中生成第二把私钥写入 `QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY`，供轮换与故障切换。
 5. 手动触发 `qpk-github-app-health`，确认摘要显示 `token_source: primary`（或预期的
-   secondary）且结果为 pass；再验证 `open-downstream-qpk-pin-prs.yml`、`update-qpk-pin.yml` 与 `advance-staged-qpk-pin.yml`（可通过 `disable_legacy_pat_fallback: true` 验证纯 App 路径）。旧的 `qsl-github-repo-sync-annual` PAT 已撤销，Binance 专用 PAT 保持不变。
+   secondary）且结果为 pass；再验证 `open-downstream-qpk-pin-prs.yml`、`update-qpk-pin.yml` 与 `advance-staged-qpk-pin.yml`（可通过 `disable_legacy_pat_fallback: true` 验证纯 App 路径）。旧的 `qsl-github-repo-sync-annual` PAT 已撤销。
 
 App 私钥只存储在 GitHub Actions Secret 中，不写入仓库、工作流日志、issue 或本机文件。
 
@@ -92,9 +89,9 @@ gh workflow run advance-staged-qpk-pin.yml -R QuantStrategyLab/QuantPlatformKit 
 
 ## 权限要求
 
-组织级 GitHub App（`<github-app-name>`）需对以下 14 个仓库具有 **Contents: Read and write** + **Pull requests: Read and write**
-（health 校验只用只读 installation token）：
+组织级 GitHub App（`<github-app-name>`）需对现役下游仓库具有 **Contents: Read and write** + **Pull requests: Read and write**
+（health 校验只用只读 installation token；已退役归档的 `BinancePlatform`、`CnEquity*`、`Crypto*` 不再参与现役同步）：
 
-- QuantPlatformKit, CnEquityStrategies, HkEquityStrategies, UsEquityStrategies, CryptoStrategies
-- InteractiveBrokersPlatform, LongBridgePlatform, CharlesSchwabPlatform, FirstradePlatform, BinancePlatform
-- CnEquitySnapshotPipelines, HkEquitySnapshotPipelines, UsEquitySnapshotPipelines, CryptoLivePoolPipelines
+- `QuantPlatformKit`, `UsEquityStrategies`, `HkEquityStrategies`
+- `InteractiveBrokersPlatform`, `LongBridgePlatform`, `CharlesSchwabPlatform`, `FirstradePlatform`
+- `UsEquitySnapshotPipelines`, `HkEquitySnapshotPipelines`
