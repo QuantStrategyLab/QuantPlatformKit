@@ -502,3 +502,6 @@ def test_merge_fuse_telemetry_preserves_implicit_enforce_and_numeric_scale_never
     assert support.apply_combined_scale_to_allocation_targets(
         {"AAPL": 100.0}, 0.25, combined_scale=1.0, allocation=False
     ) == {"AAPL": 25.0}
+    assert support.apply_combined_scale_to_allocation_targets(
+        {"AAPL": 100.0}, -1.0, combined_scale=0.5, allocation=False
+    ) == {"AAPL": 50.0}

@@ -435,8 +435,14 @@ def new_risk_buy_prohibited(admission: object) -> bool:
 def _tighter_scale(admission_scale: float | None, explicit_scale: float | None) -> float | None:
     a = coerce_optional_float(admission_scale)
     e = coerce_optional_float(explicit_scale)
-    if a is not None and a >= 0.0 and e is not None and e >= 0.0:
+    a_valid = a is not None and a >= 0.0
+    e_valid = e is not None and e >= 0.0
+    if a_valid and e_valid:
         return min(a, e)
+    if a_valid:
+        return a
+    if e_valid:
+        return e
     return a if a is not None else e
 
 
