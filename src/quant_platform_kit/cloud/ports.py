@@ -3,7 +3,7 @@ Cloud provider abstraction layer — quant-platform-kit 的云服务接口定义
 
 每个 Protocol 定义一个云服务品类（密钥管理、对象存储、文档数据库等），
 GcpProvider 是默认实现（保持现有行为不变），
-社区可通过 env PROVIDER=aws|azure|local|env 切换到其他实现。
+社区可通过 env PROVIDER=aws|local|env 切换到其他实现。
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ class SecretStoreReadWrite(SecretStore, Protocol):
 
 
 # ──────────────────────────────────────────────────────────────────────
-#  Object Store — 对象存储（GCS / S3 / Azure Blob / 本地文件系统）
+#  Object Store — 对象存储（GCS / S3 / 本地文件系统）
 # ──────────────────────────────────────────────────────────────────────
 
 @runtime_checkable
@@ -54,9 +54,6 @@ class ObjectStore(Protocol):
 
     AWS provider:
       s3://bucket-name/path/to/key   — S3
-
-    Azure provider:
-      az://account/container/blob    — Blob Storage
 
     Local / Env provider:
       /absolute/path/to/file         — 本地文件（绝对路径）
@@ -144,7 +141,7 @@ class DocumentStoreAtomicOwnership(DocumentStore, Protocol):
 
 
 # ──────────────────────────────────────────────────────────────────────
-#  Compute Discovery — 计算资源发现（GCE / EC2 / Azure VM）
+#  Compute Discovery — 计算资源发现（GCE / EC2）
 # ──────────────────────────────────────────────────────────────────────
 
 @runtime_checkable
@@ -164,7 +161,7 @@ class ComputeDiscovery(Protocol):
 
 
 # ──────────────────────────────────────────────────────────────────────
-#  Deployment Context — 部署上下文（Cloud Run / ECS / Azure CA / 自托管）
+#  Deployment Context — 部署上下文（Cloud Run / ECS / 自托管）
 # ──────────────────────────────────────────────────────────────────────
 
 @runtime_checkable
