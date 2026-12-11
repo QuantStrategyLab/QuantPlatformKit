@@ -286,11 +286,8 @@ def test_downstream_rollout_is_scheduled_and_phase_gated() -> None:
     assert "--poll-interval-seconds 30" in workflow
     assert "Mint App token (primary)" in workflow
     assert "QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY" in workflow
-    assert (
-        "steps.app_token_primary.outputs.token || "
-        "steps.app_token_secondary.outputs.token || "
-        "secrets.QSL_REPO_SYNC_TOKEN"
-    ) in workflow
+    assert "steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token" in workflow
+    assert "secrets.QSL_REPO_SYNC_TOKEN" not in workflow
 
 
 def test_staged_pin_auto_advance_is_limited_to_verified_machine_prs() -> None:
@@ -310,7 +307,8 @@ def test_staged_pin_auto_advance_is_limited_to_verified_machine_prs() -> None:
     assert 'if [ "$files" != "QPK_PIN" ]; then' in workflow
     assert "candidate_is_not_on_main_history" in workflow
     assert "actions/checkout" not in workflow
-    assert "secrets.QSL_REPO_SYNC_TOKEN || github.token" in workflow
+    assert "secrets.QSL_REPO_SYNC_TOKEN" not in workflow
+    assert "|| github.token" in workflow
     assert "mergeStateStatus" in workflow
     assert "/update-branch" in workflow
     assert "expected_head_sha" in workflow
