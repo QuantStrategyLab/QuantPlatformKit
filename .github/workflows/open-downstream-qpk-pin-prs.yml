@@ -99,7 +99,7 @@ jobs:
       - name: Open downstream pin sync PRs
         id: sync
         env:
-          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN }}
+          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token }}
           QSL_PIN_PHASE: ${{ github.event_name == 'workflow_dispatch' && inputs.phase || 'auto' }}
           QSL_PIN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'upgrade-affected' }}
         run: |
@@ -119,7 +119,7 @@ jobs:
         if: steps.sync.outputs.missing_token != 'true'
         uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.8
         with:
-          token: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN }}
+          token: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token }}
           commit-message: "chore(deps): reconcile coherent QSL pin bundle"
           title: "chore(deps): reconcile coherent QSL pin bundle"
           body: |
@@ -138,7 +138,7 @@ jobs:
       - name: Queue verified strategy pin PRs
         if: steps.sync.outputs.missing_token != 'true'
         env:
-          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN }}
+          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token }}
         run: |
           set -euo pipefail
           qpk_sha=$(tr -d '[:space:]' < QPK_PIN)
@@ -151,7 +151,7 @@ jobs:
       - name: Report consumer QPK pin PR hygiene
         if: steps.sync.outputs.missing_token != 'true'
         env:
-          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN }}
+          QSL_REPO_SYNC_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token }}
         run: |
           set -euo pipefail
           qpk_sha=$(tr -d '[:space:]' < QPK_PIN)
@@ -164,17 +164,10 @@ jobs:
           ## Downstream QPK pin PRs were not opened
 
           Configure `QSL_GITHUB_APP_ID`, `QSL_GITHUB_APP_PRIVATE_KEY`, and optionally
-          `QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY` on **QuantPlatformKit**. During
-          migration, `QSL_REPO_SYNC_TOKEN` remains a temporary fallback only.
+          `QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY` on **QuantPlatformKit**.
 
           Org-level secrets are **not** injected reliably into this public repo on GitHub Free.
           Configure a **repository secret** instead (see `docs/qpk-repo-sync-auth.zh-CN.md`).
-
-          Quick bootstrap (org admin, local `gh` login):
-
-          ```bash
-          gh secret set QSL_REPO_SYNC_TOKEN --repo QuantStrategyLab/QuantPlatformKit --body "$(gh auth token)"
-          ```
 
           Production: use a GitHub App installation token scoped to the listed
           QuantStrategyLab repositories with `contents:write` and `pull_requests:write`.

@@ -200,7 +200,7 @@ jobs:
       - name: Refresh or queue validated staged pin
         if: steps.guard.outputs.allowed == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.verify_app_token_only)
         env:
-          GH_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || github.token }}
         run: |
           set -euo pipefail
           merge_state=$(gh pr view "${{ steps.pr.outputs.number }}" \

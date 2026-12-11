@@ -86,11 +86,10 @@ def test_downstream_pin_workflow_uses_primary_secondary_then_pat_fallback() -> N
     assert "id: qsl_app_token" not in workflow
     token_expr = (
         "steps.app_token_primary.outputs.token || "
-        "steps.app_token_secondary.outputs.token || "
-        "secrets.QSL_REPO_SYNC_TOKEN"
+        "steps.app_token_secondary.outputs.token"
     )
     assert workflow.count(token_expr) >= 4
-    assert "temporary fallback only" in workflow or "migration" in workflow.lower()
+    assert "secrets.QSL_REPO_SYNC_TOKEN" not in workflow
     assert "Binance authority PATs are separate" in workflow
     _assert_repo_list(workflow)
     assert workflow.count(APP_TOKEN_ACTION) == 2
