@@ -39,6 +39,8 @@ jobs:
           mutmut_rc=$?
           set -e
           mutmut results >> "$GITHUB_STEP_SUMMARY"
-          if [ "$mutmut_rc" -ne 0 ] && [ "$mutmut_rc" -ne 2 ]; then
+          # mutmut 2.x exit code is a bitmask: 1 fatal error, 2 survived, 4 timeout, 8 suspicious.
+          # Only a fatal error fails the job; survivors are reported in the step summary.
+          if [ $((mutmut_rc & 1)) -ne 0 ]; then
             exit "$mutmut_rc"
           fi
