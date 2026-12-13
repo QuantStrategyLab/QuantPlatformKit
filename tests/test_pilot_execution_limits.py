@@ -113,6 +113,20 @@ def test_invalid_approval(changes):
         limits(**changes)
 
 
+@pytest.mark.parametrize("changes", [
+    {"initial_nav_usd": "1000.01"}, {"max_order_notional_usd": "1000.01"},
+    {"max_position_usd_by_symbol": {"QLD": "300", "QQQ": "1000.01"}},
+])
+def test_execution_amounts_cannot_exceed_signed_capital(changes):
+    with pytest.raises(PilotLimitError, match="PILOT_APPROVAL_INVALID"):
+        limits(**changes)
+
+
+def test_signed_capital_is_inclusive_for_initial_nav_order_and_position():
+    cap = str(CAP.max_capital)
+    limits(initial_nav_usd=cap, max_order_notional_usd=cap, max_position_usd_by_symbol={"QLD": cap, "QQQ": cap})
+
+
 @pytest.mark.parametrize("kwargs", [
     {"binding": replace(BINDING, account_key="other")}, {"spec": replace(SPEC, status="retired")},
     {"spec": replace(SPEC, spec_digest="other")}, {"cap_record": None},
@@ -245,54 +259,43 @@ def test_missing_quote_blocks_both_sides(order):
     assert result.notional_bound is None
 
 
-def test_missing_sell_ask_falls_back_only_for_the_reduction():
-    quotes = {"QLD": quote(ask=None)}
-    result = check(SELL, quotes=quotes)
-    assert result.allowed and result.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
-    assert result.notional_bound == result.projected_turnover_usd == 100
-    assert not check(BUY, quotes=quotes).allowed
-    assert not check(SELL, quotes=quotes, holdings={"QLD": 1}).allowed
-    assert not check(SELL, quotes=quotes, filled_turnover_usd=201).allowed
+@pytest.mark.parametrize("order", [BUY, SELL])
+@pytest.mark.parametrize("bid", [D("49.90"), D("50.02")])
+def test_missing_ask_cannot_authorize_turnover_at_the_limit(order, bid):
+    market = quote(bid=bid, ask=None)
+    with pytest.raises(PilotLimitError, match="PILOT_QUOTE_INVALID"):
+        order_notional_bound(order, quote=market)
+    result = check(order, quotes={"QLD": market}, filled_turnover_usd=D(200))
+    assert not result.allowed and result.reasons == ("PILOT_QUOTE_INVALID",)
+    assert result.notional_bound is result.projected_turnover_usd is None
 
 
-@pytest.mark.parametrize("ask, turnover", [(D("50.02"), D("50.02")), (None, D(50))])
-def test_sell_turnover_fallback_cannot_lower_position_below_bid(ask, turnover):
+@pytest.mark.parametrize("source", ["working", "pending"])
+def test_outstanding_sell_requires_its_own_ask_before_counting_turnover(source):
+    sell = reservation("sell", side="sell", symbol="QQQ")
+    quotes = {"QLD": quote(), "QQQ": quote("QQQ", bid=D("50.02"), ask=None)}
+    result = check(quotes=quotes, holdings={"QQQ": 1}, filled_turnover_usd=D(150), **{source: (sell,)})
+    assert result.reasons == ("PILOT_QUOTE_INVALID",)
+    assert result.projected_turnover_usd is None
+
+
+def test_sell_limit_does_not_replace_ask_in_position_valuation():
     order = replace(SELL, quantity=1)
-    quotes = {"QLD": quote(bid=D("50.01"), ask=ask)}
+    quotes = {"QLD": quote(bid=D("50.01"), ask=D("50.02"))}
     result = check(order, holdings={"QLD": 6}, quotes=quotes)
-    assert not result.allowed and result.reasons[0] == "PILOT_POSITION_LIMIT"
-    assert result.notional_bound == result.projected_turnover_usd == turnover
-
-
-def test_sell_within_position_cap_uses_limit_for_turnover_even_below_bid():
-    result = check(replace(SELL, quantity=1), holdings={"QLD": 5}, quotes={"QLD": quote(bid=D("50.01"), ask=None)})
-    assert result.allowed and result.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
-    assert result.notional_bound == result.projected_turnover_usd == D(50)
-
-
-def test_higher_sell_limit_raises_position_value_only_when_ask_is_missing():
-    order = replace(SELL, quantity=1, limit_price=51)
-    at_cap = check(order, holdings={"QLD": 6})
+    assert result.reasons == ("PILOT_POSITION_LIMIT",)
+    assert result.notional_bound == result.projected_turnover_usd == D("50.02")
+    at_cap = check(replace(order, limit_price=51), holdings={"QLD": 6})
     assert at_cap.allowed and at_cap.notional_bound == D(51)
-    over = check(order, holdings={"QLD": 6}, quotes={"QLD": quote(ask=None)})
-    assert not over.allowed and over.reasons[0] == "PILOT_POSITION_LIMIT"
 
 
 @pytest.mark.parametrize("changes", [
     {"bid": D(0)}, {"bid": D("-1")}, {"bid": D("NaN")}, {"currency": "EUR"},
     {"source": "delayed"}, {"as_of": NOW - timedelta(seconds=6)},
 ])
-def test_missing_ask_still_requires_trusted_bid(changes):
-    result = check(SELL, quotes={"QLD": quote(ask=None, **changes)})
+def test_sell_requires_a_valid_two_sided_quote(changes):
+    result = check(SELL, quotes={"QLD": quote(**changes)})
     assert result.reasons == ("PILOT_QUOTE_INVALID",)
-
-
-@pytest.mark.parametrize("side", ["buy", "sell"])
-def test_missing_ask_respects_higher_outstanding_limit(side):
-    pending = reservation("high", side=side, limit_price=D(51), notional_bound=D(51))
-    result = check(replace(SELL, quantity=1), quotes={"QLD": quote(ask=None)},
-                   holdings={"QLD": 5 if side == "buy" else 6}, pending=(pending,))
-    assert not result.allowed and result.reasons[0] == "PILOT_POSITION_LIMIT"
 
 
 @pytest.mark.parametrize("changes", [
@@ -415,6 +418,30 @@ def test_known_costs_refuse_at_threshold_without_inflating_observed_loss():
     blocked = losses(**args, new_costs_usd=D(".40"))
     assert blocked.reasons == ("PILOT_DAILY_LOSS_LIMIT",)
     assert blocked.daily_loss_usd == blocked.pilot_loss_usd == 19
+
+
+@pytest.mark.parametrize("nav, realized", [("951", "-48.99"), ("951.01", "-49")])
+def test_known_costs_check_both_cumulative_views_without_latching(nav, realized):
+    args = dict(first_day=False, day_start_nav_usd=D(nav), nav_usd=D(nav),
+                realized_pnl_since_start=D(realized), pending_costs_usd=D(".60"))
+    assert losses(**args, new_costs_usd=D(".39")).allowed
+    for cost in (D(".40"), D("1.40")):
+        result = losses(**args, new_costs_usd=cost)
+        assert result.reasons == ("PILOT_MAX_LOSS_LIMIT",)
+        assert result.daily_loss_usd == 0 and result.pilot_loss_usd == D(1000) - D(nav)
+
+
+@pytest.mark.parametrize("start, nav", [(1000, 0), (1000, -1), (0, -20), (-1, -21)])
+def test_nonpositive_nav_preserves_actual_loss_latches(start, nav):
+    result = losses(first_day=start == 1000, day_start_nav_usd=D(start), nav_usd=D(nav),
+                    realized_pnl_since_start=D(nav - 1000))
+    assert result.reasons == ("PILOT_DAILY_LOSS_LATCHED", "MAX_LOSS_REACHED")
+    assert result.daily_loss_usd == start - nav and result.pilot_loss_usd == 1000 - nav
+
+
+def test_nonpositive_baseline_cannot_authorize_orders_even_after_nav_recovers():
+    result = losses(first_day=False, day_start_nav_usd=D(0))
+    assert result.reasons == ("PILOT_RECONCILIATION_REQUIRED",)
 
 
 @pytest.mark.parametrize("field", ["new_costs_usd", "pending_costs_usd"])

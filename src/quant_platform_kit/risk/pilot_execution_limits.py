@@ -35,7 +35,6 @@ _TARGET = "PILOT_TARGET_INVALID"
 _QUOTE = "PILOT_QUOTE_INVALID"
 _ORDER = "ORDER_INVALID"
 _UNBOUNDED = "PILOT_NOTIONAL_UNBOUNDED"
-_SELL_FALLBACK = "PILOT_SELL_LIMIT_FALLBACK"
 _CENT = Decimal("0.01")
 _CONTEXT = Context(prec=60)
 _CONTEXT.traps[Inexact] = True
@@ -59,7 +58,7 @@ class LimitDecision:
 
     @property
     def allowed(self) -> bool:
-        return not self.reasons or self.reasons == (_SELL_FALLBACK,)
+        return not self.reasons
 
 
 @dataclass(frozen=True)
@@ -153,7 +152,7 @@ def parse_pilot_execution_limits(
         _require(isinstance(data, dict) and isinstance(cap_record, PilotCapRecord))
         _require(isinstance(binding, PilotCapBinding) and binding == cap_record.binding)
         _require(_valid_at(cap_record, now) and binding.spec_digest == spec.spec_digest)
-        _positive(cap_record.max_capital)
+        capital = _positive(cap_record.max_capital)
         _positive(cap_record.max_loss)
         _require(data.pop("schema_version") == "pilot-execution-limits.v1")
         _require(data.pop("stage") == "A" and data["strategy_version"] == spec.spec["spec_version"])
@@ -184,7 +183,7 @@ def parse_pilot_execution_limits(
             amount = _money(data["max_position_usd_by_symbol"][symbol], symbol)
             weight = _positive(data["nominal_caps"][symbol])
             factor = data["product_leverage_factors"][symbol]
-            _require(amount > 0 and weight <= 1)
+            _require(0 < amount <= capital and weight <= 1)
             _require(type(factor) is int and factor >= (2 if symbol == "QLD" else 1))
             data["max_position_usd_by_symbol"][symbol] = amount
             data["nominal_caps"][symbol] = weight
@@ -193,6 +192,7 @@ def parse_pilot_execution_limits(
         _require(type(data["max_positions"]) is int and data["max_positions"] > 0)
         for key in ("initial_nav_usd", "max_order_notional_usd", "max_daily_turnover_usd", "max_daily_loss_usd"):
             data[key] = _positive(_money(data[key], key))
+        _require(data["initial_nav_usd"] <= capital and data["max_order_notional_usd"] <= capital)
         for key in ("cash_reserve_usd", "fee_buffer_usd", "pnl_tolerance_usd"):
             data[key] = _money(data[key], key)
         for key in (
@@ -292,16 +292,16 @@ def _shares(value: object) -> Decimal:
     return quantity
 
 
-def _checked_prices(quote: PilotQuote | None, symbol: str) -> tuple[Decimal, Decimal | None]:
+def _checked_ask(quote: PilotQuote | None, symbol: str) -> Decimal:
     if not isinstance(quote, PilotQuote):
         raise PilotLimitError(_QUOTE)
     _require(quote.symbol == symbol and quote.currency == "USD", _QUOTE)
     _require(_text(quote.source) and isinstance(quote.as_of, datetime) and quote.as_of.utcoffset() is not None, _QUOTE)
     try:
         bid = exact_decimal(quote.bid, "bid")
-        ask = None if quote.ask is None else exact_decimal(quote.ask, "ask")
-        _require(bid > 0 and (ask is None or bid <= ask), _QUOTE)
-        return bid, ask
+        ask = exact_decimal(quote.ask, "ask")
+        _require(0 < bid <= ask, _QUOTE)
+        return ask
     except ValueError:
         raise PilotLimitError(_QUOTE) from None
 
@@ -332,11 +332,10 @@ def order_notional_bound(
         _require(quantity > 0 and quantity == quantity.to_integral_value() and price > 0, _ORDER)
     except ValueError:
         raise PilotLimitError(_ORDER) from None
-    _, ask = _checked_prices(quote, order.symbol)
-    _require(ask is not None or order.side == "sell", _QUOTE)
+    ask = _checked_ask(quote, order.symbol)
     try:
         with localcontext(_CONTEXT):
-            if order.side == "sell" and ask is not None:
+            if order.side == "sell":
                 price = max(price, ask)
             return _rounded_bound(quantity, price)
     except (ValueError, ArithmeticError):
@@ -361,9 +360,7 @@ def _outstanding(
         _require(item.side in ("buy", "sell") and _text(item.symbol) and quantity > 0, _FACTS)
         price = _positive(item.limit_price)
         if item.side == "sell":
-            _, ask = _checked_prices(facts.quotes.get(item.symbol), item.symbol)
-            if ask is not None:
-                price = max(price, ask)
+            price = max(price, _checked_ask(facts.quotes.get(item.symbol), item.symbol))
         _require(_positive(item.notional_bound) >= _rounded_bound(quantity, price),
                  _RECONCILE if item.side == "sell" else _UNBOUNDED)
         _require(outstanding.setdefault(item.order_key, item) == item, _RECONCILE)
@@ -378,7 +375,6 @@ def _check_positions(
     projected = {symbol: _shares(qty) for symbol, qty in facts.holdings.items()}
     sellable = projected.copy()
     buy_prices = {}
-    sell_prices = {}
     for item in (*outstanding, order):
         symbol = item.symbol
         _require(symbol in limits.allowed_symbols, _SYMBOL)
@@ -388,7 +384,6 @@ def _check_positions(
         else:
             sellable[symbol] = sellable.get(symbol, 0) - _shares(item.quantity)
             _require(sellable[symbol] >= 0, _POSITION)
-            sell_prices[symbol] = max(sell_prices.get(symbol, 0), _positive(item.limit_price))
 
     nominal = effective = Decimal(0)
     count = 0
@@ -398,12 +393,11 @@ def _check_positions(
         count += 1
         _require(symbol in limits.allowed_symbols, _SYMBOL)
         quote = facts.quotes.get(symbol)
-        bid, ask = _checked_prices(quote, symbol)
+        ask = _checked_ask(quote, symbol)
         if quote is None or quote.source not in limits.allowed_quote_sources:
             raise PilotLimitError(_QUOTE)
         _age(now, quote.as_of, limits.max_quote_age_seconds, _QUOTE)
-        price = ask if ask is not None else max(bid, sell_prices.get(symbol, 0))
-        value = quantity * max(price, buy_prices.get(symbol, 0))
+        value = quantity * max(ask, buy_prices.get(symbol, 0))
         _require(value <= limits.max_position_usd_by_symbol[symbol], _POSITION)
         _require(value <= nav * limits.nominal_caps[symbol], _POSITION)
         nominal += value
@@ -421,10 +415,8 @@ def evaluate_symbol_exposure(
 
     Supply all remaining working amounts and uncovered reservations for the
     broker trade date. A conflicting or unknown obligation stops both sides.
-    PILOT_SELL_LIMIT_FALLBACK alone is informational. Check decision.allowed.
     """
     bound = turnover = None
-    notices = ()
     try:
         _require(isinstance(limits, PilotExecutionLimits) and _valid_at(limits.cap_record, now), _APPROVAL)
         _require(isinstance(facts, PilotExposureFacts) and type(facts.trade_date) is date, _FACTS)
@@ -436,8 +428,6 @@ def evaluate_symbol_exposure(
         _require(order.symbol in limits.allowed_symbols, _SYMBOL)
         quote = facts.quotes.get(order.symbol)
         bound = order_notional_bound(order, quote=quote, execution_price_upper_bound=execution_price_upper_bound)
-        if order.side == "sell" and quote is not None and quote.ask is None:
-            notices = (_SELL_FALLBACK,)
         with localcontext(_CONTEXT):
             outstanding = _outstanding(facts, pending)
             filled = _nonnegative(facts.filled_turnover_usd)
@@ -446,7 +436,7 @@ def evaluate_symbol_exposure(
             _require(bound <= limits.max_order_notional_usd, "PILOT_ORDER_LIMIT")
             _require(turnover <= limits.max_daily_turnover_usd, "PILOT_DAILY_TURNOVER_LIMIT")
             _check_positions(order, facts, tuple(outstanding.values()), limits, now)
-        return LimitDecision(notices, bound, turnover)
+        return LimitDecision((), bound, turnover)
     except PilotLimitError as exc:
         return LimitDecision((exc.code,), bound, turnover)
     except (ArithmeticError, ValueError, KeyError, TypeError):
@@ -475,15 +465,15 @@ class PilotLossFacts:
 def evaluate_pilot_losses(
     *, facts: PilotLossFacts, limits: PilotExecutionLimits, now: datetime,
 ) -> LimitDecision:
-    """Report both actual losses. Leave durable latches to the cap guard."""
+    """Report actual losses. Projected costs can block admission without latching."""
     try:
         _require(isinstance(limits, PilotExecutionLimits) and _valid_at(limits.cap_record, now), _APPROVAL)
         _require(isinstance(facts, PilotLossFacts) and facts.currency == "USD", _FACTS)
         _require(facts.account_key == limits.cap_record.binding.account_key, _FACTS)
         _age(now, facts.observed_at, limits.max_facts_age_seconds, _FACTS)
         _require(type(facts.first_day) is bool and facts.reconciled is True, _RECONCILE)
-        nav = _positive(facts.nav_usd)
-        start = _positive(facts.day_start_nav_usd)
+        nav = exact_decimal(facts.nav_usd, "nav")
+        start = exact_decimal(facts.day_start_nav_usd, "day_start_nav")
         day_flow = exact_decimal(facts.day_net_flow_usd, "day_flow")
         pilot_flow = exact_decimal(facts.pilot_net_flow_usd, "pilot_flow")
         if facts.first_day:
@@ -501,12 +491,17 @@ def evaluate_pilot_losses(
                 reasons.append(_RECONCILE)
             if daily_loss >= limits.max_daily_loss_usd:
                 reasons.append("PILOT_DAILY_LOSS_LATCHED")
-            if max(pilot_loss, -components) >= limits.cap_record.max_loss:
+            worst_pnl = min(pilot_pnl, components)
+            if -worst_pnl >= limits.cap_record.max_loss:
                 reasons.append(MAX_LOSS_REACHED)
+            if not reasons and (nav <= 0 or start <= 0):
+                reasons.append(_RECONCILE)
             try:
                 costs = _nonnegative(facts.pending_costs_usd) + _nonnegative(facts.new_costs_usd)
                 if daily_loss < limits.max_daily_loss_usd <= costs - day_pnl:
                     reasons.append("PILOT_DAILY_LOSS_LIMIT")
+                if -worst_pnl < limits.cap_record.max_loss <= costs - worst_pnl:
+                    reasons.append("PILOT_MAX_LOSS_LIMIT")
             except (ArithmeticError, ValueError, TypeError):
                 reasons.append(_FACTS)
             return LimitDecision(tuple(reasons), daily_loss_usd=daily_loss, pilot_loss_usd=pilot_loss)
