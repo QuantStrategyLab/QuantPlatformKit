@@ -37,7 +37,6 @@ QuantStrategyLab is a multi-market quantitative trading platform spanning 28 rep
 | **LongBridgePlatform** | LongBridge | Cloud Run (Flask) |
 | **CharlesSchwabPlatform** | Schwab | Cloud Run (Flask) |
 | **FirstradePlatform** | Firstrade | Cloud Run (Flask) |
-| **BinancePlatform** | Binance | VPS (CLI) |
 | **QmtPlatform** | QMT (paper) | Cloud Run (Flask) |
 
 ### Layer 5: Operations & Research
