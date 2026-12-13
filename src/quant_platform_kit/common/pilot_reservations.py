@@ -24,7 +24,7 @@ from ..risk.pilot_live_cap import (
     MAX_LOSS_REACHED, PilotCapError, _parse_state, evaluate_pilot_cap, exact_decimal,
     open_document, parse_pilot_cap_record, seal_document,
 )
-from .execution_state import AccountSubmissionGrant, AccountSubmissionSession
+from .execution_state import AccountSubmissionError, AccountSubmissionGrant, AccountSubmissionSession
 from .models import OrderIntent
 from .pilot_cap_guarded_execution_port import (
     PilotAccountFacts, PilotCapRejected, PilotCapStateStore, _CAS_ATTEMPTS, _aware,
@@ -69,6 +69,25 @@ class PilotOrderEvidence:
     attempt_id: str
     broker_order_id: str | None
     order_key: str
+
+
+@dataclass(frozen=True)
+class PilotUnknownResolution:
+    """Protected broker terminal totals, independent of the execution snapshot.
+
+    Use a stable account-unique broker ID (never a bare client-local order
+    number). Without an ID on the original receipt, order_ref must be the
+    attempt ID echoed by the broker. Map executions to the bound order_key
+    using that same identity before supplying the complete day's PilotFill set.
+    """
+
+    account_id: str
+    attempt_id: str
+    broker_order_id: str
+    status: str
+    filled_quantity: Decimal
+    filled_notional_usd: Decimal
+    order_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +148,7 @@ class PilotRiskState:
     last_gap_at: datetime | None
     loss_evidence_stopped_at: datetime | None = None
     loss_evidence_reason: str | None = None
+    provisional_fills: tuple[PilotFill, ...] = ()
 
     @property
     def max_loss_latched_at(self) -> datetime | None:
@@ -146,7 +166,10 @@ class PilotRiskState:
                 return value.isoformat()
             return value
 
-        return seal_document(encode(asdict(self)))
+        data = asdict(self)
+        if not self.provisional_fills:
+            del data["provisional_fills"]
+        return seal_document(encode(data))
 
 
 @dataclass(frozen=True)
@@ -190,13 +213,25 @@ def _check_total(fills: Mapping[str, PilotFill], total: Decimal, *, reviewing=Fa
     _check(gross == recorded or (reviewing and gross < recorded))
 
 
+def _parse_fills(items) -> tuple[PilotFill, ...]:
+    _check(isinstance(items, list))
+    for item in items:
+        _check(isinstance(item["quantity"], str) and isinstance(item["notional_usd"], str))
+        item["quantity"] = Decimal(item["quantity"])
+        item["notional_usd"] = Decimal(item["notional_usd"])
+    return tuple(PilotFill(**item) for item in items)
+
+
 def _parse(text: str | None) -> PilotRiskState:
-    names = {f.name for f in fields(PilotRiskState)}
+    names = {f.name for f in fields(PilotRiskState)} - {"provisional_fills"}
     try:
         data = open_document(text, names)
     except PilotCapError:
-        # Earlier v2 documents predate both evidence fields.
-        data = open_document(text, names - {"loss_evidence_stopped_at", "loss_evidence_reason"})
+        try:
+            data = open_document(text, names | {"provisional_fills"})
+        except PilotCapError:
+            # Earlier v2 documents predate both evidence fields.
+            data = open_document(text, names - {"loss_evidence_stopped_at", "loss_evidence_reason"})
     if data.get("loss_evidence_stopped_at") is not None:
         data["loss_evidence_stopped_at"] = _aware(data["loss_evidence_stopped_at"])
         _check(data["loss_evidence_reason"] == _EVIDENCE and data["review_required"] is True)
@@ -223,7 +258,7 @@ def _parse(text: str | None) -> PilotRiskState:
     _positive(data["initial_nav_usd"])
     _positive(data["max_daily_loss_usd"])
     _positive(data["day_start_nav_usd"])
-    _check(isinstance(data["fills"], list) and isinstance(data["pending"], list))
+    _check(isinstance(data["pending"], list))
     data["trade_date"] = date.fromisoformat(data["trade_date"])
     data["watermark"] = _aware(data["watermark"])
     if data["daily_latched_at"] is not None:
@@ -231,14 +266,12 @@ def _parse(text: str | None) -> PilotRiskState:
         data["daily_latched_on"] = date.fromisoformat(data["daily_latched_on"])
     else:
         _check(data["daily_latched_on"] is None)
-    for item in data["fills"]:
-        _check(isinstance(item["quantity"], str) and isinstance(item["notional_usd"], str))
-        item["quantity"] = Decimal(item["quantity"])
-        item["notional_usd"] = Decimal(item["notional_usd"])
-    data["fills"] = tuple(PilotFill(**item) for item in data["fills"])
-    unique = _fills(data["fills"])
+    data["fills"] = _parse_fills(data["fills"])
+    data["provisional_fills"] = _parse_fills(data.get("provisional_fills", []))
+    all_fills = data["fills"] + data["provisional_fills"]
+    unique = _fills(all_fills)
     _check_total(unique, data["filled_turnover_usd"], reviewing=data["review_required"])
-    _check(len(unique) == len(data["fills"]))
+    _check(len(unique) == len(all_fills))
 
     pending = []
     for item in data["pending"]:
@@ -266,6 +299,8 @@ def _parse(text: str | None) -> PilotRiskState:
         _check(saved.working is None or (bool(saved.broker_order_id) and saved.working.order_key == saved.order.order_key))
         pending.append(saved)
     _check(len({p.reservation_id for p in pending}) == len({p.order.order_key for p in pending}) == len(pending))
+    bound = {p.order.order_key for p in pending if p.attempt_id}
+    _check(all(f.order_key in bound for f in data["provisional_fills"]))
     data["pending"] = tuple(pending)
     return PilotRiskState(**data)
 
@@ -407,7 +442,10 @@ class PilotReservationGuard:
             journal = self.session.read_state()
         except Exception as exc:
             raise PilotCapRejected("STATE_UNAVAILABLE", _REVIEW) from exc
-        return self._journal_stops(state, journal)
+        state = self._journal_stops(state, journal)
+        if self._unknown(state, journal):
+            return replace(state, review_required=True)
+        return state
 
     def _save(self, state: PilotRiskState, version: Any, *, confirm: bool = False) -> bool:
         try:
@@ -658,12 +696,116 @@ class PilotReservationGuard:
             if (attempt and attempt["certainty"] in ("TERMINAL", "KNOWN_PENDING")
                     and attempt["order_sha256"] == item.order_sha256 and attempt["intent_id"] == item.intent_id
                     and attempt["filled_quantity"]):
+                if "pilot_resolution" in attempt:
+                    # The legacy float average may be a recurring decimal.
+                    amounts[item.order.order_key] = Decimal(attempt["pilot_resolution"]["filled_notional_usd"])
+                    continue
                 price = exact_decimal(attempt["observation"]["average_fill_price"], "average_fill_price")
                 amounts[item.order.order_key] = price * exact_decimal(attempt["filled_quantity"], "filled_quantity")
         return amounts
 
-    def _merge(self, state, facts, fills, journal, reconciliation, amounts, bound_attempt):
-        """Transfer coverage only when the journal and complete broker facts agree."""
+    @staticmethod
+    def _unknown(state, journal):
+        # The journal itself is the stop. Do not turn a wait for broker
+        # evidence into an unrelated, manually reviewed observation gap.
+        waiting = {}
+        for item in state.pending:
+            attempt = journal["attempts"].get(item.attempt_id)
+            if attempt and (attempt["certainty"] == "UNKNOWN" or "pilot_resolution" in attempt):
+                waiting[item.attempt_id] = item
+        return waiting
+
+    def _observe_unknown(self, state, unknown, item, facts, now, reasons):
+        """Keep new UNKNOWN executions provisional until their own terminal agrees."""
+        observed = facts.loss.observed_at
+        _check(observed >= state.watermark and observed >= item.created_at
+               and (not state.loss_evidence_stopped_at or observed >= state.loss_evidence_stopped_at), "FACTS_STALE")
+        _check(set(reasons) <= {_DAILY, MAX_LOSS_REACHED, "PILOT_DAILY_LOSS_LIMIT"})
+        fills = self._validate(facts, now)
+        _check_total(fills, facts.exposure.filled_turnover_usd)
+        unknown_keys = {p.order.order_key for p in unknown.values()}
+        return self._cover_fills(state, facts, fills, None, unknown_keys=unknown_keys), fills
+
+    def _resolve_unknown(self, state, journal, item, facts, fills, resolution):
+        """Preview both stores before either can release the obligation."""
+        _check(isinstance(resolution, PilotUnknownResolution)
+               and resolution.account_id == self.session.account_id and resolution.attempt_id == item.attempt_id)
+        self._record()
+        _check(self._approved(state), _APPROVAL)
+        attempt = journal["attempts"][item.attempt_id]
+        _check(item.order.quantity == exact_decimal(attempt["quantity"], "quantity"))
+        observed = facts.loss.observed_at
+        data = dict(attempt_id=item.attempt_id, broker_order_id=resolution.broker_order_id,
+                    order_ref=resolution.order_ref, status=resolution.status,
+                    filled_quantity=int(_shares(resolution.filled_quantity)),
+                    filled_notional_usd=str(_nonnegative(resolution.filled_notional_usd)),
+                    recorded_at=observed.astimezone(timezone.utc).isoformat())
+        if "pilot_resolution" in attempt:
+            # Restart after journal confirmation but before the release CAS.
+            saved = attempt["pilot_resolution"]
+            _check(observed >= _aware(saved["recorded_at"])
+                   and Decimal(saved["filled_notional_usd"]) == resolution.filled_notional_usd
+                   and data == dict(saved, recorded_at=data["recorded_at"],
+                                    filled_notional_usd=data["filled_notional_usd"]))
+        else:
+            terminal = self.session._pilot_terminal(journal, data)
+            journal = dict(journal, attempts={**journal["attempts"], item.attempt_id: terminal})
+        evidence = PilotOrderEvidence(item.attempt_id, resolution.broker_order_id, item.order.order_key)
+        merged = self._merge(state, facts, fills, journal, (item.reservation_id, evidence),
+                             self._journal_amounts(state, journal), None)
+        # Only this order's independent terminal can replace its provisional gross.
+        key = item.order.order_key
+        waiting = tuple(f for f in state.provisional_fills if f.order_key != key)
+        waiting_ids = {f.execution_id for f in waiting}
+        confirmed = tuple(f for k, f in fills.items() if k not in waiting_ids)
+        gross = sum((f.notional_usd for f in (*confirmed, *waiting)), Decimal(0))
+        return replace(merged, fills=confirmed, provisional_fills=waiting, filled_turnover_usd=gross), data
+
+    def _commit_unknown(self, state, version, journal, unknown, facts, now, resolution,
+                        reasons, stops, losses, basis):
+        """Keep the reservation through the cap and journal confirmations."""
+        terminal = None
+        try:
+            item = next(iter(unknown.values()))
+            if isinstance(resolution, PilotUnknownResolution):
+                item = unknown.get(resolution.attempt_id, item)
+            state, fills = self._observe_unknown(state, unknown, item, facts, now, reasons)
+            if resolution is not None:
+                settled, terminal = self._resolve_unknown(state, journal, item, facts, fills, resolution)
+        except (AccountSubmissionError, PilotCapRejected, ValueError, ArithmeticError, TypeError) as exc:
+            reasons.extend(getattr(exc, "reasons", (_REVIEW,)))
+        except Exception as exc:
+            reasons.append(getattr(exc, "code", _FACTS))
+            state = self._stop(state, now)
+
+        try:
+            if terminal:
+                self.session.require_writer_authority()
+            # Confirm turnover and loss latches while still holding the order.
+            _check(self._save(state, version), "STATE_CONFLICT")
+            confirmed, version = self._load()
+            _check(confirmed == state, _UNCERTAIN)
+            if terminal:
+                if "pilot_resolution" not in journal["attempts"][item.attempt_id]:
+                    self.session._resolve_pilot_unknown(journal, terminal)
+                if state.loss_evidence_stopped_at is not None:
+                    stops.add(_EVIDENCE)
+                    settled = replace(settled, loss_evidence_stopped_at=None, loss_evidence_reason=None,
+                                      review_required=state.last_gap_at is not None)
+                _check(self._save(settled, version), "STATE_CONFLICT")
+                state = settled
+            if self._unknown(state, journal):
+                state = replace(state, review_required=True)
+            if terminal:
+                _check(self.read_state() == state, _UNCERTAIN)
+        except Exception as exc:
+            self._missed(stops, now, facts.exposure.trade_date, losses, basis)
+            raise PilotCapRejected(*getattr(exc, "reasons", (_UNCERTAIN,)), _REVIEW) from exc
+        self._unsaved.clear()
+        return PilotRiskDecision(_reasons(state, *reasons), state)
+
+    @staticmethod
+    def _cover_fills(state, facts, fills, reconciliation, *, unknown_keys=()):
         exposure = facts.exposure
         _check(exposure.reconciled is True and state.trade_date == exposure.trade_date
                and state.first_day is facts.loss.first_day
@@ -675,13 +817,28 @@ class PilotReservationGuard:
                 _check(state.review_required and reconciliation and current is not None
                        and replace(current, notional_usd=prior.notional_usd) == prior
                        and reconciliation[1].order_key == prior.order_key)
-        _check(exposure.filled_turnover_usd >= state.filled_turnover_usd or reconciliation is not None)
         # Settlement freezes the execution set. Only a reservation bound to
         # a journal attempt can explain additional executions.
         known = {item.execution_id for item in state.fills}
         bound = {item.order.order_key for item in state.pending if item.attempt_id}
         _check(all(key in known or fill.order_key in bound for key, fill in fills.items()))
-        working = {item.order_key: item for item in exposure.working}
+        gross = exact_decimal(exposure.filled_turnover_usd, "filled")
+        provisional = {k: f for k, f in fills.items() if k not in known and f.order_key in unknown_keys}
+        for prior in state.provisional_fills:
+            _check(prior.execution_id in provisional)
+            current = provisional[prior.execution_id]
+            _check(replace(current, notional_usd=prior.notional_usd) == prior)
+            if current.notional_usd < prior.notional_usd:
+                gross += prior.notional_usd - current.notional_usd
+                provisional[prior.execution_id] = prior
+        _check(gross >= state.filled_turnover_usd or reconciliation is not None)
+        return replace(state, watermark=exposure.observed_at, filled_turnover_usd=gross,
+                       fills=tuple(f for k, f in fills.items() if k not in provisional),
+                       provisional_fills=tuple(provisional.values()))
+
+    def _merge(self, state, facts, fills, journal, reconciliation, amounts, bound_attempt):
+        """Transfer coverage only when the journal and complete broker facts agree."""
+        working = {item.order_key: item for item in facts.exposure.working}
         pending = []
         found = False
         for item in state.pending:
@@ -696,6 +853,11 @@ class PilotReservationGuard:
             if attempt is None:
                 raise PilotCapRejected(_REVIEW)
             _check(attempt["order_sha256"] == item.order_sha256 and attempt["intent_id"] == item.intent_id)
+            if reconciliation and attempt["certainty"] == "UNKNOWN":
+                # A previous working order can become unknown after another
+                # submission. Retain it and its account stop until its own proof.
+                pending.append(item)
+                continue
             if item.attempt_id == bound_attempt:
                 # The current dispatch still owns this unsubmitted reservation.
                 _check(attempt["certainty"] == "PREPARED" and not filled and remaining is None)
@@ -736,10 +898,9 @@ class PilotReservationGuard:
         for attempt_id, attempt in journal["attempts"].items():
             _check(attempt["certainty"] == "TERMINAL"
                    or (attempt_id == bound_attempt and attempt_id in linked and attempt["certainty"] == "PREPARED")
+                   or (reconciliation and attempt["certainty"] == "UNKNOWN" and attempt_id in linked)
                    or (attempt["certainty"] == "KNOWN_PENDING" and attempt_id in linked))
-        return replace(state, watermark=exposure.observed_at, fills=tuple(fills.values()),
-                       filled_turnover_usd=exact_decimal(exposure.filled_turnover_usd, "filled"),
-                       pending=tuple(pending))
+        return replace(state, pending=tuple(pending))
 
     def _prepare_recovery(self, state, facts, recovery, journal, now):
         """Validate the close and gap proof before using a new daily baseline."""
@@ -838,6 +999,8 @@ class PilotReservationGuard:
             by_order[fill.order_key] = by_order.get(fill.order_key, 0) + fill.notional_usd
         for key, amount in amounts.items():
             by_order[key] = max(by_order.get(key, 0), amount)
+        # A larger disputed amount increases occupancy without rewriting history.
+        retained.update((item.execution_id, item) for item in original.fills)
         return replace(original, fills=tuple(retained.values()),
                        filled_turnover_usd=max(original.filled_turnover_usd, reported,
                                                sum(by_order.values(), Decimal(0))))
@@ -876,6 +1039,7 @@ class PilotReservationGuard:
                     return state
                 state = self._reapprove(prepared, facts, recovery, record, now)
             _check(self._approved(state), _APPROVAL)
+            state = self._cover_fills(state, facts, fills, reconciliation)
             state = self._merge(state, facts, fills, journal, reconciliation, amounts, bound_attempt)
         except PilotCapRejected as exc:
             if _REVIEW not in exc.reasons or original.trade_date != facts.exposure.trade_date:
@@ -931,7 +1095,8 @@ class PilotReservationGuard:
         except Exception as exc:
             return self._stop(state, now), None, None, (getattr(exc, "code", _FACTS),)
 
-    def _commit(self, facts, *, order=None, reconciliation=None, recovery=None, bound=None) -> PilotRiskDecision:
+    def _commit(self, facts, *, order=None, reconciliation=None, recovery=None, bound=None,
+                resolution=None) -> PilotRiskDecision:
         if not isinstance(facts, PilotRiskFacts) or type(getattr(facts.exposure, "trade_date", None)) is not date:
             self.record_observation_gap()
             raise PilotCapRejected(_FACTS)
@@ -955,6 +1120,10 @@ class PilotReservationGuard:
                 # Loss-source errors alone must not create a separate observation gap.
                 stops.update(set(reasons) - {_REVIEW, _FACTS} if _EVIDENCE in reasons else reasons)
                 state = self._latch(state, stops, now, trade_date)
+                unknown = self._unknown(state, journal) if journal else None
+                if unknown:
+                    return self._commit_unknown(state, version, journal, unknown, facts, now, resolution,
+                                                reasons, stops, losses, basis)
                 loss_reason_count = len(reasons)
                 review_version = state.review_version
                 clearing = False
@@ -988,17 +1157,19 @@ class PilotReservationGuard:
                     raise PilotCapRejected(*exc.reasons, _REVIEW) from exc
                 if saved:
                     self._unsaved.clear()
-                    if recovery and not clearing:
-                        # A fallback journal stop need not conflict with the cap CAS.
-                        state = self.read_state()
+                    # A fallback journal stop need not conflict with the cap CAS.
+                    state = self.read_state() if recovery and not clearing else state
                     return PilotRiskDecision(_reasons(state, *reasons), state)
                 if recovery or clearing:
                     break
             self._missed(stops, now, trade_date, losses, basis)
             raise PilotCapRejected("STATE_CONFLICT", _REVIEW)
 
-    def observe_pilot_risk(self, *, facts: PilotRiskFacts) -> PilotRiskDecision:
-        return self._commit(facts)
+    def observe_pilot_risk(
+        self, *, facts: PilotRiskFacts, resolution: PilotUnknownResolution | None = None,
+    ) -> PilotRiskDecision:
+        """Observe losses and optionally settle one bound UNKNOWN, never issue a grant."""
+        return self._commit(facts, resolution=resolution)
 
     def record_observation_gap(self) -> None:
         """Stop admission when no complete observation could be obtained."""
