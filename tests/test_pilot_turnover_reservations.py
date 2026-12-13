@@ -404,27 +404,28 @@ def test_conflicting_fill_and_snapshot_total_retain_gross_until_settlement(tmp_p
     assert not later.recover(facts=corrected, recovery=reviewed(later)).reasons
 
 
-def test_sell_without_ask_reserves_limit_and_reports_fallback(tmp_path):
+def test_sell_reservation_rejects_missing_ask(tmp_path):
     risk = guard(tmp_path, initialize=True)
     facts = snapshot()
     quote = replace(facts.exposure.quotes["QLD"], ask=None)
     facts = replace(facts, execution_price_upper_bound=None, exposure=replace(facts.exposure, quotes={"QLD": quote}))
-    item = risk.reserve_order(SELL, facts=facts)
-    assert item.order.notional_bound == 100
-    assert item.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
-    assert guard(tmp_path).read_state().pending == (item,)
+    with pytest.raises(PilotCapRejected, match="PILOT_QUOTE_INVALID"):
+        risk.reserve_order(SELL, facts=facts)
+    assert not guard(tmp_path).read_state().pending
 
 
-@pytest.mark.parametrize("change", [None, {"bid": None}, {"source": "unapproved"}])
-def test_bound_sell_fallback_rejects_invalid_quote_before_dispatch(tmp_path, change):
+@pytest.mark.parametrize("change,reason", [
+    (None, "PILOT_QUOTE_INVALID"),
+    ({"bid": None}, "PILOT_QUOTE_INVALID"),
+    ({"ask": None}, "PILOT_QUOTE_INVALID"),
+    ({"source": "unapproved"}, "PILOT_QUOTE_INVALID"),
+    ({"ask": D("50.01")}, "PILOT_RECONCILIATION_REQUIRED"),
+])
+def test_bound_sell_rechecks_quote_and_reserved_amount_before_dispatch(tmp_path, change, reason):
     risk = guard(tmp_path, initialize=True)
     facts = snapshot()
-    quote = replace(facts.exposure.quotes["QLD"], ask=None)
-    facts = replace(facts, execution_price_upper_bound=None, exposure=replace(facts.exposure, quotes={"QLD": quote}))
-    item = risk.reserve_order(SELL, facts=facts)
-    assert item.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
-    grant = risk.session.reserve(SELL, new_risk=True)
-    risk.bind_submission(reservation_id=item.reservation_id, grant=grant)
+    quote = facts.exposure.quotes["QLD"]
+    item, grant = prepare(risk, SELL)
     quotes = {} if change is None else {"QLD": replace(quote, **change)}
     invalid = replace(facts, exposure=replace(facts.exposure, quotes=quotes))
     delegate = Mock()
@@ -434,16 +435,16 @@ def test_bound_sell_fallback_rejects_invalid_quote_before_dispatch(tmp_path, cha
         risk.require_bound(reservation_id=item.reservation_id, grant=grant, facts=invalid)
         return delegate.submit_order(SELL)
 
-    with pytest.raises(PilotCapRejected, match="PILOT_QUOTE_INVALID"):
+    with pytest.raises(PilotCapRejected, match=reason):
         risk.session.dispatch(grant, SELL, submit)
     delegate.submit_order.assert_not_called()
 
 
 @pytest.mark.parametrize("sellable", [1, 2])
-def test_missing_sell_ask_at_dispatch_still_requires_sellable_shares(tmp_path, sellable):
+def test_sell_with_valid_ask_requires_sellable_shares(tmp_path, sellable):
     risk = guard(tmp_path, initialize=True)
     facts = snapshot(sellable=sellable)
-    quote = replace(facts.exposure.quotes["QLD"], ask=None)
+    quote = replace(facts.exposure.quotes["QLD"], ask=D("49.99"))
     facts = replace(facts, execution_price_upper_bound=None, exposure=replace(facts.exposure, quotes={"QLD": quote}))
     delegate = Mock()
     delegate.submit_order.return_value = replace(report("Submitted"), side="sell")
@@ -456,7 +457,7 @@ def test_missing_sell_ask_at_dispatch_still_requires_sellable_shares(tmp_path, s
         strict.submit_order(SELL)
         delegate.submit_order.assert_called_once()
         item, = risk.read_state().pending
-        assert item.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
+        assert item.order.notional_bound == 100 and not item.reasons
 
 
 def test_conflicting_fill_correction_requires_explicit_settlement_then_review(tmp_path):
