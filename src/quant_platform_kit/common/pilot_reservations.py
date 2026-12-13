@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from ..risk.pilot_execution_limits import (
     LimitDecision, PilotExecutionLimits, PilotExposureFacts, PilotLossFacts, PilotReservation,
-    _CONTEXT, _SELL_FALLBACK, _age, _checked_prices, _nonnegative, _outstanding, _positive, _shares, _text,
+    _CONTEXT, _age, _checked_ask, _nonnegative, _outstanding, _positive, _shares, _text,
     evaluate_pilot_losses, evaluate_symbol_exposure,
 )
 from ..risk.pilot_live_cap import (
@@ -256,7 +256,7 @@ def _parse(text: str | None) -> PilotRiskState:
             _check(order.trade_date == data["trade_date"] and order.account_key == data["account_key"])
             _check(order.side in ("buy", "sell") and _text(order.symbol) and _text(order.order_key))
             _check(_shares(order.quantity) * order.limit_price <= order.notional_bound)
-        _check(item["reasons"] == [] or (item["order"].side == "sell" and item["reasons"] == [_SELL_FALLBACK]))
+        _check(item["reasons"] == [])
         item["reasons"] = tuple(item["reasons"])
         saved = PilotOrderReservation(**item)
         _check(all(map(_text, (saved.reservation_id, saved.intent_id, saved.order_sha256))))
@@ -299,7 +299,7 @@ class _LossBasis:
         loss, account = facts.loss, facts.account
         first_day = loss.first_day if type(loss.first_day) is bool else None
         try:
-            start = _positive(loss.day_start_nav_usd)
+            start = exact_decimal(loss.day_start_nav_usd, "day_start_nav")
         except (ValueError, ArithmeticError):
             start = None
 
@@ -314,7 +314,7 @@ class _LossBasis:
         navs, components = [], []
         for value in (facts.exposure.nav_usd, loss.nav_usd):
             try:
-                navs.append(_positive(value))
+                navs.append(exact_decimal(value, "nav"))
             except (ValueError, ArithmeticError):
                 continue
         for realized, unrealized in (
@@ -355,8 +355,8 @@ class _LossBasis:
                 max(Decimal(0), *cumulative) if cumulative else None)
 
     def conflicts(self, start, first_day, initial, tolerance):
-        if (self.start is None or self.start != start or self.first_day is not first_day
-                or self.first_day is None or self.nav is None or self.pnl is None
+        if (self.start is None or self.start <= 0 or self.start != start or self.first_day is not first_day
+                or self.first_day is None or self.nav is None or self.nav <= 0 or self.pnl is None
                 or self.day_flow is None or self.pilot_flow is None):
             return True
         if first_day and (start != initial or self.day_flow != self.pilot_flow):
@@ -493,7 +493,7 @@ class PilotReservationGuard:
                 reasons.append(MAX_LOSS_REACHED)
         return replace(decision, reasons=tuple(dict.fromkeys(reasons))), amounts, basis
 
-    def _validate(self, facts: PilotRiskFacts, now: datetime, *, disputed=False) -> dict[str, PilotFill]:
+    def _validate(self, facts: PilotRiskFacts, now: datetime, *, disputed=False, pending=()) -> dict[str, PilotFill]:
         exposure, loss, account = facts.exposure, facts.loss, facts.account
         if not disputed:
             _check(_positive(exposure.nav_usd) == loss.nav_usd
@@ -501,7 +501,7 @@ class PilotReservationGuard:
                    and account.unrealized_pnl == loss.unrealized_pnl_since_start)
         _check(facts.continuous_since <= loss.observed_at and type(exposure.trade_date) is date)
         _age(now, loss.observed_at, self._limits.max_facts_age_seconds, "FACTS_STALE")
-        _outstanding(exposure, ())
+        _outstanding(exposure, pending)
         _check(isinstance(facts.fills, tuple))
         return _fills(facts.fills)
 
@@ -850,7 +850,9 @@ class PilotReservationGuard:
         if observed < state.watermark or (not disputed and state.loss_evidence_stopped_at
                                           and observed < state.loss_evidence_stopped_at):
             raise PilotCapRejected("FACTS_STALE")
-        fills = self._validate(facts, now, disputed=disputed)
+        # At dispatch the bound order is still a reservation, absent from broker working orders.
+        uncovered = tuple(p.order for p in state.pending if p.working is None) if bound_attempt else ()
+        fills = self._validate(facts, now, disputed=disputed, pending=uncovered)
         _check(loss.daily_loss_usd is not None or disputed, _FACTS)
         record = self._record()
         if recovery or order is not None:
@@ -883,7 +885,7 @@ class PilotReservationGuard:
             reasons.extend(exc.reasons)
             return self._retain_disputed_fills(original, fills, amounts, reported)
         if (state.loss_evidence_stopped_at is not None and not retry
-                and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT"}):
+                and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"}):
             state = replace(state, loss_evidence_stopped_at=None, loss_evidence_reason=None,
                             review_required=state.last_gap_at is not None)
         if order is not None and not _reasons(state, *reasons):
@@ -1032,7 +1034,7 @@ class PilotReservationGuard:
         try:
             for symbol in symbols:
                 quote = facts.exposure.quotes[symbol]
-                _checked_prices(quote, symbol)
+                _checked_ask(quote, symbol)
                 _check(quote.source in self._limits.allowed_quote_sources, "PILOT_QUOTE_INVALID")
                 _age(now, quote.as_of, self._limits.max_quote_age_seconds, "PILOT_QUOTE_INVALID")
         except (KeyError, AttributeError, ValueError) as exc:
