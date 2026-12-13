@@ -8,13 +8,18 @@ imposes no broker SDK dependencies.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
+
+from quant_platform_kit.common.jsonio import strict_json_loads
 
 CONTROL_ENDPOINT_ENV = "RUNTIME_CONTROL_CONFIG_ENDPOINT"
 CONTROL_TOKEN_ENV = "RUNTIME_CONTROL_CONFIG_READ_TOKEN"
@@ -22,6 +27,9 @@ CONTROL_ACCOUNT_ENV = "RUNTIME_CONTROL_ACCOUNT_KEY"
 EXPECTED_SCHEMA = "qsl.runtime_control_config.v1"
 DEFAULT_TIMEOUT_SECONDS = 5.0
 USER_AGENT = "QSL-Runtime-Control/1.0"
+
+# A Cache-Status list can report a hit at any hop, as a bare or explicit boolean.
+_CACHE_STATUS_HIT = re.compile(r";\s*hit\s*(?:=\s*\?1\s*)?(?=[;,]|$)", re.I)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -91,6 +99,201 @@ def _valid_endpoint(url: str) -> bool:
     if parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost"}:
         return True
     return False
+
+
+class PilotControlRejected(RuntimeError):
+    """A pilot batch must stop. Only the fixed reason code is safe to log."""
+
+    def __init__(self, reason: str = "PILOT_CONTROL_UNAVAILABLE") -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+@dataclass
+class _PilotBatchClock:
+    latest_as_of: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PilotControlPermit:
+    """One QRS observation, never a substitute for the independent central halt."""
+
+    platform: str
+    account: str
+    target_id: str
+    strategy_profile: str
+    risk_tier: str
+    revision: int
+    risk_revision: int
+    stop_revision: int
+    as_of: datetime
+    updated_at: datetime
+    _clock: _PilotBatchClock = field(
+        default_factory=_PilotBatchClock, repr=False, compare=False, kw_only=True,
+    )
+
+
+def _pilot_request(
+    env: Mapping[str, str], query: dict[str, str],
+) -> urllib.request.Request:
+    endpoint = env.get(CONTROL_ENDPOINT_ENV, "")
+    token = env.get(CONTROL_TOKEN_ENV, "")
+    parsed = urllib.parse.urlsplit(endpoint)
+    if (
+        parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+        or parsed.path != "/api/internal/runtime-control-config"
+        or "?" in endpoint or "#" in endpoint
+        or not isinstance(token, str) or not token.strip()
+        or env.get(CONTROL_ACCOUNT_ENV) != query["account"]
+    ):
+        raise PilotControlRejected()
+    return urllib.request.Request(
+        endpoint + "?" + urllib.parse.urlencode(query),
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {token.strip()}",
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Cache-Control": "no-cache, no-store",
+            "Pragma": "no-cache",
+        },
+    )
+
+
+def _valid_revision(value: object, *, allow_zero: bool = False) -> bool:
+    return type(value) is int and (0 if allow_zero else 1) <= value < 2**53
+
+
+def _confirmed_stop(data: Mapping[str, Any]) -> bool:
+    return data.get("halted") is True and _valid_revision(data.get("stop_revision"))
+
+
+def _pilot_response(response: Any, url: str) -> dict[str, Any]:
+    if response.status == 409:
+        error = strict_json_loads(response.read(65536).decode("utf-8"))
+        if error.get("ok") is False and error.get("error") == "pilot_stop_active" and _confirmed_stop(error):
+            raise PilotControlRejected("PILOT_STOP_ACTIVE")
+    if response.status != 200 or response.geturl() != url:
+        raise PilotControlRejected()
+    directives = {
+        part.strip().lower()
+        for key, value in response.headers.items() if key.lower() == "cache-control"
+        for part in value.split(",")
+    }
+    if directives != {"private", "no-store"} or any(
+        key.lower() == "age"
+        or (key.lower() == "cache-status" and _CACHE_STATUS_HIT.search(value))
+        or (
+            key.lower() in {"x-cache", "cf-cache-status"}
+            and value.lower() not in {"miss", "dynamic", "bypass"}
+        )
+        for key, value in response.headers.items()
+    ):
+        raise PilotControlRejected()
+    raw = response.read(65537)
+    if len(raw) > 65536:
+        raise PilotControlRejected()
+    return strict_json_loads(raw.decode("utf-8"))
+
+
+def _read_pilot_control(req: urllib.request.Request, opener: Any) -> dict[str, Any]:
+    client = opener if opener is not None else urllib.request.build_opener(_NoRedirect())
+    started = time.monotonic()
+    try:
+        response = client.open(req, timeout=DEFAULT_TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as exc:
+        # urllib exposes the QRS stop receipt as an exception with a readable body.
+        response = exc
+    with response:
+        payload = _pilot_response(response, req.full_url)
+    if time.monotonic() - started > DEFAULT_TIMEOUT_SECONDS:
+        raise PilotControlRejected()
+    return payload
+
+
+def _pilot_revisions(revision: int, risk_revision: int, stop_revision: int) -> tuple[int, int, int]:
+    if not (
+        _valid_revision(revision) and _valid_revision(risk_revision, allow_zero=True)
+        and _valid_revision(stop_revision)
+    ):
+        raise PilotControlRejected()
+    return revision, risk_revision, stop_revision
+
+
+def require_pilot_runtime_control(
+    *,
+    platform: str,
+    account: str,
+    expected_target_id: str,
+    expected_profile: str,
+    expected_risk_tier: str,
+    now: datetime,
+    env: Mapping[str, str],
+    batch: PilotControlPermit | None = None,
+    opener: Any = None,
+) -> PilotControlPermit:
+    """Fetch a fresh permit. Reuse the first permit for sequential final checks.
+
+    Each success advances the batch clock while preserving the initial revisions.
+    Supply trusted, aware request-start time. A rejection ends the whole batch.
+    """
+    identity = (platform, account, expected_target_id, expected_profile, expected_risk_tier)
+    if (
+        any(not isinstance(v, str) or not v or v != v.strip() for v in identity)
+        or platform != "ibkr" or not expected_target_id.startswith("ibkr/")
+        or expected_target_id.count("/") != 1 or not expected_target_id[5:].strip()
+        or expected_profile.lower() == "snapshot_only"
+        or not isinstance(now, datetime) or now.utcoffset() is None
+    ):
+        raise PilotControlRejected()
+    query = {"pilot": "1", "platform": platform, "account": account, "target_id": expected_target_id}
+    pinned = None
+    if batch is not None:
+        if not isinstance(batch, PilotControlPermit) or identity != (
+            batch.platform, batch.account, batch.target_id, batch.strategy_profile, batch.risk_tier,
+        ):
+            raise PilotControlRejected()
+        pinned = _pilot_revisions(batch.revision, batch.risk_revision, batch.stop_revision)
+        query.update(
+            expected_revision=str(batch.revision),
+            expected_risk_revision=str(batch.risk_revision),
+            expected_stop_revision=str(batch.stop_revision),
+        )
+    try:
+        payload = _read_pilot_control(_pilot_request(env, query), opener)
+        ctrl = payload["control"]
+        if _confirmed_stop(ctrl):
+            raise PilotControlRejected("PILOT_STOP_ACTIVE")
+        if (
+            payload["schema_version"] != "qsl.pilot_runtime_control.v1"
+            or payload["configured"] is not True or payload["ok"] is not True
+            or (payload["platform"], payload["account"], payload["target_id"],
+                ctrl["strategy_profile"], ctrl["risk_tier"]) != identity
+            or ctrl["found"] is not True or ctrl["trading_enabled"] is not True
+            or ctrl["halted"] is not False or ctrl["observation_role"] != "active"
+            or ctrl["execution_mode"] != "live" or ctrl["source"] != "durable_object"
+            or ctrl["role_source"] != "account_observation_role"
+        ):
+            raise PilotControlRejected()
+        revisions = _pilot_revisions(ctrl["revision"], ctrl["risk_revision"], ctrl["stop_revision"])
+        as_of = datetime.fromisoformat(payload["as_of"].replace("Z", "+00:00"))
+        updated_at = datetime.fromisoformat(ctrl["updated_at"].replace("Z", "+00:00"))
+        if abs(now - as_of) > timedelta(seconds=DEFAULT_TIMEOUT_SECONDS) or updated_at > as_of:
+            raise PilotControlRejected()
+        if batch is not None:
+            if (
+                revisions != pinned or updated_at != batch.updated_at
+                or as_of <= (batch._clock.latest_as_of or batch.as_of)
+            ):
+                raise PilotControlRejected()
+            batch._clock.latest_as_of = as_of
+            return replace(batch, as_of=as_of)
+        return PilotControlPermit(*identity, *revisions, as_of, updated_at)
+    except PilotControlRejected:
+        raise
+    except Exception:
+        # Transport and malformed payload exceptions can contain sensitive data.
+        raise PilotControlRejected() from None
 
 
 def fetch_runtime_control_config(
@@ -310,10 +513,13 @@ __all__ = [
     "CONTROL_TOKEN_ENV",
     "DEFAULT_TIMEOUT_SECONDS",
     "EXPECTED_SCHEMA",
+    "PilotControlPermit",
+    "PilotControlRejected",
     "RuntimeControlDecision",
     "USER_AGENT",
     "apply_runtime_control_gate",
     "fetch_runtime_control_config",
     "is_control_plane_paused_report",
     "is_explicit_control_plane_pause",
+    "require_pilot_runtime_control",
 ]
