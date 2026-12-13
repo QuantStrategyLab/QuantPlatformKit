@@ -11,13 +11,14 @@ import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._execution_state_helpers import (
     _clean_relative_key,
@@ -72,6 +73,14 @@ class AccountSubmissionSession:
     """
 
     contract_version = ACCOUNT_SUBMISSION_CONTRACT
+
+    if TYPE_CHECKING:  # Assigned via object.__setattr__, not dataclass fields.
+        broker: str
+        account_id: str
+        account_root: str
+        account_domain: Mapping[str, Any] | None
+        intent_id: str
+        _mutex: threading.RLock
 
     def __init__(
         self,
@@ -142,6 +151,15 @@ class AccountSubmissionSession:
         with _ACCOUNT_SUBMISSION_LOCKS_MUTEX:
             account_mutex = _ACCOUNT_SUBMISSION_LOCKS.setdefault(lock_key, threading.RLock())
         object.__setattr__(self, "_account_mutex", account_mutex)
+
+    def require_writer_authority(self) -> None:
+        """Confirm the existing writer contract without issuing a grant.
+
+        Local exclusion ends here. Dispatch must still acquire its own guard.
+        Cloud ownership is permanent, including after a process restart.
+        """
+        with self._mutex, self._account_mutex, self._writer_guard():
+            pass
 
     @contextmanager
     def _writer_guard(self):
@@ -311,7 +329,55 @@ class AccountSubmissionSession:
             data = event["data"]
             if not isinstance(data, dict):
                 raise AccountSubmissionError("invalid account event data")
-            if event["kind"] == "CIRCUIT_BREAKER_OPEN":
+            if event["kind"] == "PILOT_RISK_STOP":
+                required = {"observed_at", "trade_date", "daily", "cumulative", "losses"}
+                evidence = required | {"evidence_stop", "basis"}
+                if (set(data) not in (required, evidence, evidence | {"evidence_only"})
+                        or type(data.get("evidence_only", False)) is not bool
+                        or (data.get("evidence_only") and not data["evidence_stop"])
+                        or type(data["daily"]) is not bool or type(data["cumulative"]) is not bool
+                        or type(data.get("evidence_stop", False)) is not bool):
+                    raise AccountSubmissionError("invalid pilot stop")
+                try:
+                    observed_at = datetime.fromisoformat(data["observed_at"])
+                    trade_date = date.fromisoformat(data["trade_date"])
+                except (TypeError, ValueError) as exc:
+                    raise AccountSubmissionError("invalid pilot stop time") from exc
+                if observed_at.utcoffset() is None:
+                    raise AccountSubmissionError("missing pilot stop timezone")
+                losses = data["losses"]
+                if losses is not None:
+                    if (not isinstance(losses, list) or len(losses) != 2 or losses == [None, None]
+                            or not all(v is None or isinstance(v, str) for v in losses)):
+                        raise AccountSubmissionError("invalid pilot losses")
+                    try:
+                        losses = tuple(Decimal(v) if v is not None else None for v in losses)
+                    except InvalidOperation as exc:
+                        raise AccountSubmissionError("invalid pilot losses") from exc
+                    if not all(v is None or (v.is_finite() and v >= 0) for v in losses):
+                        raise AccountSubmissionError("invalid pilot losses")
+                basis = data.get("basis")
+                if basis is not None:
+                    if (not isinstance(basis, dict)
+                            or set(basis) != {"start", "first_day", "day_flow", "pilot_flow", "nav", "pnl"}
+                            or (basis["first_day"] is not None and type(basis["first_day"]) is not bool)):
+                        raise AccountSubmissionError("invalid pilot loss basis")
+                    for key, value in basis.items():
+                        if key != "first_day" and value is not None:
+                            try:
+                                if not isinstance(value, str) or not Decimal(value).is_finite():
+                                    raise AccountSubmissionError("invalid pilot loss basis")
+                                basis[key] = Decimal(value)
+                            except InvalidOperation as exc:
+                                raise AccountSubmissionError("invalid pilot loss basis") from exc
+                if data.get("evidence_stop") or basis is not None:
+                    state.setdefault("pilot_stop_evidence", {})[sequence] = (data["evidence_stop"], basis)
+                if data.get("evidence_only"):
+                    state.setdefault("pilot_evidence_only", []).append(sequence)
+                state.setdefault("pilot_stops", []).append(
+                    (sequence, observed_at, trade_date, data["daily"], data["cumulative"], losses)
+                )
+            elif event["kind"] == "CIRCUIT_BREAKER_OPEN":
                 from quant_platform_kit.risk.capital_risk_envelope import evaluate_capital_risk_envelope
                 if set(data) != {"equity_usd", "peak_equity_usd", "drawdown_from_peak", "owner_id", "profile"} or state["circuit_breaker_open"]:
                     raise AccountSubmissionError("invalid or duplicate circuit breaker OPEN")
@@ -527,6 +593,24 @@ class AccountSubmissionSession:
             object.__setattr__(self, "_failed", True)
             raise
         return event
+
+    def _record_pilot_stop(self, *, observed_at, trade_date, daily, cumulative, losses,
+                           evidence_stop, basis, evidence_only):
+        """Persist a stop before initialization or when a cap write cannot be confirmed."""
+        # A final pilot recheck can fail inside dispatch. The same session already
+        # holds the writer lock there, and a second local flock would block itself.
+        with self._mutex, self._account_mutex:
+            confirm = getattr(self, "_dispatch_writer", None)
+            with nullcontext(confirm) if confirm else self._writer_guard() as confirm_writer:
+                confirm_writer()
+                self._append(self.read_state(), "PILOT_RISK_STOP", {
+                    "observed_at": observed_at.isoformat(), "trade_date": trade_date.isoformat(),
+                    "daily": daily, "cumulative": cumulative,
+                    "losses": [str(v) if v is not None else None for v in losses] if losses else None,
+                    "evidence_stop": evidence_stop, "evidence_only": evidence_only,
+                    "basis": {k: str(v) if isinstance(v, Decimal) else v for k, v in basis.items()} if basis else None,
+                })
+                confirm_writer()
 
     def record_circuit_breaker_open(self, *, snapshot):
         """Latch an observed drawdown breach in the existing account journal.
@@ -1025,7 +1109,11 @@ class AccountSubmissionSession:
                     self._used.add(grant.attempt_id)
                     try:
                         confirm_writer()
-                        report = submit()
+                        object.__setattr__(self, "_dispatch_writer", confirm_writer)
+                        try:
+                            report = submit()
+                        finally:
+                            object.__delattr__(self, "_dispatch_writer")
                     except SessionGuardRejected as exc:
                         # The guard runs before any broker call, so this attempt
                         # is definitively not submitted.  Persist a terminal
