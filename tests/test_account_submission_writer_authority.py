@@ -5,7 +5,7 @@ import pytest
 from quant_platform_kit.common import _execution_state_session
 from quant_platform_kit.common.execution_state import AccountSubmissionError
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
-from pilot_reservation_support import ORDER, guard, port, snapshot
+from pilot_reservation_support import ORDER, guard, port
 from test_execution_state import _account_session, _JournalObjects, _JournalStore
 
 

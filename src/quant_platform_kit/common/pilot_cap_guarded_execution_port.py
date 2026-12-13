@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from threading import RLock
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from ..risk.pilot_live_cap import (
     RECORD_EXPIRED,
@@ -27,6 +27,13 @@ from ..risk.pilot_live_cap import (
     open_document,
     seal_document,
 )
+from ._pilot_cap_shared import (
+    _CAS_ATTEMPTS,
+    PilotAccountFacts,
+    PilotCapRejected,
+    PilotCapStateStore,
+    _aware,
+)
 from .models import ExecutionReport, OrderIntent
 from .ports import ExecutionPort
 
@@ -35,25 +42,8 @@ if TYPE_CHECKING:
 
 _CENT = Decimal("0.01")
 _CONTEXT = Context(prec=60)
-_CAS_ATTEMPTS = 3
 _DOCUMENT_SCHEMA = "pilot-live-cap-account.v1"
 _DERIVATIVE_KEYS = ("legs", "right", "strike", "expiration", "underlier", "intent_type")
-
-
-class PilotCapRejected(RuntimeError):
-    """The order was refused before the delegate was called."""
-
-    def __init__(self, *reasons: str) -> None:
-        super().__init__(", ".join(reasons))
-        self.reasons: tuple[str, ...] = reasons
-
-
-class PilotCapStateStore(Protocol):
-    def load(self) -> tuple[str | None, Any]:
-        """Return ``(document, version)``; ``None`` only if never written."""
-
-    def compare_and_set(self, document: str, version: Any) -> bool:
-        """Write atomically if ``version`` is still current, else return False."""
 
 
 class InMemoryPilotCapStateStore:
@@ -74,21 +64,6 @@ class InMemoryPilotCapStateStore:
                 return False
             self._document, self._version = document, self._version + 1
             return True
-
-
-@dataclass(frozen=True)
-class PilotAccountFacts:
-    """One broker snapshot of the pilot account.
-
-    ``deployed_capital`` includes the notional of working buy orders, and
-    ``sellable`` is net of working sell orders.
-    """
-
-    observed_at: datetime
-    deployed_capital: float | Decimal
-    realized_pnl: float | Decimal
-    unrealized_pnl: float | Decimal
-    sellable: Mapping[str, float | Decimal]
 
 
 @dataclass(frozen=True)
@@ -122,13 +97,6 @@ class _Document:
                 ],
             }
         )
-
-
-def _aware(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.utcoffset() is None:
-        raise ValueError("timestamp must carry a timezone")
-    return parsed
 
 
 def _parse_document(text: str | None) -> _Document:
