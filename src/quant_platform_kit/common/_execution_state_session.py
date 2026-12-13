@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ._execution_state_helpers import (
     _clean_relative_key,
@@ -63,24 +63,43 @@ def _add_note(exc: BaseException, note: str) -> None:
 
 @dataclass(frozen=True, init=False, eq=False)
 class AccountSubmissionSession:
-    """Stage B: immutable account arbitration, with no UNKNOWN resolution API.
+    """Stage B: immutable account arbitration.
 
     Every writer uses one broker/physical-account sequence on the existing
     ObjectStore. A fresh, confirmed create is the only source of a grant. A
     stale listing cannot acquire the occupied next sequence. PREPARED remains
     blocking after crashes; only the original in-memory grant owner can dispatch
-    it once. There is no TTL, takeover, delete, reset, or automatic reconciliation.
+    it once. Only the pilot guard can settle UNKNOWN with linked terminal facts.
     """
 
     contract_version = ACCOUNT_SUBMISSION_CONTRACT
 
     if TYPE_CHECKING:  # Assigned via object.__setattr__, not dataclass fields.
+        store: ExecutionMarkerStore
         broker: str
         account_id: str
         account_root: str
         account_domain: Mapping[str, Any] | None
         intent_id: str
+        release_id: str
+        owner_id: str
+        profile: str
+        observation: AccountDomainObservation
+        broker_identity: Any
+        observed_account_id: Any
+        observed_at: Any
+        decision_at: Any
+        observed_environment: str | None
+        observed_server: str | None
+        observed_currency: str | None
+        observed_lifecycle_id: str | None
+        clock: Callable[[], Any]
         _mutex: threading.RLock
+        _account_mutex: threading.RLock
+        _writer_identity: tuple | None
+        _failed: bool
+        _issued: dict[str, AccountSubmissionGrant]
+        _used: set[str]
 
     def __init__(
         self,
@@ -147,7 +166,7 @@ class AccountSubmissionSession:
         object.__setattr__(self, "observed_lifecycle_id", resolved_observation.observed_lifecycle_id)
         object.__setattr__(self, "clock", clock if clock is not None else _default_utc_clock)
         location = self._location()
-        lock_key = str(location) if store.cloud_prefix_uri else str(location.resolve())
+        lock_key = str(location) if store.cloud_prefix_uri else str(cast(Path, location).resolve())
         with _ACCOUNT_SUBMISSION_LOCKS_MUTEX:
             account_mutex = _ACCOUNT_SUBMISSION_LOCKS.setdefault(lock_key, threading.RLock())
         object.__setattr__(self, "_account_mutex", account_mutex)
@@ -207,7 +226,7 @@ class AccountSubmissionSession:
         fd = None
         try:
             import fcntl
-            location = self._location().resolve() / "writer.lock"
+            location = cast(Path, self._location()).resolve() / "writer.lock"
             location.parent.mkdir(parents=True, exist_ok=True)
             # Creation is initial setup only. A known lock must never be
             # recreated: another process may still hold its detached inode.
@@ -251,10 +270,12 @@ class AccountSubmissionSession:
             if sequence is None:
                 return self.store._cloud_prefix_for_namespace(self.account_root, _ACCOUNT_SUBMISSION_NAMESPACE)
             return self.store._cloud_uri_for_namespace(suffix.removesuffix(".json"), _ACCOUNT_SUBMISSION_NAMESPACE)
+        if self.store.local_dir is None:
+            raise AccountSubmissionError("missing local execution store")
         return Path(self.store.local_dir).expanduser() / _ACCOUNT_SUBMISSION_NAMESPACE / suffix
 
     def _order(self, order) -> tuple[str, float]:
-        _, account = _submission_account(self.broker, getattr(order, "account_id", None))
+        _, account = _submission_account(self.broker, getattr(order, "account_id", ""))
         if account != self.account_id:
             raise AccountSubmissionError("submission account differs from session")
         quantity = _submission_number(getattr(order, "quantity", None))
@@ -296,17 +317,74 @@ class AccountSubmissionSession:
             return "KNOWN_PENDING"
         return "UNKNOWN"
 
+    @staticmethod
+    def _pilot_terminal(state: dict, data: dict) -> dict:
+        """Validate the same transition before append and during journal replay."""
+        from .account_domain import _time
+
+        if set(data) != {"attempt_id", "broker_order_id", "order_ref", "status",
+                         "filled_quantity", "filled_notional_usd", "recorded_at"}:
+            raise AccountSubmissionError("invalid pilot resolution fields")
+        key = _submission_digest(data["attempt_id"])
+        attempt = state["attempts"].get(key)
+        if not attempt or attempt["certainty"] != "UNKNOWN" or not attempt.get("new_risk"):
+            raise AccountSubmissionError("pilot resolution requires an unknown risk attempt")
+        broker_id = _submission_text(data["broker_order_id"])
+        prior = attempt["observation"]
+        # A timeout without an order ID needs the original attempt reference
+        # echoed by the broker. A locally selected order ID alone proves nothing.
+        if (prior["broker_order_id"] not in (None, broker_id)
+                or data["order_ref"] not in (None, key)
+                or (not prior["broker_order_id"] and not data["order_ref"])
+                or any(other != key and (a["observation"] or {}).get("broker_order_id") == broker_id
+                       for other, a in state["attempts"].items())):
+            raise AccountSubmissionError("unlinked or ambiguous pilot order")
+        status = data["status"]
+        filled = _submission_number(data["filled_quantity"])
+        try:
+            amount = Decimal(data["filled_notional_usd"])
+            instant = _time(data["recorded_at"])
+            previous = attempt.get("last_observation_recorded_at")
+            if previous and instant < _time(previous):
+                raise ValueError("stale resolution")
+        except (ValueError, TypeError, InvalidOperation) as exc:
+            raise AccountSubmissionError("invalid pilot terminal evidence") from exc
+        if (not isinstance(data["filled_notional_usd"], str) or not amount.is_finite()
+                or amount < 0 or (amount == 0) != (filled == 0)
+                or not filled.is_integer() or filled < attempt["filled_quantity"]
+                or not ((status == "Filled" and filled == attempt["quantity"])
+                        or (status in ("Cancelled", "ApiCancelled") and filled < attempt["quantity"])
+                        or (status in ("Rejected", "rejected") and filled == 0))):
+            raise AccountSubmissionError("inconsistent pilot terminal totals")
+        price = float(Fraction(amount) / int(filled)) if filled else None
+        if filled and (not price or not math.isfinite(price)):
+            raise AccountSubmissionError("invalid pilot fill price")
+        if prior["filled_quantity"] and prior["average_fill_price"]:
+            previous_amount = Fraction(str(prior["average_fill_price"])) * Fraction(str(prior["filled_quantity"]))
+            if ((filled == prior["filled_quantity"] and price != prior["average_fill_price"])
+                    or (filled > prior["filled_quantity"] and amount <= previous_amount)):
+                raise AccountSubmissionError("conflicting pilot fill price")
+        observation = {"status": status, "broker_order_id": broker_id, "filled_quantity": filled,
+                       "average_fill_price": price, "certainty": "TERMINAL"}
+        return dict(attempt, certainty="TERMINAL", observation=observation, filled_quantity=filled,
+                    observation_recorded_at=data["recorded_at"], last_observation_recorded_at=data["recorded_at"],
+                    pilot_resolution=data)
+
     def read_state(self) -> dict[str, Any]:
         """Validate and reduce all account events; absence alone grants nothing."""
         prefix = self._location()
+        read: Callable[[Any], str]
+        locations: list[Any]
         if self.store.cloud_prefix_uri:
             objects = self.store._object_store()
             locations = list(objects.list(str(prefix)))
             read = objects.read_text
         else:
+            prefix = cast(Path, prefix)
             locations = list(prefix.glob("*.json")) if prefix.exists() else []
-            def read(path):
+            def read_local(path):
                 return path.read_text(encoding="utf-8")
+            read = read_local
         if len(locations) != len(set(map(str, locations))):
             raise AccountSubmissionError("duplicate account journal sequence")
         state: dict[str, Any] = {"generation": 0, "head_sha256": "0" * 64, "attempts": {}, "domain_binding": None, "risk_reservations": {}, "equity_observation": None, "snapshot_position_risk": 0.0, "circuit_breaker_open": False}
@@ -520,6 +598,10 @@ class AccountSubmissionSession:
                     "certainty": "PREPARED", "observation": None, "filled_quantity": 0.0,
                     "prepared_snapshot": state["equity_observation"],
                 }
+            elif event["kind"] == "PILOT_UNKNOWN_RESOLVED":
+                terminal = self._pilot_terminal(state, data)
+                terminal["observation_event_sha256"] = event["event_sha256"]
+                state["attempts"][data["attempt_id"]] = terminal
             elif event["kind"] == "OBSERVED":
                 if set(data) not in ({"attempt_id", "observation"}, {"attempt_id", "observation", "recorded_at"}) or data["attempt_id"] not in state["attempts"]:
                     raise AccountSubmissionError("observation references unknown attempt")
@@ -556,7 +638,7 @@ class AccountSubmissionSession:
                 attempt.update(certainty=certainty, observation=observation, filled_quantity=filled,
                                observation_event_sha256=event["event_sha256"], observation_recorded_at=recorded_at)
             else:
-                raise AccountSubmissionError("unsupported account event; no resolution API")
+                raise AccountSubmissionError("unsupported account event")
             state.update(generation=sequence, head_sha256=event["event_sha256"])
         return state
 
@@ -573,6 +655,7 @@ class AccountSubmissionSession:
             if self.store.cloud_prefix_uri:
                 created = self.store._object_store().create_text(str(location), encoded, "application/json")
             else:
+                location = cast(Path, location)
                 location.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     fd = os.open(location, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -593,6 +676,13 @@ class AccountSubmissionSession:
             object.__setattr__(self, "_failed", True)
             raise
         return event
+
+    def _resolve_pilot_unknown(self, journal: dict, data: dict) -> None:
+        with self._mutex, self._account_mutex, self._writer_guard() as confirm_writer:
+            confirm_writer()
+            # Create at the validated next sequence. A concurrent journal event
+            # must conflict, never refresh the head and reuse an old proof.
+            self._append(journal, "PILOT_UNKNOWN_RESOLVED", data)
 
     def _record_pilot_stop(self, *, observed_at, trade_date, daily, cumulative, losses,
                            evidence_stop, basis, evidence_only):
@@ -1081,7 +1171,8 @@ class AccountSubmissionSession:
                         or not account_domain_matches_broker_identity(domain, self.broker_identity, observed_environment=self.observed_environment, observed_server=self.observed_server, observed_currency=self.observed_currency, observed_lifecycle_id=self.observed_lifecycle_id)
                         or not account_domain_policy_active(domain, as_of=now_text)
                         or observed is None or (reservation is None and not is_reduction)
-                        or (not is_reduction and any(observed[key] != reservation[key] for key in ("valuation_at", "source_digest")))
+                        or (not is_reduction and reservation is not None
+                            and any(observed[key] != reservation[key] for key in ("valuation_at", "source_digest")))
                         or (is_reduction and (not observed["open_orders_complete"] or not observed["open_orders_empty"]
                             or observed["source_digest"] != state["attempts"][grant.attempt_id]["reduction_source_digest"]))
                         or not _time(observed["valuation_at"]) <= _time(now_text) < _time(observed["valid_until"])):
