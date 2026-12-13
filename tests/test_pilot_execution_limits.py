@@ -210,7 +210,7 @@ def test_strategy_approval_and_defensive_list_never_override_either_side(side):
     order = replace(order, symbol="QLD", quantity=3)
     assert check(order, upper=D(50)).reasons == ("PILOT_ORDER_LIMIT",)
     if side == "sell":
-        assert check(order).reasons == ("PILOT_NOTIONAL_UNBOUNDED",)
+        assert check(order).reasons == ("PILOT_ORDER_LIMIT",)
 
 
 @pytest.mark.parametrize("changes", [
@@ -223,23 +223,80 @@ def test_invalid_order(changes):
     assert not check(replace(BUY, **changes)).allowed
 
 
-def test_final_price_rounds_once_and_sell_requires_real_upper_bound():
+def test_final_price_rounds_once_and_sell_uses_higher_of_ask_and_limit():
     with localcontext() as ctx:
         ctx.prec = 3
         result = check(replace(BUY, limit_price=50.001))
         assert result.notional_bound == D("100.01")
         assert result.reasons == ("PILOT_ORDER_LIMIT",)
         assert check(BUY).allowed
-    assert check(SELL, upper=D(50)).allowed
-    assert check(SELL, upper=D("50.01")).reasons == ("PILOT_ORDER_LIMIT",)
-    for upper in (None, True, D("NaN"), D("49.99")):
-        assert check(replace(SELL, limit_price=49), upper=upper).reasons == ("PILOT_NOTIONAL_UNBOUNDED",)
-    with pytest.raises(PilotLimitError, match="PILOT_NOTIONAL_UNBOUNDED"):
-        order_notional_bound(replace(SELL, limit_price=51), quote=quote(), execution_price_upper_bound=D(50))
+    for upper in (None, D(200), D("49.99")):
+        result = check(replace(SELL, limit_price=49), upper=upper)
+        assert result.allowed and result.notional_bound == result.projected_turnover_usd == 100
+    assert order_notional_bound(replace(SELL, limit_price=51), quote=quote()) == 102
+    result = check(SELL, quotes={"QLD": quote(ask=D("50.001"))})
+    assert result.notional_bound == D("100.01") and result.reasons == ("PILOT_ORDER_LIMIT",)
+
+
+@pytest.mark.parametrize("order", [BUY, SELL])
+def test_missing_quote_blocks_both_sides(order):
+    result = check(order, quotes={})
+    assert not result.allowed and result.reasons == ("PILOT_QUOTE_INVALID",)
+    assert result.notional_bound is None
+
+
+def test_missing_sell_ask_falls_back_only_for_the_reduction():
+    quotes = {"QLD": quote(ask=None)}
+    result = check(SELL, quotes=quotes)
+    assert result.allowed and result.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
+    assert result.notional_bound == result.projected_turnover_usd == 100
+    assert not check(BUY, quotes=quotes).allowed
+    assert not check(SELL, quotes=quotes, holdings={"QLD": 1}).allowed
+    assert not check(SELL, quotes=quotes, filled_turnover_usd=201).allowed
+
+
+@pytest.mark.parametrize("ask, turnover", [(D("50.02"), D("50.02")), (None, D(50))])
+def test_sell_turnover_fallback_cannot_lower_position_below_bid(ask, turnover):
+    order = replace(SELL, quantity=1)
+    quotes = {"QLD": quote(bid=D("50.01"), ask=ask)}
+    result = check(order, holdings={"QLD": 6}, quotes=quotes)
+    assert not result.allowed and result.reasons[0] == "PILOT_POSITION_LIMIT"
+    assert result.notional_bound == result.projected_turnover_usd == turnover
+
+
+def test_sell_within_position_cap_uses_limit_for_turnover_even_below_bid():
+    result = check(replace(SELL, quantity=1), holdings={"QLD": 5}, quotes={"QLD": quote(bid=D("50.01"), ask=None)})
+    assert result.allowed and result.reasons == ("PILOT_SELL_LIMIT_FALLBACK",)
+    assert result.notional_bound == result.projected_turnover_usd == D(50)
+
+
+def test_higher_sell_limit_raises_position_value_only_when_ask_is_missing():
+    order = replace(SELL, quantity=1, limit_price=51)
+    at_cap = check(order, holdings={"QLD": 6})
+    assert at_cap.allowed and at_cap.notional_bound == D(51)
+    over = check(order, holdings={"QLD": 6}, quotes={"QLD": quote(ask=None)})
+    assert not over.allowed and over.reasons[0] == "PILOT_POSITION_LIMIT"
 
 
 @pytest.mark.parametrize("changes", [
-    {"quotes": {}}, {"quotes": {"QLD": quote("QQQ")}}, {"quotes": {"QLD": quote(bid=D(51))}},
+    {"bid": D(0)}, {"bid": D("-1")}, {"bid": D("NaN")}, {"currency": "EUR"},
+    {"source": "delayed"}, {"as_of": NOW - timedelta(seconds=6)},
+])
+def test_missing_ask_still_requires_trusted_bid(changes):
+    result = check(SELL, quotes={"QLD": quote(ask=None, **changes)})
+    assert result.reasons == ("PILOT_QUOTE_INVALID",)
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_missing_ask_respects_higher_outstanding_limit(side):
+    pending = reservation("high", side=side, limit_price=D(51), notional_bound=D(51))
+    result = check(replace(SELL, quantity=1), quotes={"QLD": quote(ask=None)},
+                   holdings={"QLD": 5 if side == "buy" else 6}, pending=(pending,))
+    assert not result.allowed and result.reasons[0] == "PILOT_POSITION_LIMIT"
+
+
+@pytest.mark.parametrize("changes", [
+    {"quotes": {"QLD": quote("QQQ")}}, {"quotes": {"QLD": quote(bid=D(51))}},
     {"quotes": {"QLD": quote(source="delayed")}}, {"quotes": {"QLD": quote(as_of=NOW - timedelta(seconds=6))}},
     {"observed_at": NOW - timedelta(seconds=31)}, {"observed_at": NOW + timedelta(seconds=1)},
     {"account_key": "other"}, {"nav_usd": None}, {"holdings": None}, {"holdings": {"QQQ": D("-1")}},

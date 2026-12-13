@@ -2,7 +2,7 @@
 
 Use the pinned policy and cap record, never strategy or request overrides.
 The caller verifies provenance, account identity, trading session, complete
-broker-day coverage and sell price guarantees before supplying these facts.
+broker-day coverage and quote sources before supplying these facts.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ _TARGET = "PILOT_TARGET_INVALID"
 _QUOTE = "PILOT_QUOTE_INVALID"
 _ORDER = "ORDER_INVALID"
 _UNBOUNDED = "PILOT_NOTIONAL_UNBOUNDED"
+_SELL_FALLBACK = "PILOT_SELL_LIMIT_FALLBACK"
 _CENT = Decimal("0.01")
 _CONTEXT = Context(prec=60)
 _CONTEXT.traps[Inexact] = True
@@ -58,7 +59,7 @@ class LimitDecision:
 
     @property
     def allowed(self) -> bool:
-        return not self.reasons
+        return not self.reasons or self.reasons == (_SELL_FALLBACK,)
 
 
 @dataclass(frozen=True)
@@ -243,7 +244,7 @@ def evaluate_pilot_targets(
 class PilotQuote:
     symbol: str
     bid: Decimal
-    ask: Decimal
+    ask: Decimal | None
     currency: str
     source: str
     as_of: datetime
@@ -291,13 +292,16 @@ def _shares(value: object) -> Decimal:
     return quantity
 
 
-def _checked_ask(quote: PilotQuote, symbol: str) -> Decimal:
-    _require(isinstance(quote, PilotQuote) and quote.symbol == symbol and quote.currency == "USD", _QUOTE)
+def _checked_prices(quote: PilotQuote | None, symbol: str) -> tuple[Decimal, Decimal | None]:
+    if not isinstance(quote, PilotQuote):
+        raise PilotLimitError(_QUOTE)
+    _require(quote.symbol == symbol and quote.currency == "USD", _QUOTE)
     _require(_text(quote.source) and isinstance(quote.as_of, datetime) and quote.as_of.utcoffset() is not None, _QUOTE)
     try:
-        ask = exact_decimal(quote.ask, "ask")
-        _require(0 < exact_decimal(quote.bid, "bid") <= ask, _QUOTE)
-        return ask
+        bid = exact_decimal(quote.bid, "bid")
+        ask = None if quote.ask is None else exact_decimal(quote.ask, "ask")
+        _require(bid > 0 and (ask is None or bid <= ask), _QUOTE)
+        return bid, ask
     except ValueError:
         raise PilotLimitError(_QUOTE) from None
 
@@ -308,9 +312,9 @@ def _rounded_bound(quantity: Decimal, price: Decimal) -> Decimal:
 
 
 def order_notional_bound(
-    order: OrderIntent, *, quote: PilotQuote, execution_price_upper_bound: Decimal | None,
+    order: OrderIntent, *, quote: PilotQuote | None, execution_price_upper_bound: Decimal | None = None,
 ) -> Decimal:
-    """Use the final buy limit or an independently verified, full-life sell bound."""
+    """Reserve the limit or higher sell ask. The legacy upper bound is ignored."""
     try:
         _require(isinstance(order, OrderIntent) and _text(order.symbol), _ORDER)
         _require(order.side in ("buy", "sell") and order.symbol == order.symbol.upper(), _ORDER)
@@ -328,13 +332,12 @@ def order_notional_bound(
         _require(quantity > 0 and quantity == quantity.to_integral_value() and price > 0, _ORDER)
     except ValueError:
         raise PilotLimitError(_ORDER) from None
-    ask = _checked_ask(quote, order.symbol)
+    _, ask = _checked_prices(quote, order.symbol)
+    _require(ask is not None or order.side == "sell", _QUOTE)
     try:
         with localcontext(_CONTEXT):
-            if order.side == "sell":
-                upper = exact_decimal(execution_price_upper_bound, "execution_price_upper_bound")
-                _require(upper >= max(price, ask), _UNBOUNDED)
-                price = upper
+            if order.side == "sell" and ask is not None:
+                price = max(price, ask)
             return _rounded_bound(quantity, price)
     except (ValueError, ArithmeticError):
         raise PilotLimitError(_UNBOUNDED) from None
@@ -358,7 +361,9 @@ def _outstanding(
         _require(item.side in ("buy", "sell") and _text(item.symbol) and quantity > 0, _FACTS)
         price = _positive(item.limit_price)
         if item.side == "sell":
-            price = max(price, _checked_ask(facts.quotes.get(item.symbol), item.symbol))
+            _, ask = _checked_prices(facts.quotes.get(item.symbol), item.symbol)
+            if ask is not None:
+                price = max(price, ask)
         _require(_positive(item.notional_bound) >= _rounded_bound(quantity, price),
                  _RECONCILE if item.side == "sell" else _UNBOUNDED)
         _require(outstanding.setdefault(item.order_key, item) == item, _RECONCILE)
@@ -373,6 +378,7 @@ def _check_positions(
     projected = {symbol: _shares(qty) for symbol, qty in facts.holdings.items()}
     sellable = projected.copy()
     buy_prices = {}
+    sell_prices = {}
     for item in (*outstanding, order):
         symbol = item.symbol
         _require(symbol in limits.allowed_symbols, _SYMBOL)
@@ -382,6 +388,7 @@ def _check_positions(
         else:
             sellable[symbol] = sellable.get(symbol, 0) - _shares(item.quantity)
             _require(sellable[symbol] >= 0, _POSITION)
+            sell_prices[symbol] = max(sell_prices.get(symbol, 0), _positive(item.limit_price))
 
     nominal = effective = Decimal(0)
     count = 0
@@ -391,10 +398,12 @@ def _check_positions(
         count += 1
         _require(symbol in limits.allowed_symbols, _SYMBOL)
         quote = facts.quotes.get(symbol)
-        ask = _checked_ask(quote, symbol)
-        _require(quote.source in limits.allowed_quote_sources, _QUOTE)
+        bid, ask = _checked_prices(quote, symbol)
+        if quote is None or quote.source not in limits.allowed_quote_sources:
+            raise PilotLimitError(_QUOTE)
         _age(now, quote.as_of, limits.max_quote_age_seconds, _QUOTE)
-        value = quantity * max(ask, buy_prices.get(symbol, 0))
+        price = ask if ask is not None else max(bid, sell_prices.get(symbol, 0))
+        value = quantity * max(price, buy_prices.get(symbol, 0))
         _require(value <= limits.max_position_usd_by_symbol[symbol], _POSITION)
         _require(value <= nav * limits.nominal_caps[symbol], _POSITION)
         nominal += value
@@ -406,14 +415,16 @@ def _check_positions(
 
 def evaluate_symbol_exposure(
     *, order: OrderIntent, facts: PilotExposureFacts, pending: Sequence[PilotReservation],
-    limits: PilotExecutionLimits, execution_price_upper_bound: Decimal | None, now: datetime,
+    limits: PilotExecutionLimits, execution_price_upper_bound: Decimal | None = None, now: datetime,
 ) -> LimitDecision:
     """Check the order, gross turnover and portfolio against one snapshot.
 
     Supply all remaining working amounts and uncovered reservations for the
     broker trade date. A conflicting or unknown obligation stops both sides.
+    PILOT_SELL_LIMIT_FALLBACK alone is informational. Check decision.allowed.
     """
     bound = turnover = None
+    notices = ()
     try:
         _require(isinstance(limits, PilotExecutionLimits) and _valid_at(limits.cap_record, now), _APPROVAL)
         _require(isinstance(facts, PilotExposureFacts) and type(facts.trade_date) is date, _FACTS)
@@ -423,9 +434,10 @@ def evaluate_symbol_exposure(
         _require(isinstance(order, OrderIntent) and _text(order.symbol), _ORDER)
         _require(order.account_id in (None, facts.account_id), "ACCOUNT_MISMATCH")
         _require(order.symbol in limits.allowed_symbols, _SYMBOL)
-        bound = order_notional_bound(
-            order, quote=facts.quotes.get(order.symbol), execution_price_upper_bound=execution_price_upper_bound,
-        )
+        quote = facts.quotes.get(order.symbol)
+        bound = order_notional_bound(order, quote=quote, execution_price_upper_bound=execution_price_upper_bound)
+        if order.side == "sell" and quote is not None and quote.ask is None:
+            notices = (_SELL_FALLBACK,)
         with localcontext(_CONTEXT):
             outstanding = _outstanding(facts, pending)
             filled = _nonnegative(facts.filled_turnover_usd)
@@ -434,7 +446,7 @@ def evaluate_symbol_exposure(
             _require(bound <= limits.max_order_notional_usd, "PILOT_ORDER_LIMIT")
             _require(turnover <= limits.max_daily_turnover_usd, "PILOT_DAILY_TURNOVER_LIMIT")
             _check_positions(order, facts, tuple(outstanding.values()), limits, now)
-        return LimitDecision((), bound, turnover)
+        return LimitDecision(notices, bound, turnover)
     except PilotLimitError as exc:
         return LimitDecision((exc.code,), bound, turnover)
     except (ArithmeticError, ValueError, KeyError, TypeError):
