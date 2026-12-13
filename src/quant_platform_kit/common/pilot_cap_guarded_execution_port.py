@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from threading import RLock
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..risk.pilot_live_cap import (
     RECORD_EXPIRED,
@@ -29,6 +29,9 @@ from ..risk.pilot_live_cap import (
 )
 from .models import ExecutionReport, OrderIntent
 from .ports import ExecutionPort
+
+if TYPE_CHECKING:
+    from .pilot_reservations import PilotReservationGuard, PilotRiskFacts
 
 _CENT = Decimal("0.01")
 _CONTEXT = Context(prec=60)
@@ -471,10 +474,61 @@ class PilotCapGuardedExecutionPort:
         self._memory = replace(self._memory, pending=(*self._memory.pending, item))
 
 
+class StrictPilotCapGuardedExecutionPort:
+    """Stage A only. The delegate performs the final pre-place checks.
+
+    Dispatch records the original result. Even a successful return requires
+    explicit reconciliation against a complete post-submit snapshot.
+    """
+
+    def __init__(
+        self, delegate: ExecutionPort, *, delegate_account_id: str,
+        guard: PilotReservationGuard, load_facts: Callable[[OrderIntent], PilotRiskFacts],
+    ) -> None:
+        from .pilot_reservations import PilotReservationGuard
+
+        if (not isinstance(guard, PilotReservationGuard) or not callable(load_facts)
+                or delegate_account_id != guard.session.account_id):
+            raise ValueError("PILOT_CAP_POLICY_INVALID")
+        self._delegate = delegate
+        self._guard = guard
+        self._load_facts = load_facts
+
+    def submit_order(self, order: OrderIntent) -> ExecutionReport:
+        from .pilot_reservations import PilotRiskFacts
+        from .session_guarded_execution_port import SessionGuardRejected
+
+        order = copy.deepcopy(order)
+        try:
+            facts = self._load_facts(copy.deepcopy(order))
+            if not isinstance(facts, PilotRiskFacts):
+                raise ValueError("expected pilot risk facts")
+        except Exception as exc:
+            self._guard.record_observation_gap()
+            raise PilotCapRejected("PILOT_FACTS_INCOMPLETE") from exc
+        item = self._guard.reserve_order(order, facts=facts)
+        session = self._guard.session
+        grant = session.reserve(order, new_risk=True)
+        self._guard.bind_submission(reservation_id=item.reservation_id, grant=grant)
+
+        def submit() -> ExecutionReport:
+            try:
+                self._guard.require_bound(reservation_id=item.reservation_id, grant=grant, facts=facts)
+            except PilotCapRejected as exc:
+                raise SessionGuardRejected(exc.reasons[0]) from exc
+            return self._delegate.submit_order(order)
+
+        return session.dispatch(grant, order, submit)
+
+    def cancel_order(self, *args: Any, **kwargs: Any) -> Any:
+        return self._delegate.cancel_order(*args, **kwargs)
+
+
 __all__ = (
     "InMemoryPilotCapStateStore",
     "PilotAccountFacts",
     "PilotCapGuardedExecutionPort",
     "PilotCapRejected",
     "PilotCapStateStore",
+    "StrictPilotCapGuardedExecutionPort",
 )
