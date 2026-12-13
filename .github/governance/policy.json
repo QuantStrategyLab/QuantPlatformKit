@@ -29,20 +29,9 @@
     ".github/workflows/",
     ".github/governance/",
     ".github/scripts/",
-    "src/quant_platform_kit/execution/",
-    "src/quant_platform_kit/execution_kernel/",
-    "src/quant_platform_kit/ibkr/",
-    "src/quant_platform_kit/quantconnect/",
-    "src/quant_platform_kit/longbridge/execution.py",
     "src/quant_platform_kit/longbridge/auth.py",
-    "src/quant_platform_kit/schwab/execution.py",
     "src/quant_platform_kit/schwab/auth.py",
-    "src/quant_platform_kit/common/",
-    "src/quant_platform_kit/markets/",
     "src/quant_platform_kit/cloud/gcp_provider.py",
-    "src/quant_platform_kit/cloud/gcs_pilot_cap_state_store.py",
-    "src/quant_platform_kit/cloud/fuse_readback_adapter.py",
-    "schemas/runtime-control.v1.schema.json",
-    "src/quant_platform_kit/risk/"
+    "schemas/runtime-control.v1.schema.json"
   ]
 }
