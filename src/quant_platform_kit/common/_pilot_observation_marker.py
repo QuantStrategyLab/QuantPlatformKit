@@ -10,6 +10,7 @@ clock, lists objects or deletes them.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
@@ -123,3 +124,39 @@ def claim_initialization(store: PilotCapStateStore, *, main_exists: bool) -> Non
         raise PilotCapRejected("STATE_UNAVAILABLE") from exc
     if not created:
         raise PilotCapRejected("STATE_CONFLICT")
+
+
+def settlement_blocked(state: Any, resolving: bool) -> bool:
+    """For a strict settlement (opt-in, used by the IB settlement choke point): a state that carries a loss lock, a marker, a block or a real review must not settle or release.
+
+    Checked on the state the settlement CAS would write (without this operation's own marker), on every
+    retry. A review raised only by an UNKNOWN attempt (resolving) or a loss-evidence stop, with no
+    observation gap, is cleared by the settlement itself and does not block it.
+    """
+    proving = (resolving or state.loss_evidence_stopped_at is not None) and state.last_gap_at is None
+    return bool(state.max_loss_latched_at or state.daily_latched_at or is_blocked(state)
+                or (state.review_required and not proving))
+
+
+def hold_watermark(state: Any, facts: Any) -> Any:
+    """Observation only: facts may not go backwards, and the watermark moves to them."""
+    if facts.exposure.observed_at < state.watermark:
+        raise PilotCapRejected("FACTS_STALE")
+    return replace(state, watermark=facts.exposure.observed_at)
+
+
+def strict_gate(state: Any, journal: Any, errors: tuple, strict: tuple) -> tuple:
+    """A strict settlement on a blocked, already-latched state loses its journal: nothing settles or releases."""
+    if strict and settlement_blocked(state, strict[0]):
+        return None, (*errors, "PILOT_SETTLEMENT_BLOCKED")
+    return journal, errors
+
+
+def held(session: Any, strict: tuple) -> ExitStack:
+    """A strict settlement holds the account's writer mutexes (the ones a fallback journal stop takes) from the
+    final check through the release CAS, so no stop can land between them. Same order as the session itself."""
+    stack = ExitStack()
+    if strict:
+        stack.enter_context(session._mutex)
+        stack.enter_context(session._account_mutex)
+    return stack

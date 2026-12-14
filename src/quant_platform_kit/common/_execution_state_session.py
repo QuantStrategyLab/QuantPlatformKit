@@ -69,7 +69,7 @@ class AccountSubmissionSession:
     ObjectStore. A fresh, confirmed create is the only source of a grant. A
     stale listing cannot acquire the occupied next sequence. PREPARED remains
     blocking after crashes; only the original in-memory grant owner can dispatch
-    it once. Only the pilot guard can settle UNKNOWN with linked terminal facts.
+    it once. Only the pilot guard settles UNKNOWN or working orders with terminal facts.
     """
 
     contract_version = ACCOUNT_SUBMISSION_CONTRACT
@@ -327,14 +327,14 @@ class AccountSubmissionSession:
             raise AccountSubmissionError("invalid pilot resolution fields")
         key = _submission_digest(data["attempt_id"])
         attempt = state["attempts"].get(key)
-        if not attempt or attempt["certainty"] != "UNKNOWN" or not attempt.get("new_risk"):
-            raise AccountSubmissionError("pilot resolution requires an unknown risk attempt")
+        if not attempt or attempt["certainty"] not in ("UNKNOWN", "KNOWN_PENDING") or not attempt.get("new_risk"):
+            raise AccountSubmissionError("pilot resolution requires an unknown or working risk attempt")
         broker_id = _submission_text(data["broker_order_id"])
         prior = attempt["observation"]
         # A timeout without an order ID needs the original attempt reference
         # echoed by the broker. A locally selected order ID alone proves nothing.
         if (prior["broker_order_id"] not in (None, broker_id)
-                or data["order_ref"] not in (None, key)
+                or data["order_ref"] not in {"UNKNOWN": (None, key), "KNOWN_PENDING": (key,)}[attempt["certainty"]]
                 or (not prior["broker_order_id"] and not data["order_ref"])
                 or any(other != key and (a["observation"] or {}).get("broker_order_id") == broker_id
                        for other, a in state["attempts"].items())):
