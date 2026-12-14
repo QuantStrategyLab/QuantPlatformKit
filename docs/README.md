@@ -66,10 +66,10 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Same-frequency net return path diagnostics (中文)](net-path-diagnostics.md): `qsl.net_path_diagnostics.v1` underwater and loss-run metrics.
 - [B1/B2 continuous volatility and drawdown scaling preregistration proposal (中文)](b1-b2-preregistration-proposal.md): offline study proposal.
 - [Operational shadow and statistical edge dual-gate proposal (中文)](promotion-dual-gate-proposal.md): proposed O/S review gates.
-- [Cross-asset integration plan (中文)](cross-asset-integration-plan.md): CN, HK and Crypto inventory onboarding sequence.
 
 ## Historical compatibility
 
+- [Cross-asset integration plan (中文)](cross-asset-integration-plan.md): **HISTORICAL / no authority effect**. CN and Crypto repositories were retired in Batch 1; retained for contract and inventory traceability only.
 - [Legacy plugin runtime contract](strategy-plugin-runtime-contract.md) ([中文](strategy-plugin-runtime-contract.zh-CN.md)): **HISTORICAL / no authority effect**. Retained for replay and migration troubleshooting; not the current platform-mount specification.
 - Automatic name-based `latest_signal.json` mounts are retired. V2 observation/notification evidence does not enable Paper/Live or establish P4–P6 eligibility. A runnable composite candidate needs its own bound revisions, inputs, portfolio rules and P1–P3/target-channel evidence, as stated in the linked contract.
 
