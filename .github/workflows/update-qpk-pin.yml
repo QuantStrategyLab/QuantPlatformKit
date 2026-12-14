@@ -144,7 +144,7 @@ jobs:
         continue-on-error: true
         uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.8
         with:
-          token: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || secrets.QSL_REPO_SYNC_TOKEN || github.token }}
+          token: ${{ steps.app_token_primary.outputs.token || steps.app_token_secondary.outputs.token || github.token }}
           commit-message: "chore: advance staged QPK pin"
           title: "chore: advance staged QPK pin"
           body: |
@@ -172,7 +172,7 @@ jobs:
 
           The staged QPK pin update passed candidate verification, but PR creation failed.
 
-          Ensure `QSL_REPO_SYNC_TOKEN` is configured as a **QuantPlatformKit repository secret**
+          Ensure the QSL GitHub App secrets (`QSL_GITHUB_APP_ID`, `QSL_GITHUB_APP_PRIVATE_KEY`) are configured as **QuantPlatformKit repository secrets**
           (see `docs/qpk-repo-sync-auth.zh-CN.md`). Org policy blocks `GITHUB_TOKEN` PR creation.
           MD
           echo "::warning::QPK pin update PR was not created because repository policy blocks GitHub Actions PR creation."

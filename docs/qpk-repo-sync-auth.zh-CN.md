@@ -13,7 +13,7 @@ fail-closed，摘要不含任何 secret / token / 私钥内容。
 - GitHub fine-grained PAT 的显示名统一为 `qsl-<用途>-<轮换周期>`（原
   `qsl-github-repo-sync-annual` 已退役）。
 - GitHub Actions Secret 的环境变量名统一使用大写下划线。`QSL_REPO_SYNC_TOKEN`
-  仅作为历史工作流引用名保留在说明中，不再配置为现役仓库级或组织级 Secret。
+  已退役，不再被任何工作流引用，也不再配置为现役仓库级或组织级 Secret。
 - 其他平台的 token 迁移时沿用同一格式，例如
   `qsl-platform-maintenance-annual`；替换前必须先确认实际消费者和完整验证链路。
 

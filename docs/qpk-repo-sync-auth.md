@@ -9,7 +9,7 @@ Read-only self-checks run via the `qpk-github-app-health` workflow (scheduled an
 ## Naming conventions
 
 - GitHub fine-grained PAT display names follow `qsl-<purpose>-<rotation-cycle>` (the legacy `qsl-github-repo-sync-annual` PAT is retired).
-- GitHub Actions secret names use uppercase snake case. `QSL_REPO_SYNC_TOKEN` remains in workflow expressions only as a historical fallback name and is no longer configured as an active secret.
+- GitHub Actions secret names use uppercase snake case. `QSL_REPO_SYNC_TOKEN` is retired and no longer referenced by any workflow.
 - Future token migrations follow the same pattern (e.g., `qsl-platform-maintenance-annual`) after verifying actual consumers and end-to-end checks.
 
 **Strict boundary: Broker or trading secrets (including retired historical Binance authority credentials) are completely separate from this App and repo-sync credentials.** Never place broker/trading credentials into `QSL_GITHUB_APP_*` or `QSL_REPO_SYNC_TOKEN`, and never use this App's private key for live broker execution or authority maintenance.
