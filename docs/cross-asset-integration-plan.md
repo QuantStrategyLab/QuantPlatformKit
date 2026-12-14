@@ -1,4 +1,6 @@
-# 跨资产主线接入计划
+# 跨资产主线接入计划（历史文档）
+
+> 状态：**HISTORICAL / 历史参考**（2026-12-15 标注）。CN equity（`CnEquityStrategies` / `CnEquitySnapshotPipelines`）与 Crypto（`Crypto*` / `BinancePlatform`）仓库已于 Batch 1 退役归档；本文件仅为保留历史契约与 `docs/registry/cross_asset_strategy_inventory.json` 索引而留存，不再代表现行多资产接入计划。
 
 此前生命周期矩阵主要覆盖美股策略。本清单补上中国股票、港股和加密策略的统一入口，但它是 inventory，不把各仓库已有的 `runtime_enabled` 字样误当成完整 P0-P6 证据。
 
