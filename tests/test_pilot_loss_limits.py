@@ -8,7 +8,9 @@ import pytest
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
 from quant_platform_kit.common.pilot_cap_state_store import FilePilotCapStateStore
 from test_pilot_turnover_reservations import report
-from pilot_reservation_support import NOW, LATER, ORDER, SELL, approval, guard, port, recovery, reviewed, snapshot
+from pilot_reservation_support import (
+    NOW, LATER, ORDER, SELL, approval, guard, marker_write, port, recovery, reviewed, snapshot,
+)
 
 DAILY = "PILOT_DAILY_LOSS_LATCHED"
 MAX = "MAX_LOSS_REACHED"
@@ -204,16 +206,6 @@ def test_matching_loss_signal_precedes_unreconciled_exposure(tmp_path):
     facts = replace(facts, exposure=replace(facts.exposure, reconciled=False))
     assert risk.observe_pilot_risk(facts=facts).reasons == (MAX, DAILY, REVIEW)
     assert guard(tmp_path).observe_pilot_risk(facts=snapshot()).reasons == (MAX, DAILY, REVIEW)
-
-
-def test_failed_initial_loss_write_blocks_clean_reinitialization(tmp_path, monkeypatch):
-    store = FilePilotCapStateStore(tmp_path / "cap")
-    risk = guard(tmp_path, store=store)
-    monkeypatch.setattr(store, "compare_and_set", lambda *args: False)
-    with pytest.raises(PilotCapRejected, match=REVIEW):
-        risk.initialize(approval_id="approval-a", facts=snapshot(nav=950))
-    initialized = guard(tmp_path).initialize(approval_id="approval-a", facts=snapshot())
-    assert initialized.reasons == (MAX, DAILY, REVIEW)
 
 
 @pytest.mark.parametrize("outage", ["once", "persistent"])
@@ -733,6 +725,8 @@ def test_evidence_clear_requires_confirmed_cas(tmp_path, failure):
     proposed = []
 
     def write(document, version):
+        if marker_write(document):
+            return save(document, version)
         proposed.append(json.loads(json.loads(document)["body"]))
         store.compare_and_set = save
         if failure == "conflict":

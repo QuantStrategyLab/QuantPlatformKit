@@ -477,7 +477,11 @@ class StrictPilotCapGuardedExecutionPort:
         item = self._guard.reserve_order(order, facts=facts)
         session = self._guard.session
         grant = session.reserve(order, new_risk=True)
-        self._guard.bind_submission(reservation_id=item.reservation_id, grant=grant)
+        try:
+            self._guard.bind_submission(reservation_id=item.reservation_id, grant=grant)
+        except BaseException:
+            self._close_unbound(session, grant, order)
+            raise
 
         def submit() -> ExecutionReport:
             try:
@@ -487,6 +491,22 @@ class StrictPilotCapGuardedExecutionPort:
             return self._delegate.submit_order(order)
 
         return session.dispatch(grant, order, submit)
+
+    @staticmethod
+    def _close_unbound(session: Any, grant: Any, order: OrderIntent) -> None:
+        """Record a grant whose bind failed as a definite non-submission (best effort).
+
+        If this cannot be persisted the attempt stays PREPARED, which remains protected.
+        """
+        from .session_guarded_execution_port import SessionGuardRejected
+
+        def refuse() -> ExecutionReport:
+            raise SessionGuardRejected("PILOT_BIND_FAILED")
+
+        try:
+            session.dispatch(grant, order, refuse)
+        except Exception:  # noqa: S110 - the original bind failure is re-raised
+            pass
 
     def cancel_order(self, *args: Any, **kwargs: Any) -> Any:
         return self._delegate.cancel_order(*args, **kwargs)

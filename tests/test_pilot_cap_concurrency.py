@@ -8,7 +8,9 @@ import pytest
 
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
 from quant_platform_kit.common.pilot_cap_state_store import FilePilotCapStateStore
-from pilot_reservation_support import NOW, ORDER, SELL, approval, guard, port, prepare, reconcile, reviewed, snapshot
+from pilot_reservation_support import (
+    NOW, ORDER, SELL, approval, guard, marker_write, port, prepare, reconcile, reviewed, snapshot,
+)
 from test_pilot_turnover_reservations import report
 
 
@@ -37,8 +39,17 @@ def test_two_instances_compete_for_one_remaining_order(tmp_path):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(reserve, ("a", "c"), (ORDER, SELL)))
-    assert sorted(results) == [("PILOT_DAILY_TURNOVER_LIMIT", 2), ("reserved", 1)]
-    assert len(guard(tmp_path, config=config).read_state().pending) == 1
+    # An observation still in flight now blocks the other caller (fail closed), so
+    # the loser may see its turnover limit, the open marker or a CAS conflict.
+    won = [name for name, _ in results if name == "reserved"]
+    lost = {name for name, _ in results if name != "reserved"}
+    assert len(won) <= 1 and lost <= {"PILOT_DAILY_TURNOVER_LIMIT", "PILOT_OBSERVATION_UNRECORDED", "STATE_CONFLICT"}
+    state = guard(tmp_path, config=config).read_state()
+    assert len(state.pending) == len(won)
+    if not won and not state.pending_observations:
+        # Both callers were refused transiently; a later independent request succeeds.
+        assert guard(tmp_path, intent="e", config=config).reserve_order(ORDER, facts=snapshot())
+    assert "STATE_CONFLICT" in lost or not state.pending_observations
 
 
 @pytest.mark.parametrize("order", [ORDER, SELL])
@@ -50,6 +61,8 @@ def test_storage_failure_never_reaches_grant_or_delegate(tmp_path, order, failur
     save = store.compare_and_set
 
     def write(document, version):
+        if marker_write(document):
+            return save(document, version)
         if failure == "conflict":
             return False
         if failure == "ambiguous":
@@ -65,9 +78,10 @@ def test_storage_failure_never_reaches_grant_or_delegate(tmp_path, order, failur
         port(risk, delegate).submit_order(order)
     if failure == "conflict":
         writes = [json.loads(json.loads(call.args[0])["body"]) for call in store.compare_and_set.call_args_list]
-        assert len(writes) == 6
-        assert writes[0]["pending"] and all(not doc["pending"] for doc in writes[1:])
-        assert all(not doc["pending"] and doc["review_required"] for doc in writes[3:])
+        assert len(writes) == 7
+        assert writes[0]["pending_observations"] and writes[1]["pending"]
+        assert all(not doc["pending"] for doc in writes[2:])
+        assert all(not doc["pending"] and doc["review_required"] for doc in writes[4:])
     assert not risk.session.read_state()["attempts"]
     delegate.submit_order.assert_not_called()
     restarted = guard(tmp_path).read_state()
@@ -80,6 +94,8 @@ def test_response_lost_after_reservation_retains_occupancy_and_blocks_replay(tmp
     save = store.compare_and_set
 
     def lost(document, version):
+        if marker_write(document):
+            return save(document, version)
         store.compare_and_set = save
         assert save(document, version)
         raise TimeoutError()
@@ -100,6 +116,8 @@ def test_stale_after_slow_cas_cannot_issue_grant(tmp_path):
     save = store.compare_and_set
 
     def slow(document, version):
+        if marker_write(document):
+            return save(document, version)
         now[0] += timedelta(seconds=31)
         return save(document, version)
 
@@ -133,6 +151,8 @@ def test_cas_conflict_does_not_lose_locks_when_snapshot_expires(tmp_path):
     save = store.compare_and_set
 
     def conflict(document, version):
+        if marker_write(document):
+            return save(document, version)
         store.compare_and_set = save
         clock[0] += timedelta(seconds=31)
         return False
@@ -177,6 +197,8 @@ def test_quote_expires_during_reservation_cas(tmp_path):
     save = store.compare_and_set
 
     def slow(document, version):
+        if marker_write(document):
+            return save(document, version)
         clock[0] += timedelta(seconds=6)
         return save(document, version)
 
@@ -259,6 +281,8 @@ def test_recovery_cas_cannot_clear_concurrent_stop(tmp_path):
     save = store.compare_and_set
 
     def race(document, version):
+        if marker_write(document):
+            return save(document, version)
         store.compare_and_set = save
         guard(tmp_path).record_observation_gap()
         return save(document, version)
@@ -276,6 +300,8 @@ def test_single_cas_conflict_refuses_even_with_spare_capacity(tmp_path, stage):
     save = store.compare_and_set
 
     def race(document, version):
+        if marker_write(document):
+            return save(document, version)
         if stage == "reservation" or json.loads(json.loads(document)["body"])["pending"][0]["attempt_id"]:
             store.compare_and_set = save
             guard(tmp_path, intent="c").observe_pilot_risk(facts=snapshot())
@@ -297,15 +323,25 @@ def test_competing_approvals_cannot_reserve_against_same_day_twice(tmp_path):
     save = store.compare_and_set
 
     def race(document, version):
+        if marker_write(document):
+            return save(document, version)
         store.compare_and_set = save
-        owner.reserve_order(ORDER, facts=snapshot())
+        # The in-flight observation of `other` now blocks the owner's reservation.
+        with pytest.raises(PilotCapRejected, match="OBSERVATION_UNRECORDED"):
+            owner.reserve_order(ORDER, facts=snapshot())
         return save(document, version)
 
     store.compare_and_set = race
-    with pytest.raises(PilotCapRejected, match="APPROVAL_INVALID"):
+    with pytest.raises(PilotCapRejected, match="STATE_CONFLICT"):
         other.reserve_order(SELL, facts=snapshot())
-    item, = owner.read_state().pending
+    assert not owner.read_state().pending
+    # Later independent requests: the owner reserves, the larger approval is refused.
+    item = owner.reserve_order(ORDER, facts=snapshot())
+    with pytest.raises(PilotCapRejected, match="APPROVAL_INVALID"):
+        guard(tmp_path, intent="e", config=approval(max_daily_turnover_usd="300")).reserve_order(
+            SELL, facts=snapshot())
     assert item.order.side == "buy" and item.order.notional_bound == 100
+    assert owner.read_state().pending == (item,)
 
 
 @pytest.mark.parametrize("change", ["same_time", "future", "version", "sequence"])

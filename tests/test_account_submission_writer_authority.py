@@ -10,7 +10,9 @@ from quant_platform_kit.common.execution_state import AccountSubmissionError
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
 from quant_platform_kit.common.pilot_cap_state_store import FilePilotCapStateStore
 from quant_platform_kit.common.pilot_reservations import PilotFill, PilotUnknownResolution
-from pilot_reservation_support import NOW, ORDER, SELL, approval, guard, port, prepare, reconcile, snapshot
+from pilot_reservation_support import (
+    NOW, ORDER, SELL, approval, guard, marker_write, port, prepare, reconcile, snapshot,
+)
 from test_execution_state import _account_session, _JournalObjects, _JournalStore
 from test_pilot_turnover_reservations import report
 
@@ -306,6 +308,8 @@ def test_unknown_unconfirmed_loss_write_while_waiting_survives_restart(tmp_path,
     save = store.compare_and_set
 
     def drop_first_write(document, version):
+        if marker_write(document):
+            return save(document, version)
         monkeypatch.setattr(store, "compare_and_set", save)
         return True
 
@@ -387,6 +391,8 @@ def test_unknown_storage_failure_stops_across_restart(tmp_path, monkeypatch, fai
 
     def write(document, version):
         nonlocal writes
+        if marker_write(document):
+            return save(document, version)
         writes += 1
         if writes == 1:
             if failure == "conflict":
