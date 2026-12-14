@@ -10,8 +10,8 @@ does not write a ledger, connect to a broker, or start a clock.
 `QPK#827` merged the V2-S1 pure functions before the V2-S0 freeze. Without a
 spec artifact, the Python constants become the de facto specification and a
 later edit cannot be distinguished from a documentation change. The packaged
-`v2_policy_v1.json` records the intended weights, gates, bucket-B placeholder,
-notional bankroll, execution assumptions, and evaluation budget, and
+`v2_policy_v1.json` records the intended weights, gates, frozen bucket-B allocation
+to `SCHD`, notional bankroll, execution assumptions, and evaluation budget, and
 `spec_digest` pins that document for the ledger and for downstream consumers.
 
 The current status is `frozen` (`v2-s0-frozen-2026-12-03`, owner-approved);
@@ -81,14 +81,17 @@ A lane appends the envelope to its chain and stores the payload beside it. The
 envelope digest protects the ledger body; the payload digest protects the
 original float evidence. Neither grants order or clock authority.
 
-## Freeze procedure
+## Freeze record
 
-1. The owner selects the bucket-B ETF and confirms the notional bankroll.
-2. Replace the placeholder in `v2_policy_v1.json`, set `status` to `frozen`, and
-   bump `spec_version`.
-3. Record the new `spec_digest` in the shadow lane genesis and in
-   `QuantInternalOps/docs/strategy-admission-docket.md`.
-4. Only then may a ledger implementation append with `clock_started=true`.
+S0 is complete. The owner selected bucket B `SCHD` and confirmed the notional
+bankroll, and the spec was frozen as `v2-s0-frozen-2026-12-03`. The approved,
+immutable specification and its `spec_digest` are the reference, so do not edit
+the frozen file. The digest is the value to pin in the shadow lane genesis and
+in `QuantInternalOps/docs/strategy-admission-docket.md`.
 
-Until step 4, this module produces candidates only. It grants no order, capital,
-deployment, or runtime-switch authority.
+S4 independently counts authorized verified observations. Candidate and envelope
+records always retain `clock_started=false` and `orders_placed=0`.
+
+Until a separate owner clock-start authorization is recorded, this module
+produces candidates only. It grants no order, capital, deployment, or
+runtime-switch authority.
