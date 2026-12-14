@@ -12,7 +12,7 @@ from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapR
 from quant_platform_kit.common.pilot_cap_state_store import FilePilotCapStateStore
 from test_pilot_turnover_reservations import report
 from pilot_reservation_support import (
-    LATER, NOW, ORDER, SELL, guard, marker_write, port, prepare, recovery, reviewed, snapshot,
+    LATER, NOW, ORDER, guard, marker_write, port, prepare, recovery, reviewed, snapshot,
 )
 
 BLOCKED = "PILOT_OBSERVATION_UNRECORDED"

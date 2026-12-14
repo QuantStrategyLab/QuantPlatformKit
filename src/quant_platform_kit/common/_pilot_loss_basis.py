@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..risk.pilot_live_cap import exact_decimal
 
 if TYPE_CHECKING:
-    from .pilot_reservations import PilotRiskFacts
+    from ._pilot_reservation_types import PilotRiskFacts
 
 _FACTS = "PILOT_FACTS_INCOMPLETE"
 _EVIDENCE = "PILOT_LOSS_EVIDENCE_STOP"
