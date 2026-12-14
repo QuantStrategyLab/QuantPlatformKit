@@ -15,8 +15,10 @@ path, or runtime authority.
   default).
 - `spy_daily_closes`: daily SPY closes ending at the signal date. The causal
   `SMA200 +/- 2%` hysteresis gate uses the last `200` values.
-- `prior_regime_risk_on`: the persisted regime state. Inside the hysteresis
-  band the prior state is held.
+- `prior_regime_risk_on`: for the frozen monthly strategy, the regime of the
+  last completed month-end decision, or the approved genesis prior. Daily
+  observations must not advance that decision state. Inside the hysteresis band
+  the prior state is held.
 
 ## Output
 
@@ -59,10 +61,14 @@ if not bucket_a.is_valid:
 
 portfolio = compute_v2_portfolio_target_weights(
     bucket_a=bucket_a,
-    bucket_b_symbol="<quality-or-value-etf>",
+    bucket_b_symbol="SCHD",
     bucket_b_weight=0.30,
 )
 ```
+
+The generic function accepts other symbols, but that does not authorize a
+strategy change. The frozen specification uses `bucket_b_symbol="SCHD"` and
+`bucket_b_weight=0.30`.
 
 `V2RegimePolicy.as_spec()` returns a canonical, JSON-serializable policy
 document and `V2RegimePolicy.policy_digest()` returns its SHA-256. Use the
