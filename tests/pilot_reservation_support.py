@@ -58,11 +58,24 @@ def guard(path, *, now=NOW, intent="a", store=None, session=None, config=None, i
     result = PilotReservationGuard(
         session=session, limits=limits, load_record=lambda: record,
         state_store=store or FilePilotCapStateStore(path / "cap"),
+        initialized_store=FilePilotCapStateStore(path / "cap-initialized"),
         now=now if callable(now) else lambda: now, max_observation_gap=timedelta(minutes=2),
     )
     if initialize:
         assert not result.initialize(approval_id=limits.approval_id, facts=snapshot()).reasons
     return result
+
+
+_SEEN_MARKERS = set()
+
+
+def marker_write(document):
+    """True for the CAS that first stores an observation marker; later writes keep it."""
+    body = json.loads(json.loads(document)["body"])
+    ids = {item["op_id"] for item in body.get("pending_observations", ())}
+    fresh = ids - _SEEN_MARKERS
+    _SEEN_MARKERS.update(ids)
+    return bool(fresh)
 
 
 def port(risk, delegate, read=lambda order: snapshot()):
@@ -87,7 +100,9 @@ def reconcile(risk, facts, broker="order-a"):
 
 
 def recovery(**changes):
-    return replace(PilotRecovery("approval-a", DAY, NOW), **changes)
+    # Protected day-open evidence for the next trading day; a day roll requires it.
+    opened = dict(day_opened_on=LATER.date(), day_opened_at=LATER)
+    return replace(PilotRecovery("approval-a", DAY, NOW, **opened), **changes)
 
 
 def reviewed(risk, **changes):

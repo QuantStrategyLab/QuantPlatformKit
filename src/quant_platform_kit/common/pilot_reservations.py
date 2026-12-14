@@ -7,6 +7,7 @@ account. No timer, missing order or restart releases an obligation.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from ..risk.pilot_execution_limits import (
-    LimitDecision, PilotExecutionLimits, PilotExposureFacts, PilotLossFacts, PilotReservation,
+    LimitDecision, PilotExecutionLimits, PilotReservation,
     _CONTEXT, _age, _checked_ask, _nonnegative, _outstanding, _positive, _shares, _text,
     evaluate_pilot_losses, evaluate_symbol_exposure,
 )
@@ -24,103 +25,26 @@ from ..risk.pilot_live_cap import (
     MAX_LOSS_REACHED, PilotCapError, _parse_state, evaluate_pilot_cap, exact_decimal,
     open_document, parse_pilot_cap_record, seal_document,
 )
+from . import _pilot_observation_marker as _marker
+from ._pilot_reservation_types import (
+    PilotFill, PilotOrderEvidence, PilotOrderReservation, PilotRecovery, PilotRiskFacts, PilotUnknownResolution,
+)
+from ._pilot_loss_basis import _EVIDENCE, _FACTS, _LossBasis
 from .execution_state import AccountSubmissionError, AccountSubmissionGrant, AccountSubmissionSession
 from .models import OrderIntent
 from ._pilot_cap_shared import (
-    PilotAccountFacts, PilotCapRejected, PilotCapStateStore, _CAS_ATTEMPTS, _aware,
+    PilotCapRejected, PilotCapStateStore, _CAS_ATTEMPTS, _aware,
 )
 
 _SCHEMA = "pilot-live-cap-account.v2"
 _DAILY = "PILOT_DAILY_LOSS_LATCHED"
-_EVIDENCE = "PILOT_LOSS_EVIDENCE_STOP"
 _REVIEW = "PILOT_RECONCILIATION_REQUIRED"
 _APPROVAL = "PILOT_APPROVAL_INVALID"
-_FACTS = "PILOT_FACTS_INCOMPLETE"
 _UNCERTAIN = "PILOT_RESERVATION_UNCERTAIN"
+_OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete")
 _EXECUTION_FIELDS = {field.name for field in fields(PilotExecutionLimits)} - {
     "cap_record", "approval_id", "initial_nav_usd", "max_daily_loss_usd",
 }
-
-
-@dataclass(frozen=True)
-class PilotFill:
-    """Minimal linkage for a deduplicated gross fill, without broker payloads."""
-
-    execution_id: str
-    order_key: str
-    quantity: Decimal
-    notional_usd: Decimal
-
-
-@dataclass(frozen=True)
-class PilotRiskFacts:
-    account: PilotAccountFacts
-    exposure: PilotExposureFacts
-    loss: PilotLossFacts
-    fills: tuple[PilotFill, ...]
-    continuous_since: datetime
-    execution_price_upper_bound: Decimal | None = None
-
-
-@dataclass(frozen=True)
-class PilotOrderEvidence:
-    """Broker identity matched to the original journal by the reconciler."""
-
-    attempt_id: str
-    broker_order_id: str | None
-    order_key: str
-
-
-@dataclass(frozen=True)
-class PilotUnknownResolution:
-    """Protected broker terminal totals, independent of the execution snapshot.
-
-    Use a stable account-unique broker ID (never a bare client-local order
-    number). Without an ID on the original receipt, order_ref must be the
-    attempt ID echoed by the broker. Map executions to the bound order_key
-    using that same identity before supplying the complete day's PilotFill set.
-    """
-
-    account_id: str
-    attempt_id: str
-    broker_order_id: str
-    status: str
-    filled_quantity: Decimal
-    filled_notional_usd: Decimal
-    order_ref: str | None = None
-
-
-@dataclass(frozen=True)
-class PilotRecovery:
-    """Verified evidence from the protected recovery workflow, never request data."""
-
-    approval_id: str
-    previous_trade_date: date
-    previous_watermark: datetime
-    previous_close_nav_usd: Decimal | None = None
-    daily_loss_recovery: str | None = None
-    max_loss_reapproval: str | None = None
-    gap_reconciled: bool = False
-    # Confirmed abandoned before grant, after stopping the original submitter.
-    unsubmitted_reservation_ids: tuple[str, ...] = ()
-    reviewed_at: datetime | None = None
-    previous_review_version: int | None = None
-    previous_stop_sequence: int | None = None
-    # Retained for callers of the original v2 API. Only fresh facts can clear evidence.
-    loss_evidence_recovery: str | None = None
-
-
-@dataclass(frozen=True)
-class PilotOrderReservation:
-    reservation_id: str
-    intent_id: str
-    order_sha256: str
-    created_at: datetime
-    order: PilotReservation
-    attempt_id: str | None = None
-    broker_order_id: str | None = None
-    working: PilotReservation | None = None
-    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,6 +73,9 @@ class PilotRiskState:
     loss_evidence_stopped_at: datetime | None = None
     loss_evidence_reason: str | None = None
     provisional_fills: tuple[PilotFill, ...] = ()
+    pending_observations: tuple[_marker.Observation, ...] = ()
+    blocked_days: tuple[date, ...] = ()
+    init_incomplete: bool = False
 
     @property
     def max_loss_latched_at(self) -> datetime | None:
@@ -167,8 +94,9 @@ class PilotRiskState:
             return value
 
         data = asdict(self)
-        if not self.provisional_fills:
-            del data["provisional_fills"]
+        for name in _OPTIONAL:
+            if not data[name]:
+                del data[name]
         return seal_document(encode(data))
 
 
@@ -222,16 +150,28 @@ def _parse_fills(items) -> tuple[PilotFill, ...]:
     return tuple(PilotFill(**item) for item in items)
 
 
-def _parse(text: str | None) -> PilotRiskState:
-    names = {f.name for f in fields(PilotRiskState)} - {"provisional_fills"}
+def _open_state(text: str | None) -> dict[str, Any]:
+    """Open the sealed document; optional fields are omitted when empty."""
+    names = {f.name for f in fields(PilotRiskState)}
     try:
-        data = open_document(text, names)
-    except PilotCapError:
-        try:
-            data = open_document(text, names | {"provisional_fills"})
-        except PilotCapError:
-            # Earlier v2 documents predate both evidence fields.
-            data = open_document(text, names - {"loss_evidence_stopped_at", "loss_evidence_reason"})
+        present = set(json.loads(json.loads(text)["body"]))
+    except Exception as exc:
+        raise PilotCapError("document is not valid") from exc
+    # Earlier v2 documents predate both evidence fields.
+    evidence = {"loss_evidence_stopped_at", "loss_evidence_reason"}
+    names -= set(_OPTIONAL) - present
+    names -= evidence if not present & evidence else set()
+    data = open_document(text, names)
+    data["pending_observations"], data["blocked_days"] = _marker.parse_observations(
+        data.get("pending_observations", []), data.get("blocked_days", []))
+    _check(data.get("init_incomplete", True) is True)
+    data.setdefault("init_incomplete", False)
+    _check(not data["init_incomplete"] or data.get("loss_evidence_stopped_at") is not None)
+    return data
+
+
+def _parse(text: str | None) -> PilotRiskState:
+    data = _open_state(text)
     if data.get("loss_evidence_stopped_at") is not None:
         data["loss_evidence_stopped_at"] = _aware(data["loss_evidence_stopped_at"])
         _check(data["loss_evidence_reason"] == _EVIDENCE and data["review_required"] is True)
@@ -305,6 +245,11 @@ def _parse(text: str | None) -> PilotRiskState:
     return PilotRiskState(**data)
 
 
+def _check_first_day(facts: PilotRiskFacts, loss: LimitDecision, disputed: bool) -> None:
+    _check(not disputed or facts.loss.first_day is True)
+    _check((disputed or loss.daily_loss_usd is not None) and facts.loss.first_day is True, _FACTS)
+
+
 def _reasons(state: PilotRiskState, *other: str) -> tuple[str, ...]:
     reasons = []
     if state.max_loss_latched_at:
@@ -315,88 +260,9 @@ def _reasons(state: PilotRiskState, *other: str) -> tuple[str, ...]:
         reasons.append(_REVIEW)
     if state.loss_evidence_reason:
         reasons.append(state.loss_evidence_reason)
+    if _marker.is_blocked(state):
+        reasons.append(_marker.OBSERVATION_UNRECORDED)
     return tuple(dict.fromkeys((*reasons, *other)))
-
-
-@dataclass(frozen=True)
-class _LossBasis:
-    """Retain the inputs needed to recompute losses after a cap read failure."""
-
-    start: Decimal | None
-    first_day: bool | None
-    day_flow: Decimal | None
-    pilot_flow: Decimal | None
-    nav: Decimal | None
-    pnl: Decimal | None
-
-    @classmethod
-    def from_facts(cls, facts: PilotRiskFacts):
-        loss, account = facts.loss, facts.account
-        first_day = loss.first_day if type(loss.first_day) is bool else None
-        try:
-            start = exact_decimal(loss.day_start_nav_usd, "day_start_nav")
-        except (ValueError, ArithmeticError):
-            start = None
-
-        def flow(value):
-            try:
-                return exact_decimal(value, "flow")
-            except (ValueError, ArithmeticError):
-                return None
-
-        # For a common baseline and flows the lowest valid NAV and P&L
-        # independently give the largest losses. Duplicate feeds must agree.
-        navs, components = [], []
-        for value in (facts.exposure.nav_usd, loss.nav_usd):
-            try:
-                navs.append(exact_decimal(value, "nav"))
-            except (ValueError, ArithmeticError):
-                continue
-        for realized, unrealized in (
-            (loss.realized_pnl_since_start, loss.unrealized_pnl_since_start),
-            (account.realized_pnl, account.unrealized_pnl),
-        ):
-            try:
-                components.append(exact_decimal(realized, "realized") + exact_decimal(unrealized, "unrealized"))
-            except (ValueError, ArithmeticError):
-                continue
-        basis = cls(start, first_day, flow(loss.day_net_flow_usd), flow(loss.pilot_net_flow_usd),
-                    min(navs, default=None), min(components, default=None))
-        if len(navs) != 2 or len(components) != 2:
-            return basis, (_FACTS, _EVIDENCE)
-        if (navs[0] != navs[1] or account.realized_pnl != loss.realized_pnl_since_start
-                or account.unrealized_pnl != loss.unrealized_pnl_since_start):
-            return basis, (_EVIDENCE,)
-        return basis, ()
-
-    def measure(self, initial, start, first_day):
-        daily, cumulative = [], []
-        if self.nav is not None:
-            if start is not None and self.day_flow is not None:
-                daily.append(start - self.nav + self.day_flow)
-            if self.pilot_flow is not None:
-                cumulative.append(initial - self.nav + self.pilot_flow)
-        if self.pnl is not None:
-            cumulative.append(-self.pnl)
-            if first_day is True:
-                daily.append(-self.pnl)
-            elif (first_day is False and start is not None
-                  and self.day_flow is not None and self.pilot_flow is not None):
-                prior = start - initial - (self.pilot_flow - self.day_flow)
-                daily.append(prior - self.pnl)
-        if not daily and not cumulative:
-            return None
-        return (max(Decimal(0), *daily) if daily else None,
-                max(Decimal(0), *cumulative) if cumulative else None)
-
-    def conflicts(self, start, first_day, initial, tolerance):
-        if (self.start is None or self.start <= 0 or self.start != start or self.first_day is not first_day
-                or self.first_day is None or self.nav is None or self.nav <= 0 or self.pnl is None
-                or self.day_flow is None or self.pilot_flow is None):
-            return True
-        if first_day and (start != initial or self.day_flow != self.pilot_flow):
-            return True
-        return abs(self.nav - initial - self.pilot_flow - self.pnl) > tolerance
 
 
 class PilotReservationGuard:
@@ -405,16 +271,18 @@ class PilotReservationGuard:
     def __init__(
         self, *, session: AccountSubmissionSession, limits: PilotExecutionLimits,
         load_record: Callable[[], str], state_store: PilotCapStateStore,
+        initialized_store: PilotCapStateStore,
         max_observation_gap: timedelta, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         if (not isinstance(limits, PilotExecutionLimits) or not isinstance(session, AccountSubmissionSession)
                 or session.broker != limits.cap_record.binding.broker or max_observation_gap <= timedelta(0)
-                or not callable(load_record) or state_store is None):
+                or not callable(load_record) or state_store is None or initialized_store is None):
             raise ValueError(_APPROVAL)
         self.session = session
         self._limits = limits
         self._load_record = load_record
         self._store = state_store
+        self._initialized = initialized_store  # create-only "initialized" object, fixed location
         self._gap = max_observation_gap
         self._now = now
         self._lock = RLock()
@@ -430,10 +298,13 @@ class PilotReservationGuard:
                 state = _parse(text)
         except Exception as exc:
             raise PilotCapRejected("STATE_INVALID") from exc
+        return self._bound(state), version
+
+    def _bound(self, state: PilotRiskState) -> PilotRiskState:
         _check(state.account_root == self.session.account_root
                and state.account_key == self._limits.cap_record.binding.account_key, "ACCOUNT_MISMATCH")
         _check(state.initial_nav_usd == self._limits.initial_nav_usd, _APPROVAL)
-        return state, version
+        return state
 
     def read_state(self) -> PilotRiskState:
         """Read-only recovery. Does not claim writer ownership."""
@@ -543,6 +414,35 @@ class PilotReservationGuard:
         _check(isinstance(facts.fills, tuple))
         return _fills(facts.fills)
 
+    def _initial_latch(self, state, loss, disputed, facts, now, journal):
+        reasons = [r for r in loss.reasons if not disputed or r in (_DAILY, MAX_LOSS_REACHED, _EVIDENCE)]
+        stamp = facts.exposure.observed_at if disputed else now
+        return self._journal_stops(self._latch(state, reasons, stamp, facts.exposure.trade_date), journal)
+
+    def _init_refused(self, facts, now, exc) -> None:
+        """Initialization is refused: keep any provable loss and admit nothing."""
+        loss, losses, basis = self._evaluate_loss(facts, now, initializing=True)
+        self._missed(loss.reasons, now, facts.exposure.trade_date, losses, basis)
+        reasons = (*loss.reasons, *getattr(exc, "reasons", (_FACTS,)), _REVIEW)
+        raise PilotCapRejected(*dict.fromkeys(reasons)) from exc
+
+    def _continue_init(self, facts, now, text, version) -> PilotRiskDecision:
+        """Continue an incomplete first initialization on the loaded state, keeping every obligation."""
+        try:
+            loaded = self._bound(_parse(text))  # same account binding as every other load
+            _marker.claim_initialization(self._initialized, main_exists=True)
+            state, _, _, errors = self._prepare_commit(loaded, facts, now, None, None)
+            loss, losses, _ = self._evaluate_loss(facts, now, state)
+            reasons = {*loss.reasons, *self._accepted_breaches(state, losses), *errors}
+            state = self._latch(state, reasons - {_FACTS} if _EVIDENCE in reasons else reasons,
+                                now, facts.exposure.trade_date)
+            if facts.exposure.trade_date == state.trade_date:  # a later day waits for a verified recovery
+                state = replace(state, watermark=max(state.watermark, facts.loss.observed_at))
+            _check(self._save(state, version), "STATE_CONFLICT")
+        except Exception as exc:
+            self._init_refused(facts, now, exc)
+        return PilotRiskDecision(_reasons(state, *loss.reasons), state)
+
     def initialize(self, *, approval_id: str, facts: PilotRiskFacts) -> PilotRiskDecision:
         """Explicit create-only setup for an approved new account before its first order."""
         with self._lock, localcontext(_CONTEXT):
@@ -556,28 +456,31 @@ class PilotReservationGuard:
             except (PilotCapRejected, AttributeError, ValueError, TypeError, ArithmeticError) as exc:
                 self._missed({_REVIEW}, now, trade_date)
                 raise PilotCapRejected(*getattr(exc, "reasons", (_FACTS,)), _REVIEW) from exc
-            loss, losses, basis = self._evaluate_loss(facts, now, initializing=True)
             try:
                 text, version = self._store.load()
+            except Exception:
+                self._init_refused(facts, now, PilotCapRejected("STATE_UNAVAILABLE"))
+            try:
+                # Eligible: no state, or a first initialization that stopped on evidence.
+                _check(text is None or _parse(text).init_incomplete, _APPROVAL)
+                journal = self.session.read_state()
+                _check(facts.exposure.reconciled is True and not facts.fills and not facts.exposure.working
+                       and not journal["attempts"] and not journal["circuit_breaker_open"])
             except Exception as exc:
-                self._missed(loss.reasons, now, trade_date, losses, basis)
-                raise PilotCapRejected("STATE_UNAVAILABLE", _REVIEW) from exc
+                self._init_refused(facts, now, exc)
+            if text is not None:
+                return self._continue_init(facts, now, text, version)
+            loss, losses, basis = self._evaluate_loss(facts, now, initializing=True)
             evidence_only = False
             try:
-                _check(text is None, _APPROVAL)
                 disputed = _EVIDENCE in loss.reasons
                 fills = self._validate(facts, now, disputed=disputed)
                 _check_total(fills, facts.exposure.filled_turnover_usd)
-                journal = self.session.read_state()
-                _check(facts.exposure.reconciled is True
-                       and not facts.fills and not facts.exposure.working
-                       and not journal["attempts"] and not journal["circuit_breaker_open"])
                 record = self._record()
                 # No cap exists yet. Only a loss dispute with complete coverage
                 # can be replayed without a separate gap review.
                 evidence_only = disputed
-                _check(not disputed)
-                _check(loss.daily_loss_usd is not None and facts.loss.first_day is True, _FACTS)
+                _check_first_day(facts, loss, disputed)
                 cap = self._cap(record, None, facts, Decimal(0), now)
                 if cap.state is None:
                     raise PilotCapRejected(_APPROVAL)
@@ -585,13 +488,16 @@ class PilotReservationGuard:
                     _SCHEMA, self.session.account_root, facts.loss.account_key, approval_id,
                     self._limits.initial_nav_usd, self._limits.max_daily_loss_usd, cap.state, trade_date, True,
                     self._limits.initial_nav_usd, facts.loss.observed_at, Decimal(0), (), (), None, None, False, 0,
-                    _execution_limits(self._limits), 0, None,
+                    _execution_limits(self._limits), 0, None, init_incomplete=disputed,
                 )
-                state = self._journal_stops(self._latch(state, loss.reasons, now, trade_date), journal)
+                # The create-only credential is the last step before the first write.
+                state = self._initial_latch(state, loss, disputed, facts, now, journal)
                 if journal.get("pilot_evidence_only"):
                     # The new watermark would hide a gap since the first failed observation.
                     state = self._check_observation_gap(state, facts, now, state.loss_evidence_stopped_at)
+                _marker.claim_initialization(self._initialized, main_exists=False)
                 _check(self._save(state, version), "STATE_CONFLICT")
+                _check(not disputed)
             except Exception as exc:
                 stopped_at = facts.exposure.observed_at if evidence_only else now
                 self._missed(loss.reasons, stopped_at, trade_date, losses, basis, evidence_only=evidence_only)
@@ -791,7 +697,7 @@ class PilotReservationGuard:
                 if state.loss_evidence_stopped_at is not None:
                     stops.add(_EVIDENCE)
                     settled = replace(settled, loss_evidence_stopped_at=None, loss_evidence_reason=None,
-                                      review_required=state.last_gap_at is not None)
+                                      review_required=state.last_gap_at is not None, init_incomplete=False)
                 _check(self._save(settled, version), "STATE_CONFLICT")
                 state = settled
             if self._unknown(state, journal):
@@ -902,20 +808,26 @@ class PilotReservationGuard:
                    or (attempt["certainty"] == "KNOWN_PENDING" and attempt_id in linked))
         return replace(state, pending=tuple(pending))
 
+    @staticmethod
+    def _abandon(state, facts, recovery, journal):
+        """Release reservations confirmed abandoned before any grant took effect."""
+        if not recovery.unsubmitted_reservation_ids:
+            return state
+        _check(set(recovery.unsubmitted_reservation_ids) == {item.reservation_id for item in state.pending})
+        for item in state.pending:
+            # A grant whose bind failed was closed as a definite non-submission.
+            _check(item.attempt_id is None and all(
+                _marker.not_submitted(a) for a in journal["attempts"].values()
+                if a["intent_id"] == item.intent_id and a["order_sha256"] == item.order_sha256))
+            _check(not any(f.order_key == item.order.order_key for f in facts.fills))
+        return replace(state, pending=())
+
     def _prepare_recovery(self, state, facts, recovery, journal, now):
         """Validate the close and gap proof before using a new daily baseline."""
         limits = self._limits
         _check(recovery.approval_id == limits.approval_id and recovery.previous_trade_date == state.trade_date
                and recovery.previous_watermark == state.watermark)
-        if recovery.unsubmitted_reservation_ids:
-            abandoned = set(recovery.unsubmitted_reservation_ids)
-            _check(abandoned == {item.reservation_id for item in state.pending})
-            for item in state.pending:
-                _check(item.attempt_id is None and not any(
-                    a["intent_id"] == item.intent_id and a["order_sha256"] == item.order_sha256
-                    for a in journal["attempts"].values()))
-                _check(not any(f.order_key == item.order.order_key for f in facts.fills))
-            state = replace(state, pending=())
+        state = self._abandon(state, facts, recovery, journal)
         _check(not state.pending)
         if state.last_gap_at is not None:
             _check(recovery.gap_reconciled is True and recovery.previous_review_version == state.review_version
@@ -924,10 +836,12 @@ class PilotReservationGuard:
                    and state.last_gap_at < recovery.reviewed_at <= now)
             state = replace(state, review_required=state.loss_evidence_stopped_at is not None, last_gap_at=None)
         if facts.exposure.trade_date > state.trade_date:
-            _check(facts.loss.first_day is False and recovery.previous_close_nav_usd == facts.loss.day_start_nav_usd)
+            _check(facts.loss.first_day is False and recovery.previous_close_nav_usd == facts.loss.day_start_nav_usd
+                   and _marker.day_opened(state, facts, recovery))
             if state.daily_latched_at:
                 _check(facts.exposure.trade_date > state.daily_latched_on
                        and recovery.daily_loss_recovery == limits.daily_loss_recovery)
+            state = _marker.roll_day(state, facts.exposure.trade_date)
             state = replace(state, trade_date=facts.exposure.trade_date, first_day=False, fills=(),
                             filled_turnover_usd=Decimal(0), day_start_nav_usd=_positive(recovery.previous_close_nav_usd),
                             daily_latched_at=None, daily_latched_on=None)
@@ -1051,7 +965,7 @@ class PilotReservationGuard:
         if (state.loss_evidence_stopped_at is not None and not retry
                 and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"}):
             state = replace(state, loss_evidence_stopped_at=None, loss_evidence_reason=None,
-                            review_required=state.last_gap_at is not None)
+                            review_required=state.last_gap_at is not None, init_incomplete=False)
         if order is not None and not _reasons(state, *reasons):
             try:
                 proposed = self._reserve(state, facts, order, journal, record, now)
@@ -1064,9 +978,11 @@ class PilotReservationGuard:
                 reasons.extend(exc.reasons)
         return state
 
-    def _load_for_commit(self, stops, now, facts):
+    def _load_for_commit(self, stops, now, facts, marker=None):
+        """Load the state without this operation's own marker (it is removed by the result CAS)."""
         try:
-            return self._load()
+            state, version = self._load()
+            return _marker.remove_marker(state, marker), version
         except PilotCapRejected as exc:
             loss, losses, basis = self._evaluate_loss(facts, now)
             stops.update(loss.reasons)
@@ -1097,6 +1013,57 @@ class PilotReservationGuard:
         except Exception as exc:
             return self._stop(state, now), None, None, (getattr(exc, "code", _FACTS),)
 
+    @staticmethod
+    def _unwritable(exc, state, stored, marker) -> bool:
+        """A reader that changed nothing needs no result CAS, unless it holds a marker."""
+        return exc.reasons == ("RECONCILE_ONLY",) and state == stored and not marker
+
+    def _mark_observation(self, facts, recovery, admitting, stops) -> str | PilotRiskDecision:
+        """CAS this operation's marker, dated to its verified day, into the main state.
+
+        Exactly three outcomes: the marker id (persisted); a stop-only decision (day
+        unverifiable); or a raised rejection (storage fault). The last two never
+        return to normal evaluation. An admitting request gets one CAS attempt.
+        """
+        now = self._now()
+        for _ in range(1 if admitting else _CAS_ATTEMPTS):
+            stored, version = self._load_for_commit(stops, now, facts)
+            day = _marker.verified_day(stored, facts, recovery)
+            if day is None:
+                return self._unmarked(facts, stops, now)
+            op_id = uuid4().hex
+            try:
+                if self._save(_marker.add_marker(stored, _marker.Observation(op_id, day)), version):
+                    return op_id
+            except PilotCapRejected as exc:
+                self._unrecorded(exc, stops, now, facts)
+        self._unrecorded(PilotCapRejected("STATE_CONFLICT"), stops, now, facts)
+        return ""
+
+    def _unmarked(self, facts, stops, now) -> PilotRiskDecision:
+        loss, losses, basis = self._evaluate_loss(facts, now)
+        stops.update(loss.reasons)
+        self._missed(stops, now, facts.exposure.trade_date, losses, basis)
+        state = self.read_state()
+        return PilotRiskDecision(_reasons(state, *loss.reasons, _REVIEW), state)
+
+    def _unrecorded(self, exc, stops, now, facts) -> None:
+        loss, losses, basis = self._evaluate_loss(facts, now)
+        stops.update(loss.reasons)
+        if exc.reasons != ("STATE_CONFLICT",) or stops or (losses and any(losses)):
+            self._missed(stops, now, facts.exposure.trade_date, losses, basis)
+        raise PilotCapRejected(*exc.reasons, _REVIEW) from exc
+
+    @staticmethod
+    def _denied_on_retry(attempt, order, bound) -> tuple[str, ...]:
+        """A CAS conflict during an admission request denies it, whatever a retry finds."""
+        return ("STATE_CONFLICT",) if attempt and (order is not None or bound is not None) else ()
+
+    def _stop_on_review(self, state, before, reasons, now):
+        if state.review_version == before and any(code in (_REVIEW, _FACTS) for code in reasons):
+            return self._stop(state, now)
+        return state
+
     def _commit(self, facts, *, order=None, reconciliation=None, recovery=None, bound=None,
                 resolution=None) -> PilotRiskDecision:
         if not isinstance(facts, PilotRiskFacts) or type(getattr(facts.exposure, "trade_date", None)) is not date:
@@ -1112,9 +1079,13 @@ class PilotReservationGuard:
                 return PilotRiskDecision(_reasons(state, *getattr(exc, "reasons", (_FACTS,))), state)
 
             stops = set(self._unsaved)
+            # Marker first: if it cannot be stored nothing is evaluated or admitted.
+            marker = self._mark_observation(facts, recovery, order is not None or bound is not None, stops)
+            if isinstance(marker, PilotRiskDecision):
+                return marker
             for attempt in range(_CAS_ATTEMPTS):
                 now = self._now()
-                stored, version = self._load_for_commit(stops, now, facts)
+                stored, version = self._load_for_commit(stops, now, facts, marker)
                 state, journal, prepared, errors = self._prepare_commit(stored, facts, now, recovery, bound)
                 # A failed proof or journal read must not suppress provable losses.
                 loss, losses, basis = self._evaluate_loss(facts, now, prepared or state)
@@ -1140,14 +1111,13 @@ class PilotReservationGuard:
                         clearing = had_evidence_stop and state.loss_evidence_stopped_at is None
                 except PilotCapRejected as exc:
                     reasons.extend(exc.reasons)
-                    if exc.reasons == ("RECONCILE_ONLY",) and state == stored:
+                    if self._unwritable(exc, state, stored, marker):
                         return PilotRiskDecision(_reasons(state, *reasons), state)
                 except Exception as exc:
                     reasons.append(getattr(exc, "code", _FACTS))
                     state = self._stop(state, now)
-                if (state.review_version == review_version
-                        and any(code in (_REVIEW, _FACTS) for code in reasons[loss_reason_count:])):
-                    state = self._stop(state, now)
+                reasons.extend(self._denied_on_retry(attempt, order, bound))
+                state = self._stop_on_review(state, review_version, reasons[loss_reason_count:], now)
                 if state.last_gap_at is not None:
                     stops.add(_REVIEW)
                 if clearing:
