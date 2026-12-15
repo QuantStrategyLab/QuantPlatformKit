@@ -122,14 +122,13 @@ class LocalObjectStore:
         return True
 
     @staticmethod
-    def _version_of(path: Path) -> str:
-        info = path.stat()
+    def _version_of(info: os.stat_result) -> str:
         return f"{info.st_ino}:{info.st_mtime_ns}:{info.st_size}"
 
     def read_text_versioned(self, uri: str) -> tuple[str, str]:
-        path = self._to_local_path(uri)
-        text = path.read_text()
-        return text, self._version_of(path)
+        # A concurrent CAS can replace the path between reading and stat.
+        with self._to_local_path(uri).open() as handle:
+            return handle.read(), self._version_of(os.fstat(handle.fileno()))
 
     def write_text_if_version(
         self, uri: str, data: str, version: str, content_type: str = "text/plain",
@@ -139,7 +138,7 @@ class LocalObjectStore:
         lock = os.open(path.with_name(path.name + ".cas-lock"), os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if self._version_of(path) != version:
+            if self._version_of(path.stat()) != version:
                 return False
             temporary = path.with_name(path.name + ".cas-tmp")
             with open(temporary, "w") as handle:

@@ -153,7 +153,7 @@ def _open_state(text: str | None) -> dict[str, Any]:
     """Open the sealed document; optional fields are omitted when empty."""
     names = {f.name for f in fields(PilotRiskState)}
     try:
-        present = set(json.loads(json.loads(text)["body"]))
+        present = set(json.loads(json.loads(text or "")["body"]))
     except Exception as exc:
         raise PilotCapError("document is not valid") from exc
     # Earlier v2 documents predate both evidence fields.
@@ -304,7 +304,9 @@ class PilotReservationGuard:
 
     def _save(self, state: PilotRiskState, version: Any, *, confirm: bool = False) -> bool:
         try:
-            result = self._store.compare_and_set(state._dump(), version)
+            document = state._dump()
+            self.session._require_run_lease()
+            result = self._store.compare_and_set(document, version)
             if result is True and confirm:
                 _check(self.read_state() == state, _UNCERTAIN)
             if result is True or result is False:
@@ -414,7 +416,7 @@ class PilotReservationGuard:
         """Continue an incomplete first initialization on the loaded state, keeping every obligation."""
         try:
             loaded = self._bound(_parse(text))  # same account binding as every other load
-            _marker.claim_initialization(self._initialized, main_exists=True)
+            _marker.claim_initialization(self._initialized, self.session._require_run_lease, main_exists=True)
             state, _, _, errors = self._prepare_commit(loaded, facts, now, None, None)
             loss, losses, _ = self._evaluate_loss(facts, now, state)
             reasons = {*loss.reasons, *self._accepted_breaches(state, losses), *errors}
@@ -461,8 +463,7 @@ class PilotReservationGuard:
                 fills = self._validate(facts, now, disputed=disputed)
                 _check_total(fills, facts.exposure.filled_turnover_usd)
                 record = self._record()
-                # No cap exists yet. Only a loss dispute with complete coverage
-                # can be replayed without a separate gap review.
+                # Only a fully covered loss dispute can be replayed without gap review.
                 evidence_only = disputed
                 _check_first_day(facts, loss, disputed)
                 cap = self._cap(record, None, facts, Decimal(0), now)
@@ -474,12 +475,11 @@ class PilotReservationGuard:
                     self._limits.initial_nav_usd, facts.loss.observed_at, Decimal(0), (), (), None, None, False, 0,
                     _execution_limits(self._limits), 0, None, init_incomplete=disputed,
                 )
-                # The create-only credential is the last step before the first write.
                 state = self._initial_latch(state, loss, disputed, facts, now, journal)
                 if journal.get("pilot_evidence_only"):
                     # The new watermark would hide a gap since the first failed observation.
                     state = self._check_observation_gap(state, facts, now, state.loss_evidence_stopped_at)
-                _marker.claim_initialization(self._initialized, main_exists=False)
+                _marker.claim_initialization(self._initialized, self.session._require_run_lease, main_exists=False)
                 _check(self._save(state, version), "STATE_CONFLICT")
                 _check(not disputed)
             except Exception as exc:

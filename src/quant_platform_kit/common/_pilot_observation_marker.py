@@ -10,6 +10,7 @@ clock, lists objects or deletes them.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -60,7 +61,7 @@ def add_marker(state: Any, marker: Observation) -> Any:
     return replace(state, pending_observations=markers, blocked_days=days)
 
 
-def remove_marker(state: Any, op_id: str) -> Any:
+def remove_marker(state: Any, op_id: str | None) -> Any:
     """Remove only the caller's own marker."""
 
     markers = tuple(m for m in state.pending_observations if m.op_id != op_id)
@@ -108,7 +109,7 @@ def not_submitted(attempt: dict) -> bool:
             and not observation.get("broker_order_id") and observation.get("status") in ("Rejected", "rejected"))
 
 
-def claim_initialization(store: PilotCapStateStore, *, main_exists: bool) -> None:
+def claim_initialization(store: PilotCapStateStore, check_lease: Callable[[], None], *, main_exists: bool) -> None:
     """Create the create-only ``initialized`` object, or reject when state was lost."""
 
     try:
@@ -117,6 +118,7 @@ def claim_initialization(store: PilotCapStateStore, *, main_exists: bool) -> Non
             if not main_exists:
                 raise PilotCapRejected(INITIALIZATION_REVIEW)
             return
+        check_lease()
         created = store.compare_and_set('{"initialized":true}', version) is True
     except PilotCapRejected:
         raise
