@@ -2,13 +2,14 @@
 
 from dataclasses import replace
 from decimal import Decimal as D
+from unittest.mock import Mock
 
 import pytest
 
 from quant_platform_kit.common.models import ExecutionReport
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
 from quant_platform_kit.common.pilot_reservations import PilotFill, PilotOrderEvidence
-from pilot_reservation_support import ORDER, SELL, guard, prepare, snapshot
+from pilot_reservation_support import ORDER, SELL, guard, port, prepare, reconcile, snapshot
 from test_pilot_sell_after_loss_lock import DAILY, MAX, _locked
 from test_pilot_turnover_reservations import report
 from test_pilot_working_settlement_restart import _proof
@@ -83,6 +84,31 @@ def test_strict_cancel_keeps_reservation_at_projected_daily_loss_limit(tmp_path,
         with pytest.raises(PilotCapRejected, match="PILOT_DAILY_LOSS_LIMIT"):
             risk.observe_pilot_risk(facts=facts, resolution=proof, strict=True)
     assert risk.read_state().pending == (item,)
+
+
+def test_strict_cancel_keeps_both_reservations_when_another_submission_is_unknown(tmp_path):
+    first = guard(tmp_path, initialize=True)
+    item, grant = prepare(first)
+    first.session.dispatch(grant, ORDER, lambda: report("Submitted"))
+    working = snapshot(working=(item.order,))
+    reconcile(first, working)
+
+    second = guard(tmp_path, intent="b")
+    delegate = Mock()
+    delegate.submit_order.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        port(second, delegate, lambda order: working).submit_order(ORDER)
+    pending = first.read_state().pending
+    a, b = pending
+    journal = first.session.read_state()
+    assert journal["attempts"][a.attempt_id]["certainty"] == "KNOWN_PENDING"
+    assert journal["attempts"][b.attempt_id]["certainty"] == "UNKNOWN"
+
+    proof = _proof(first, a, "Cancelled", 0, 0)
+    with pytest.raises(PilotCapRejected, match="PILOT_RECONCILIATION_REQUIRED"):
+        first.observe_pilot_risk(facts=snapshot(nav=940), resolution=proof, strict=True)
+    assert first.read_state().pending == pending
+    assert first.session.read_state() == journal
 
 
 def test_settlement_is_refused_under_an_evidence_stop(locked):

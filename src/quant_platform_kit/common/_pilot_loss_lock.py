@@ -69,3 +69,27 @@ def blocking(reasons: Sequence[str], exempt: bool) -> tuple[str, ...]:
     if not exempt:
         return tuple(reasons)
     return tuple(code for code in reasons if code not in LOSS_LOCKS)
+
+
+def _unknown(state, journal, resolution=None):
+    held = {f.order_key for f in state.provisional_fills}
+    proof = getattr(resolution, "attempt_id", None)
+    attempts = journal["attempts"]
+    return {item.attempt_id: item for item in state.pending if (attempt := attempts.get(item.attempt_id)) and (
+        attempt["certainty"] == "UNKNOWN" or "pilot_resolution" in attempt or (
+            attempt["certainty"] == "KNOWN_PENDING" and (item.attempt_id == proof or item.order.order_key in held)))}
+
+
+def settlement_gate(state, journal, errors, strict, reasons, reconciliation, resolution, attempt):
+    """A strict settlement can clear only the attempt named by its terminal proof."""
+    unknown = _unknown(state, journal, resolution) if journal else {}
+    blockers = ()
+    if strict and (reconciliation or resolution is not None):
+        if unknown.keys() - {getattr(resolution, "attempt_id", None)}:
+            reasons.append(_REVIEW)
+        blockers = blocking(reasons, True)
+    # _advance cannot clear an evidence stop on a retry or with a current loss breach.
+    journal, errors = _marker.strict_gate(
+        state, journal, errors, strict, blockers,
+        can_clear_evidence=not reconciliation or (not attempt and not reasons))
+    return unknown if journal else None, errors
