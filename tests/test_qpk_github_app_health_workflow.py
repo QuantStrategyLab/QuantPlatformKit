@@ -104,4 +104,5 @@ def test_repo_sync_auth_doc_covers_secondary_rotation_and_binance_boundary() -> 
     assert "Binance authority" in doc
     assert "completely separate" in doc
     assert "continue-on-error" in doc
+    assert "never concatenating keys" in doc
     assert "QSL_REPO_SYNC_TOKEN" in doc
