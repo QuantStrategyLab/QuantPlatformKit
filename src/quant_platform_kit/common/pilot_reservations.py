@@ -1221,5 +1221,6 @@ class PilotReservationGuard:
         self, *, reservation_id: str, outcome: PilotOrderEvidence, facts: PilotRiskFacts, strict: bool = False,
     ) -> None:
         result = self._commit(facts, reconciliation=(reservation_id, outcome), strict=(False,) * strict)
-        if result.reasons:
+        # A loss lock alone never refuses the settlement of an existing submission; every other reason does.
+        if blocking(result.reasons, True):
             raise PilotCapRejected(*result.reasons)

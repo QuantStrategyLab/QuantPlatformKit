@@ -1,0 +1,90 @@
+"""An order submitted under a loss lock must still settle and release; a lock never makes it riskier."""
+
+from dataclasses import replace
+from decimal import Decimal as D
+
+import pytest
+
+from quant_platform_kit.common.models import ExecutionReport
+from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
+from quant_platform_kit.common.pilot_reservations import PilotFill, PilotOrderEvidence
+from pilot_reservation_support import ORDER, SELL, guard, prepare, snapshot
+from test_pilot_sell_after_loss_lock import DAILY, MAX, _locked
+
+SELL2 = replace(SELL, quantity=2)
+
+
+def _sold(status, filled=0):
+    return ExecutionReport("QLD", "sell", 2, status, filled, 50 if filled else None, "order-a")
+
+
+def _submit_sell(risk):
+    item, grant = prepare(risk, SELL2)
+    risk.session.dispatch(grant, SELL2, lambda: _sold("Submitted"))
+    return item, grant
+
+
+def _settle(risk, item, facts, *, strict=False):
+    item = next(p for p in risk.read_state().pending if p.reservation_id == item.reservation_id)
+    risk.reconcile_submission(
+        reservation_id=item.reservation_id, facts=facts, strict=strict,
+        outcome=PilotOrderEvidence(item.attempt_id, "order-a", item.order.order_key),
+    )
+
+
+@pytest.fixture(params=["daily", "cumulative"])
+def locked(request, tmp_path):
+    return _locked(tmp_path, request.param)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_lock_day_sell_fills_and_settles_and_is_released(locked, strict):
+    item, grant = _submit_sell(locked)
+    _settle(locked, item, snapshot(working=(item.order,)), strict=strict)
+    locked.session.record_observation(grant, _sold("Filled", 2))
+    fill = PilotFill("fill-1", item.order.order_key, D(2), D(100))
+    _settle(locked, item, snapshot(fills=(fill,), sellable=0), strict=strict)
+    state = locked.read_state()
+    assert not state.pending
+    assert state.filled_turnover_usd == 100
+    assert state.daily_latched_at and bool(state.max_loss_latched_at) == (MAX in _lock_reasons(locked))
+
+
+def _lock_reasons(risk):
+    state = risk.read_state()
+    return (MAX,) * bool(state.max_loss_latched_at) + (DAILY,) * bool(state.daily_latched_at)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_lock_day_sell_that_was_cancelled_is_released(locked, strict):
+    item, grant = _submit_sell(locked)
+    locked.session.record_observation(grant, _sold("Cancelled"))
+    _settle(locked, item, snapshot(), strict=strict)
+    assert not locked.read_state().pending
+
+
+def test_settlement_is_refused_under_an_evidence_stop(locked):
+    item, grant = _submit_sell(locked)
+    locked.session.record_observation(grant, _sold("Cancelled"))
+    with pytest.raises(PilotCapRejected) as refused:
+        _settle(locked, item, snapshot(reconciled=False), strict=True)
+    assert "PILOT_LOSS_EVIDENCE_STOP" in refused.value.reasons
+    assert [p.reservation_id for p in locked.read_state().pending] == [item.reservation_id]
+
+
+def test_settlement_is_refused_while_a_review_gap_is_open(locked):
+    item, grant = _submit_sell(locked)
+    locked.session.record_observation(grant, _sold("Cancelled"))
+    locked.record_observation_gap()
+    with pytest.raises(PilotCapRejected):
+        _settle(locked, item, snapshot(), strict=True)
+    assert locked.read_state().pending
+
+
+def test_a_buy_still_cannot_be_granted_after_settling_under_the_lock(locked):
+    item, grant = _submit_sell(locked)
+    locked.session.record_observation(grant, _sold("Cancelled"))
+    _settle(locked, item, snapshot(), strict=True)
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(ORDER, facts=snapshot())
+    assert not locked.read_state().pending
