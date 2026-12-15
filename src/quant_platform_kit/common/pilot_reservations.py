@@ -30,6 +30,7 @@ from ._pilot_reservation_types import (
     PilotFill, PilotOrderEvidence, PilotOrderReservation, PilotRecovery, PilotRiskFacts, PilotUnknownResolution,
 )
 from ._pilot_loss_basis import _EVIDENCE, _FACTS, _LossBasis
+from ._pilot_loss_lock import _DAILY, _REVIEW, _reasons, blocking, reducing_sell
 from .execution_state import AccountSubmissionError, AccountSubmissionGrant, AccountSubmissionSession
 from .models import OrderIntent
 from ._pilot_cap_shared import (
@@ -37,8 +38,6 @@ from ._pilot_cap_shared import (
 )
 
 _SCHEMA = "pilot-live-cap-account.v2"
-_DAILY = "PILOT_DAILY_LOSS_LATCHED"
-_REVIEW = "PILOT_RECONCILIATION_REQUIRED"
 _APPROVAL = "PILOT_APPROVAL_INVALID"
 _UNCERTAIN = "PILOT_RESERVATION_UNCERTAIN"
 _OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete")
@@ -248,21 +247,6 @@ def _parse(text: str | None) -> PilotRiskState:
 def _check_first_day(facts: PilotRiskFacts, loss: LimitDecision, disputed: bool) -> None:
     _check(not disputed or facts.loss.first_day is True)
     _check((disputed or loss.daily_loss_usd is not None) and facts.loss.first_day is True, _FACTS)
-
-
-def _reasons(state: PilotRiskState, *other: str) -> tuple[str, ...]:
-    reasons = []
-    if state.max_loss_latched_at:
-        reasons.append(MAX_LOSS_REACHED)
-    if state.daily_latched_at:
-        reasons.append(_DAILY)
-    if state.review_required:
-        reasons.append(_REVIEW)
-    if state.loss_evidence_reason:
-        reasons.append(state.loss_evidence_reason)
-    if _marker.is_blocked(state):
-        reasons.append(_marker.OBSERVATION_UNRECORDED)
-    return tuple(dict.fromkeys((*reasons, *other)))
 
 
 class PilotReservationGuard:
@@ -624,7 +608,7 @@ class PilotReservationGuard:
         observed = facts.loss.observed_at
         _check(observed >= state.watermark and observed >= item.created_at
                and (not state.loss_evidence_stopped_at or observed >= state.loss_evidence_stopped_at), "FACTS_STALE")
-        _check(set(reasons) <= {_DAILY, MAX_LOSS_REACHED, "PILOT_DAILY_LOSS_LIMIT"})
+        _check(set(reasons) <= {_DAILY, MAX_LOSS_REACHED, "PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"})
         fills = self._validate(facts, now)
         _check_total(fills, facts.exposure.filled_turnover_usd)
         unknown_keys = {p.order.order_key for p in unknown.values()}
@@ -889,7 +873,7 @@ class PilotReservationGuard:
         )
         added = sum((p.notional_bound for p in (*uncovered, item) if p.side == "buy"), Decimal(0))
         cap = self._cap(record, state.guard, facts, added, now)
-        if not cap.allowed:
+        if not cap.allowed and blocking(cap.reasons, reducing_sell(order, facts, state.pending)):
             raise PilotCapRejected(*cap.reasons)
         if item.side == "sell":
             held = exact_decimal(facts.account.sellable.get(item.symbol, 0), "sellable")
@@ -964,7 +948,7 @@ class PilotReservationGuard:
                 and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"}):
             state = replace(state, loss_evidence_stopped_at=None, loss_evidence_reason=None,
                             review_required=state.last_gap_at is not None, init_incomplete=False)
-        if order is not None and not _reasons(state, *reasons):
+        if order is not None and not blocking(_reasons(state, *reasons), reducing_sell(order, facts, state.pending)):
             try:
                 proposed = self._reserve(state, facts, order, journal, record, now)
                 if retry:
@@ -1155,10 +1139,18 @@ class PilotReservationGuard:
 
     def reserve_order(self, order: OrderIntent, *, facts: PilotRiskFacts) -> PilotOrderReservation:
         result = self._commit(facts, order=order)
-        if result.reasons:
-            raise PilotCapRejected(*result.reasons)
+        if blocking(result.reasons, True):
+            raise PilotCapRejected(*result.reasons)  # a non-lock reason rejects with the original reasons first
         _check(isinstance(order, OrderIntent), "ORDER_INVALID")
+        try:
+            key = f"{self.session.intent_id}/{self.session._order(order)[0]}"
+        except AccountSubmissionError as exc:
+            raise PilotCapRejected(*result.reasons, "ORDER_INVALID") from exc
+        others = tuple(p for p in result.state.pending if p.order.order_key != key)
+        if blocking(result.reasons, reducing_sell(order, facts, others)):
+            raise PilotCapRejected(*result.reasons)
         item = result.state.pending[-1]
+        _check(item.order.order_key == key)  # a lock-only decision must not hand back an older reservation
         self._require_fresh(facts, result.state)
         return item
 
@@ -1192,11 +1184,12 @@ class PilotReservationGuard:
             result = self._commit(facts, bound=grant)
         finally:
             self._lock.release()
-        if result.reasons:
-            raise PilotCapRejected(*result.reasons)
         state = result.state
-        _check(not self._unsaved and self._approved(state))
         item = next((p for p in state.pending if p.reservation_id == reservation_id), None)
+        others = tuple(p for p in state.pending if p is not item)
+        if blocking(result.reasons, item is not None and reducing_sell(item.order, facts, others)):
+            raise PilotCapRejected(*result.reasons)
+        _check(not self._unsaved and self._approved(state))
         if item is None:
             raise PilotCapRejected(_REVIEW)
         _check(item.attempt_id == grant.attempt_id
@@ -1212,10 +1205,12 @@ class PilotReservationGuard:
                    and not journal["circuit_breaker_open"])
             state, version = self._load()
             state = self._journal_stops(state, journal)
-            _check(not self._unsaved and not _reasons(state) and self._approved(state))
             item = next((p for p in state.pending if p.reservation_id == reservation_id), None)
             if item is None:
                 raise PilotCapRejected(_REVIEW)
+            # Dispatch re-proves the sell against fresh facts (require_bound).
+            _check(not self._unsaved and not blocking(_reasons(state), item.order.side == "sell")
+                   and self._approved(state))
             _check(item.attempt_id is None and item.intent_id == grant.intent_id
                    and item.order_sha256 == grant.order_sha256)
             bound = replace(item, attempt_id=grant.attempt_id)

@@ -34,9 +34,9 @@ def test_both_loss_bases_latch_before_missing_costs_bad_order_and_mismatch(tmp_p
     assert state.daily_latched_at == state.max_loss_latched_at == NOW
     assert not state.pending
     assert restarted.observe_pilot_risk(facts=snapshot()).reasons[:2] == (MAX, DAILY)
-    for order in (ORDER, SELL):
-        with pytest.raises(PilotCapRejected, match=MAX):
-            restarted.reserve_order(order, facts=snapshot())
+    with pytest.raises(PilotCapRejected, match=MAX):
+        restarted.reserve_order(ORDER, facts=snapshot())
+
 
 
 def test_daily_recovery_requires_later_day_close_and_approved_procedure(tmp_path):
