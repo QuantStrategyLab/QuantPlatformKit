@@ -1075,7 +1075,11 @@ class PilotReservationGuard:
                 # Loss-source errors alone must not create a separate observation gap.
                 stops.update(set(reasons) - {_REVIEW, _FACTS} if _EVIDENCE in reasons else reasons)
                 state = self._latch(state, stops, now, trade_date)
-                journal, errors = _marker.strict_gate(state, journal, errors, strict)
+                blockers = blocking(reasons, True) if strict and (reconciliation or resolution) else ()
+                # _advance cannot clear an evidence stop on a retry or with a current loss breach.
+                journal, errors = _marker.strict_gate(
+                    state, journal, errors, strict, blockers,
+                    can_clear_evidence=not reconciliation or (not attempt and not reasons))
                 unknown = self._unknown(state, journal, resolution) if journal else None
                 if unknown:
                     return self._commit_unknown(state, version, journal, unknown, facts, now, resolution,
@@ -1121,8 +1125,10 @@ class PilotReservationGuard:
             raise PilotCapRejected("STATE_CONFLICT", _REVIEW)
 
     def observe_pilot_risk(self, *, facts: PilotRiskFacts, resolution: PilotUnknownResolution | None = None, strict: bool = False) -> PilotRiskDecision:
-        # strict: refuse (release nothing) when the state this CAS would write carries a lock, block or review
-        return self._commit(facts, resolution=resolution, strict=(resolution is not None,) * strict)
+        result = self._commit(facts, resolution=resolution, strict=(resolution is not None,) * strict)
+        if strict and resolution is not None and blocking(result.reasons, True):
+            raise PilotCapRejected(*result.reasons)
+        return result
 
     def hold_pilot_observation(self, *, facts: PilotRiskFacts) -> PilotRiskDecision:  # no proof parameter: never settles
         return self._commit(facts, hold=True)

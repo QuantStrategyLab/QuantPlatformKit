@@ -10,6 +10,8 @@ from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapR
 from quant_platform_kit.common.pilot_reservations import PilotFill, PilotOrderEvidence
 from pilot_reservation_support import ORDER, SELL, guard, prepare, snapshot
 from test_pilot_sell_after_loss_lock import DAILY, MAX, _locked
+from test_pilot_turnover_reservations import report
+from test_pilot_working_settlement_restart import _proof
 
 SELL2 = replace(SELL, quantity=2)
 
@@ -61,6 +63,26 @@ def test_lock_day_sell_that_was_cancelled_is_released(locked, strict):
     locked.session.record_observation(grant, _sold("Cancelled"))
     _settle(locked, item, snapshot(), strict=strict)
     assert not locked.read_state().pending
+
+
+@pytest.mark.parametrize("path", ["reconcile", "resolve"])
+def test_strict_cancel_keeps_reservation_at_projected_daily_loss_limit(tmp_path, path):
+    risk = guard(tmp_path, initialize=True)
+    _, grant = prepare(risk)
+    risk.session.dispatch(grant, ORDER, lambda: report("Submitted"))
+    risk.hold_pilot_observation(facts=snapshot(nav=940))
+    assert set(_lock_reasons(risk)) == {DAILY, MAX}
+    [item] = risk.read_state().pending
+    facts = snapshot(nav=981, pending_costs_usd=D(1))
+    if path == "reconcile":
+        risk.session.record_observation(grant, report("Cancelled"))
+        with pytest.raises(PilotCapRejected, match="PILOT_DAILY_LOSS_LIMIT"):
+            _settle(risk, item, facts, strict=True)
+    else:
+        proof = _proof(risk, item, "Cancelled", 0, 0)
+        with pytest.raises(PilotCapRejected, match="PILOT_DAILY_LOSS_LIMIT"):
+            risk.observe_pilot_risk(facts=facts, resolution=proof, strict=True)
+    assert risk.read_state().pending == (item,)
 
 
 def test_settlement_is_refused_under_an_evidence_stop(locked):
