@@ -1,0 +1,117 @@
+"""A loss lock stops new risk (buys). A plain reducing sell within sellable stays allowed."""
+
+from dataclasses import replace
+from decimal import Decimal as D
+from unittest.mock import Mock
+
+import pytest
+
+from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
+from quant_platform_kit.common.pilot_reservations import PilotFill
+from pilot_reservation_support import ORDER, SELL, guard, port, snapshot
+from test_pilot_turnover_reservations import report
+
+DAILY = "PILOT_DAILY_LOSS_LATCHED"
+MAX = "MAX_LOSS_REACHED"
+
+
+def _locked(tmp_path, kind):
+    risk = guard(tmp_path, initialize=True)
+    # nav 980 breaches only the daily limit; nav 950 also reaches the cumulative limit.
+    reasons = risk.observe_pilot_risk(facts=snapshot(nav=980 if kind == "daily" else 950)).reasons
+    assert reasons == ((DAILY,) if kind == "daily" else (MAX, DAILY))
+    return risk
+
+
+@pytest.fixture(params=["daily", "cumulative"])
+def locked(request, tmp_path):
+    return _locked(tmp_path, request.param)
+
+
+def test_sell_allowed_after_either_loss_lock_end_to_end(locked):
+    delegate = Mock()
+    delegate.submit_order.return_value = report("Submitted")
+    port(locked, delegate, read=lambda order: snapshot()).submit_order(replace(SELL, quantity=1))
+    assert delegate.submit_order.call_count == 1
+
+
+def test_buy_rejected_after_either_loss_lock(locked):
+    delegate = Mock()
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(ORDER, facts=snapshot())
+    with pytest.raises(PilotCapRejected):
+        port(locked, delegate).submit_order(ORDER)
+    delegate.submit_order.assert_not_called()
+    assert not locked.read_state().pending
+
+
+@pytest.mark.parametrize("quantity,sellable", [(3, 2), (2, 1), (1, 0)])
+def test_sell_above_sellable_rejected_including_working_sells(locked, quantity, sellable):
+    # Reported sellable is net of working sells, so 0 or 1 left means working sells consume it.
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(replace(SELL, quantity=quantity), facts=snapshot(sellable=sellable))
+    assert not locked.read_state().pending
+
+
+def test_short_and_flip_rejected_after_lock(locked):
+    base = snapshot(sellable=5)
+    flip = replace(SELL, quantity=3)  # holds 2
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(flip, facts=base)
+    flat = replace(base, exposure=replace(base.exposure, holdings={}))
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(SELL, facts=flat)
+    short = replace(base, exposure=replace(base.exposure, holdings={"QLD": D(-1)}))
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(replace(SELL, quantity=1), facts=short)
+    assert not locked.read_state().pending
+
+
+def test_two_sells_in_a_row_cannot_oversell(locked):
+    assert locked.reserve_order(replace(SELL, quantity=2), facts=snapshot())
+    with pytest.raises(PilotCapRejected):
+        locked.reserve_order(replace(SELL, quantity=1), facts=snapshot())
+    assert len(locked.read_state().pending) == 1
+
+
+def test_sell_rejected_after_evidence_stop_even_when_locked(locked):
+    with pytest.raises(PilotCapRejected) as exc:
+        locked.reserve_order(SELL, facts=snapshot(reconciled=False))
+    assert "PILOT_LOSS_EVIDENCE_STOP" in exc.value.reasons
+    assert not locked.read_state().pending
+
+
+def test_projected_loss_limit_and_other_guards_still_block_a_locked_sell(locked):
+    for order, facts in (
+        (SELL, snapshot(new_costs_usd=D(100))),
+        (replace(SELL, symbol="OTHER"), snapshot()),
+        (replace(SELL, quantity=1, limit_price=1000), snapshot()),
+    ):
+        with pytest.raises(PilotCapRejected):
+            locked.reserve_order(order, facts=facts)
+    assert not locked.read_state().pending
+
+
+def test_unknown_state_honors_max_loss_limit_and_still_records_fills(tmp_path):
+    risk = guard(tmp_path, initialize=True)
+    delegate = Mock()
+    delegate.submit_order.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        port(risk, delegate).submit_order(ORDER)
+    restarted = guard(tmp_path, intent="c")
+    item, = restarted.read_state().pending
+    fill = PilotFill("f", item.order.order_key, D(2), D(100))
+    result = restarted.observe_pilot_risk(facts=snapshot(fills=(fill,), new_costs_usd=D(60)))
+    assert "PILOT_MAX_LOSS_LIMIT" in result.reasons
+    assert result.state.provisional_fills == (fill,) and result.state.pending == (item,)
+    with pytest.raises(PilotCapRejected):
+        restarted.reserve_order(ORDER, facts=snapshot())
+
+
+def test_locked_sell_is_reproved_against_fresh_facts_at_dispatch(locked):
+    item = locked.reserve_order(replace(SELL, quantity=2), facts=snapshot())
+    grant = locked.session.reserve(replace(SELL, quantity=2), new_risk=True)
+    locked.bind_submission(reservation_id=item.reservation_id, grant=grant)
+    with pytest.raises(PilotCapRejected):
+        locked.require_bound(reservation_id=item.reservation_id, grant=grant, facts=snapshot(sellable=1))
+    locked.require_bound(reservation_id=item.reservation_id, grant=grant, facts=snapshot())
