@@ -121,6 +121,36 @@ class LocalObjectStore:
             os.fsync(handle.fileno())
         return True
 
+    @staticmethod
+    def _version_of(path: Path) -> str:
+        info = path.stat()
+        return f"{info.st_ino}:{info.st_mtime_ns}:{info.st_size}"
+
+    def read_text_versioned(self, uri: str) -> tuple[str, str]:
+        path = self._to_local_path(uri)
+        text = path.read_text()
+        return text, self._version_of(path)
+
+    def write_text_if_version(
+        self, uri: str, data: str, version: str, content_type: str = "text/plain",
+    ) -> bool:
+        import fcntl
+        path = self._to_local_path(uri)
+        lock = os.open(path.with_name(path.name + ".cas-lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if self._version_of(path) != version:
+                return False
+            temporary = path.with_name(path.name + ".cas-tmp")
+            with open(temporary, "w") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+            return True
+        finally:
+            os.close(lock)
+
     def write_bytes(self, uri: str, data: bytes, content_type: str = "application/octet-stream") -> str:
         path = self._to_local_path(uri)
         path.parent.mkdir(parents=True, exist_ok=True)
