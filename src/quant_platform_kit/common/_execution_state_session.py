@@ -49,6 +49,7 @@ from ._execution_state_submission_models import (
     _submission_text,
     submission_binding_digest,
 )
+from ._execution_state_writer_identity import DeploymentWriterIdentity, cloud_writer_guard
 from .session_guarded_execution_port import SessionGuardRejected
 
 
@@ -97,6 +98,8 @@ class AccountSubmissionSession:
         _mutex: threading.RLock
         _account_mutex: threading.RLock
         _writer_identity: tuple | None
+        _deployment_identity: DeploymentWriterIdentity | None
+        _process_binding: tuple[int, str] | None
         _failed: bool
         _issued: dict[str, AccountSubmissionGrant]
         _used: set[str]
@@ -122,9 +125,12 @@ class AccountSubmissionSession:
         observed_currency: Any = _UNSET,
         observed_lifecycle_id: Any = _UNSET,
         clock: Callable[[], Any] | None = None,
+        writer_identity: DeploymentWriterIdentity | None = None,
     ):
         if not isinstance(store, ExecutionMarkerStore) or not (store.cloud_prefix_uri or store.local_dir):
             raise AccountSubmissionError("existing durable execution store required")
+        if writer_identity is not None and not isinstance(writer_identity, DeploymentWriterIdentity):
+            raise AccountSubmissionError("invalid deployment writer identity")
         broker, account = _submission_account(broker, account_id)
         resolved_observation = _resolve_observation(
             observation,
@@ -154,6 +160,10 @@ class AccountSubmissionSession:
         object.__setattr__(self, "_mutex", threading.RLock())
         object.__setattr__(self, "_failed", False)
         object.__setattr__(self, "_writer_identity", None)
+        object.__setattr__(self, "_deployment_identity", writer_identity)
+        # A stable identity restores write authority only; its grants stay with the issuing process.
+        object.__setattr__(self, "_process_binding",
+                           None if writer_identity is None else (os.getpid(), _ACCOUNT_WRITER_TOKEN))
         object.__setattr__(self, "observation", resolved_observation)
         object.__setattr__(self, "account_domain", resolved_observation.account_domain)
         object.__setattr__(self, "observed_account_id", resolved_observation.observed_account_id)
@@ -175,53 +185,21 @@ class AccountSubmissionSession:
         """Confirm the existing writer contract without issuing a grant.
 
         Local exclusion ends here. Dispatch must still acquire its own guard.
-        Cloud ownership is permanent, including after a process restart.
+        Cloud ownership is permanent; only an opt-in deployment writer identity
+        lets a same-generation restart regain it.
         """
         with self._mutex, self._account_mutex, self._writer_guard():
             pass
 
     @contextmanager
     def _writer_guard(self):
-        """Exclude OPEN writers through submit, or deny when exclusion is unknown.
-
-        Local journals use the same kernel lock in every cooperating process.
-        ObjectStore has no release/CAS contract: claim permanent process ownership
-        instead. No lease expiry or automatic takeover can authorize a restart.
-        """
+        """Exclude OPEN writers through submit using cloud ownership or a local kernel lock."""
         if self._failed:
             raise AccountSubmissionError("session persistence uncertain")
         if self.store.cloud_prefix_uri:
-            location = self.store._cloud_uri_for_namespace(
-                self.account_root, "account_writer_ownership",
-            )
             # PID distinguishes forked children, which inherit the random token.
-            token = f"{_ACCOUNT_WRITER_TOKEN}:{os.getpid()}"
-            payload = json.dumps({"kind": "WRITER_OWNERSHIP", "token": token})
-            identity = (location, payload)
-
-            def confirm_writer():
-                try:
-                    if objects.read_text(location) != payload:
-                        raise ValueError("different writer")
-                except Exception as exc:
-                    object.__setattr__(self, "_failed", True)
-                    raise AccountSubmissionError("exclusive account writer identity lost or unknown") from exc
-
-            try:
-                objects = self.store._object_store()
-                if self._writer_identity is None:
-                    created = objects.create_text(location, payload, "application/json")
-                    if created is not True and created is not False:
-                        raise ValueError("unknown create result")
-                elif self._writer_identity != identity:
-                    raise ValueError("writer identity changed")
-                confirm_writer()
-            except Exception as exc:
-                object.__setattr__(self, "_failed", True)
-                raise AccountSubmissionError("exclusive account writer not established") from exc
-            object.__setattr__(self, "_writer_identity", identity)
-            yield confirm_writer
-            confirm_writer()
+            with cloud_writer_guard(self, f"{_ACCOUNT_WRITER_TOKEN}:{os.getpid()}") as confirm_writer:
+                yield confirm_writer
             return
         fd = None
         try:
@@ -653,6 +631,8 @@ class AccountSubmissionSession:
         location = self._location(event["sequence"])
         try:
             if self.store.cloud_prefix_uri:
+                if self._deployment_identity is not None:
+                    self.require_writer_authority()
                 created = self.store._object_store().create_text(str(location), encoded, "application/json")
             else:
                 location = cast(Path, location)
@@ -1130,7 +1110,9 @@ class AccountSubmissionSession:
     def _owned_grant(self, grant: AccountSubmissionGrant) -> dict:
         if (not isinstance(grant, AccountSubmissionGrant) or self._issued.get(grant.attempt_id) is not grant
                 or grant.account_root != self.account_root or grant.intent_id != self.intent_id
-                or grant.release_id != self.release_id):
+                or grant.release_id != self.release_id
+                or (self._process_binding is not None
+                    and self._process_binding != (os.getpid(), _ACCOUNT_WRITER_TOKEN))):
             raise AccountSubmissionError("wrong/stale/session grant")
         state = self.read_state()
         attempt = state["attempts"].get(grant.attempt_id)

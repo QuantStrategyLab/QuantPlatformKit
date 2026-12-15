@@ -97,6 +97,25 @@ class ObjectStore(Protocol):
         ...
 
 
+@runtime_checkable
+class VersionedObjectStore(ObjectStore, Protocol):
+    """Optional version-conditional overwrite; never delete-and-recreate.
+
+    A version is an opaque string naming one stored revision of an object
+    (a GCS generation). Uncertain outcomes and backend errors raise.
+    """
+
+    def read_text_versioned(self, uri: str) -> tuple[str, str]:
+        """Return the text and the version that text belongs to."""
+        ...
+
+    def write_text_if_version(
+        self, uri: str, data: str, version: str, content_type: str = "text/plain",
+    ) -> bool:
+        """Overwrite only if ``version`` is still current; False on a lost race."""
+        ...
+
+
 # ──────────────────────────────────────────────────────────────────────
 #  Document Store — 文档型 KV（Firestore / DynamoDB / Cosmos DB）
 # ──────────────────────────────────────────────────────────────────────
