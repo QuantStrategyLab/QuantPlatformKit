@@ -11,7 +11,7 @@ import pytest
 
 from quant_platform_kit.common import _execution_state_session
 from quant_platform_kit.common._execution_state_writer_identity import (
-    ABSENT_VERSION, DeploymentWriterIdentity, hand_over_writer_ownership, writer_handover_digest,
+    DeploymentWriterIdentity, hand_over_writer_ownership, writer_handover_digest,
 )
 from quant_platform_kit.common.execution_state import AccountSubmissionError, AccountSubmissionSession
 from quant_platform_kit.cloud.local_provider import LocalObjectStore
@@ -82,7 +82,7 @@ def approval(objects, current, old=GEN1, new=GEN2, **changes):
     body = {
         "schema_version": "writer-handover.v1", "account_root": current.account_root,
         "old_identity": None if old is None else old.as_dict(), "new_identity": new.as_dict(),
-        "old_version": objects.versions.get(uri, ABSENT_VERSION),
+        "old_version": objects.versions.get(uri, "absent"),
         "reconciled_head_sha256": current.read_state()["head_sha256"],
         "old_principal_stopped": True, "account_reconciled": True,
         "approved_by": "owner", "approval_ref": "approval-1",
@@ -355,24 +355,23 @@ def test_missing_ownership_with_existing_journal_is_not_auto_created():
     assert ownership(objects, first) not in objects.data
 
 
-def test_missing_ownership_recovers_only_through_approved_handover():
+def test_lost_ownership_has_no_automated_recovery():
     objects = VersionedObjects()
-    first = session(objects)
-    first.require_writer_authority()
-    first.reserve(ORDER, new_risk=True)
-    # The attempt is still PREPARED, so even recovery must refuse.
-    del objects.data[ownership(objects, first)]
-    objects.versions.pop(ownership(objects, first))
-    with pytest.raises(AccountSubmissionError, match="unresolved"):
-        hand_over(session(objects, GEN2), objects, first, old=None)
-    clean = VersionedObjects()
-    old = session(clean)
+    old = session(objects)
     old.require_writer_authority()
-    del clean.data[ownership(clean, old)]
-    clean.versions.pop(ownership(clean, old))
-    new = session(clean, GEN2)
-    hand_over(new, clean, old, old=None)
-    new.require_writer_authority()
+    rejected = type("R", (), {"status": "Rejected", "broker_order_id": None,
+                              "filled_quantity": 0.0, "average_fill_price": None})()
+    old.dispatch(old.reserve(ORDER, new_risk=True), ORDER, lambda: rejected)  # terminal, journal exists
+    del objects.data[ownership(objects, old)]
+    objects.versions.pop(ownership(objects, old))
+    for target, change in ((GEN2, {}), (GEN1, {"old_identity": None})):
+        new = session(objects, target)
+        approved = approval(objects, old, **change)
+        with pytest.raises(AccountSubmissionError):
+            hand_over_writer_ownership(new, *approved)
+        with pytest.raises(AccountSubmissionError):
+            new.require_writer_authority()
+    assert ownership(objects, old) not in objects.data
 
 
 def test_handover_record_for_another_target_or_account_is_refused():
@@ -425,3 +424,44 @@ def test_local_object_store_version_conditional_write(tmp_path):
     assert text == "a" and store.write_text_if_version(uri, "b", version)
     assert not store.write_text_if_version(uri, "c", version)
     assert store.read_text(uri) == "b"
+
+
+_BOUND_CHANGES = {
+    "account_reconciled": False, "old_principal_stopped": False, "account_root": "v1/other",
+    "old_identity": GEN2.as_dict(), "new_identity": GEN1.as_dict(), "old_version": "2",
+    "reconciled_head_sha256": "1" * 64, "approved_by": "someone", "approval_ref": "other",
+    "schema_version": "writer-handover.v0",
+}
+
+
+@pytest.mark.parametrize("field", sorted(_BOUND_CHANGES))
+def test_every_approval_field_is_covered_by_the_pinned_digest(field):
+    objects = VersionedObjects()
+    old = session(objects)
+    old.require_writer_authority()
+    text, digest = approval(objects, old)
+    body = json.loads(text)
+    assert set(_BOUND_CHANGES) == set(body)
+    body[field] = _BOUND_CHANGES[field]
+    assert writer_handover_digest(json.dumps(body)) != digest  # the field is inside the digest
+    with pytest.raises(AccountSubmissionError, match="not verifiable"):
+        hand_over_writer_ownership(session(objects, GEN2), json.dumps(body), digest)
+    assert "g1" in objects.data[ownership(objects, old)]
+
+
+def test_failed_handover_leaves_session_unable_to_submit():
+    objects = VersionedObjects()
+    old = session(objects)
+    old.require_writer_authority()
+    new = session(objects, GEN2, intent="d")
+    approved = approval(objects, old)
+    objects.fail_write = True
+    with pytest.raises(AccountSubmissionError):
+        hand_over_writer_ownership(new, *approved)
+    objects.fail_write = False
+    calls = []
+    for action in (new.require_writer_authority, lambda: new.reserve(ORDER, new_risk=True),
+                   lambda: new.dispatch(None, ORDER, lambda: calls.append(True))):
+        with pytest.raises(AccountSubmissionError):
+            action()
+    assert calls == []

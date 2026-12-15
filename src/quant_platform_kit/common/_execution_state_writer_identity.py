@@ -75,7 +75,6 @@ class DeploymentWriterIdentity:
                 "service_name": self.service_name, "generation": self.generation}
 
 
-ABSENT_VERSION = "absent"
 _APPROVAL_SCHEMA = "writer-handover.v1"
 _APPROVAL_FIELDS = {
     "schema_version", "account_root", "old_identity", "new_identity", "old_version",
@@ -95,10 +94,10 @@ class WriterHandoverApproval:
     """Owner-approved generation change, verified against a pinned digest.
 
     It binds the physical account (``account_root``), the full old and target
-    identities, the old ownership version (``ABSENT_VERSION`` when the object
-    is missing) and the journal head the Owner reconciled against.
-    ``old_identity`` is None only for legacy process-token ownership or an
-    absent object.
+    identities, the old ownership version and the journal head the Owner
+    reconciled against. ``old_identity`` is None only for legacy process-token
+    ownership. There is no automated recovery for a lost ownership object:
+    the session fails closed (manual break-glass, see the PR notes).
     """
 
     account_root: str
@@ -112,22 +111,35 @@ def _identity_or_none(value: object) -> DeploymentWriterIdentity | None:
     return None if value is None else DeploymentWriterIdentity.from_config(value)  # type: ignore[arg-type]
 
 
+def _check_pinned(approval_json: str, pinned_digest: str) -> None:
+    if (not isinstance(pinned_digest, str) or not _HEX64.fullmatch(pinned_digest)
+            or not hmac.compare_digest(writer_handover_digest(approval_json), pinned_digest)):
+        raise ValueError("approval digest is not the pinned digest")
+
+
+def _check_approval_fields(data: Any) -> None:
+    if not isinstance(data, dict) or set(data) != _APPROVAL_FIELDS or data["schema_version"] != _APPROVAL_SCHEMA:
+        raise ValueError("approval fields")
+    for key in ("account_root", "old_version", "approved_by", "approval_ref"):
+        if not isinstance(data[key], str) or not data[key].strip():
+            raise ValueError(key)
+
+
+def _check_attestations(data: Mapping[str, Any]) -> None:
+    if data["old_principal_stopped"] is not True or data["account_reconciled"] is not True:
+        raise ValueError("stopped/reconciled attestation")
+    head = data["reconciled_head_sha256"]
+    if not isinstance(head, str) or not _HEX64.fullmatch(head):
+        raise ValueError("reconciled head")
+
+
 def verify_handover_approval(approval_json: str, pinned_digest: str) -> WriterHandoverApproval:
     """Accept only an approval whose digest equals the pinned one; refuse anything unverifiable."""
     try:
-        if (not isinstance(pinned_digest, str) or not _HEX64.fullmatch(pinned_digest)
-                or not hmac.compare_digest(writer_handover_digest(approval_json), pinned_digest)):
-            raise ValueError("approval digest is not the pinned digest")
+        _check_pinned(approval_json, pinned_digest)
         data = strict_json_loads(approval_json)
-        if not isinstance(data, dict) or set(data) != _APPROVAL_FIELDS or data["schema_version"] != _APPROVAL_SCHEMA:
-            raise ValueError("approval fields")
-        for key in ("account_root", "old_version", "approved_by", "approval_ref"):
-            if not isinstance(data[key], str) or not data[key].strip():
-                raise ValueError(key)
-        if data["old_principal_stopped"] is not True or data["account_reconciled"] is not True:
-            raise ValueError("stopped/reconciled attestation")
-        if not isinstance(data["reconciled_head_sha256"], str) or not _HEX64.fullmatch(data["reconciled_head_sha256"]):
-            raise ValueError("reconciled head")
+        _check_approval_fields(data)
+        _check_attestations(data)
         return WriterHandoverApproval(
             data["account_root"], _identity_or_none(data["old_identity"]),
             DeploymentWriterIdentity.from_config(data["new_identity"]),
@@ -221,8 +233,6 @@ def _check_approval(session: AccountSubmissionSession, approval: WriterHandoverA
     if old == new or (old is not None and (old.account_namespace, old.service_name)
                       != (new.account_namespace, new.service_name)):
         raise AccountSubmissionError("handover must change only the deployment generation")
-    if approval.old_version == ABSENT_VERSION and old is not None:
-        raise AccountSubmissionError("absent ownership has no old identity")
 
 
 def _versioned_store(session: AccountSubmissionSession, approval: WriterHandoverApproval) -> Any:
@@ -252,12 +262,8 @@ def _versioned_store(session: AccountSubmissionSession, approval: WriterHandover
 
 def _swap_ownership(session: AccountSubmissionSession, objects: Any, location: str,
                     approval: WriterHandoverApproval, payload: str) -> bool:
-    """Version-conditional overwrite, or create-only when the object is absent."""
+    """Version-conditional overwrite of an existing ownership object; never create."""
     try:
-        if approval.old_version == ABSENT_VERSION:
-            if objects.exists(location):
-                raise AccountSubmissionError("handover refused: stale ownership version or identity")
-            return objects.create_text(location, payload, "application/json") is True
         text, version = objects.read_text_versioned(location)
         if version != approval.old_version or not _holds(text, approval.old_identity):
             raise AccountSubmissionError("handover refused: stale ownership version or identity")
