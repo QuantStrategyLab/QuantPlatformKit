@@ -126,16 +126,16 @@ def claim_initialization(store: PilotCapStateStore, *, main_exists: bool) -> Non
         raise PilotCapRejected("STATE_CONFLICT")
 
 
-def settlement_blocked(state: Any, resolving: bool) -> bool:
-    """For a strict settlement (opt-in, used by the IB settlement choke point): a state that carries a loss lock, a marker, a block or a real review must not settle or release.
+def settlement_blocked(state: Any, resolving: bool, can_clear_evidence: bool) -> bool:
+    """For a strict settlement (opt-in, used by the IB settlement choke point): a state that carries a marker, a block or a real review must not settle or release.
+    A daily or cumulative LOSS lock alone does not block it: settling an order that was already submitted adds no risk.
 
     Checked on the state the settlement CAS would write (without this operation's own marker), on every
-    retry. A review raised only by an UNKNOWN attempt (resolving) or a loss-evidence stop, with no
-    observation gap, is cleared by the settlement itself and does not block it.
+    retry. A review without an observation gap only permits settlement when the proof clears it.
     """
-    proving = (resolving or state.loss_evidence_stopped_at is not None) and state.last_gap_at is None
-    return bool(state.max_loss_latched_at or state.daily_latched_at or is_blocked(state)
-                or (state.review_required and not proving))
+    clearing = can_clear_evidence and state.loss_evidence_stopped_at is not None
+    proving = (resolving or clearing) and state.last_gap_at is None
+    return bool(is_blocked(state) or (state.review_required and not proving))
 
 
 def hold_watermark(state: Any, facts: Any) -> Any:
@@ -145,9 +145,10 @@ def hold_watermark(state: Any, facts: Any) -> Any:
     return replace(state, watermark=facts.exposure.observed_at)
 
 
-def strict_gate(state: Any, journal: Any, errors: tuple, strict: tuple) -> tuple:
-    """A strict settlement on a blocked, already-latched state loses its journal: nothing settles or releases."""
-    if strict and settlement_blocked(state, strict[0]):
+def strict_gate(state: Any, journal: Any, errors: tuple, strict: tuple, blockers: tuple,
+                *, can_clear_evidence: bool) -> tuple:
+    """Check both current loss reasons and persisted stops before either settlement path can release."""
+    if strict and (blockers or settlement_blocked(state, strict[0], can_clear_evidence)):
         return None, (*errors, "PILOT_SETTLEMENT_BLOCKED")
     return journal, errors
 

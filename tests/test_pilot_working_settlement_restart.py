@@ -177,7 +177,19 @@ def test_hold_observation_has_no_way_to_carry_a_proof_and_never_settles(tmp_path
     assert restarted.read_state().pending and _journal(restarted, item)["certainty"] == "KNOWN_PENDING"
 
 
-@pytest.mark.parametrize("lock", ["loss", "gap"])
+def test_strict_settlement_of_an_existing_attempt_proceeds_under_a_loss_lock_but_stays_locked(tmp_path):
+    # A loss lock stops new risk only; settling an already submitted order adds none.
+    config, item, _ = _working(tmp_path)
+    restarted = _restart(tmp_path, config)
+    other = guard(tmp_path, intent="d", config=config)
+    other.hold_pilot_observation(facts=snapshot(nav=940, pnl=-60))
+    restarted.observe_pilot_risk(
+        facts=snapshot(nav=940, pnl=-60), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
+    state = restarted.read_state()
+    assert not state.pending and state.daily_latched_at and state.max_loss_latched_at
+
+
+@pytest.mark.parametrize("lock", ["gap"])
 def test_strict_settlement_refuses_a_state_that_gained_a_lock_after_the_caller_checked(tmp_path, lock):
     config, item, _ = _working(tmp_path)
     restarted = _restart(tmp_path, config)
@@ -188,21 +200,10 @@ def test_strict_settlement_refuses_a_state_that_gained_a_lock_after_the_caller_c
         other.hold_pilot_observation(facts=snapshot(nav=940, pnl=-60))
     else:
         other.record_observation_gap()
-    result = restarted.observe_pilot_risk(
-        facts=snapshot(), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
-    assert result.reasons and restarted.read_state().pending == pending
-    assert _journal(restarted, item)["certainty"] == "KNOWN_PENDING"
-
-
-def test_strict_settlement_refuses_a_loss_latched_by_its_own_observation(tmp_path):
-    config, item, _ = _working(tmp_path)
-    restarted = _restart(tmp_path, config)
-    pending = restarted.read_state().pending
-    result = restarted.observe_pilot_risk(
-        facts=snapshot(nav=940, pnl=-60), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
-    assert result.reasons and restarted.read_state().pending == pending
-    state = restarted.read_state()
-    assert state.daily_latched_at and state.max_loss_latched_at
+    with pytest.raises(PilotCapRejected, match="PILOT_SETTLEMENT_BLOCKED"):
+        restarted.observe_pilot_risk(
+            facts=snapshot(), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
+    assert restarted.read_state().pending == pending
     assert _journal(restarted, item)["certainty"] == "KNOWN_PENDING"
 
 
@@ -228,9 +229,10 @@ def test_a_journal_only_stop_blocks_a_strict_settlement(tmp_path, stop):
     else:
         with pytest.raises(PilotCapRejected):
             other.hold_pilot_observation(facts=snapshot(nav=940, pnl=-60))
-    result = restarted.observe_pilot_risk(
-        facts=snapshot(), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
-    assert result.reasons and restarted.read_state().pending == pending
+    with pytest.raises(PilotCapRejected, match="PILOT_SETTLEMENT_BLOCKED"):
+        restarted.observe_pilot_risk(
+            facts=snapshot(), resolution=_proof(restarted, item, "Cancelled", 0, 0), strict=True)
+    assert restarted.read_state().pending == pending
     assert _journal(restarted, item)["certainty"] == "KNOWN_PENDING"
 
 

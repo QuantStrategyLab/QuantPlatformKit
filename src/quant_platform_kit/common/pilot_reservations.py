@@ -30,7 +30,7 @@ from ._pilot_reservation_types import (
     PilotFill, PilotOrderEvidence, PilotOrderReservation, PilotRecovery, PilotRiskFacts, PilotUnknownResolution,
 )
 from ._pilot_loss_basis import _EVIDENCE, _FACTS, _LossBasis
-from ._pilot_loss_lock import _DAILY, _REVIEW, _reasons, blocking, reducing_sell
+from ._pilot_loss_lock import _DAILY, _REVIEW, _reasons, _unknown, blocking, reducing_sell, settlement_gate
 from .execution_state import AccountSubmissionError, AccountSubmissionGrant, AccountSubmissionSession
 from .models import OrderIntent
 from ._pilot_cap_shared import (
@@ -298,7 +298,7 @@ class PilotReservationGuard:
         except Exception as exc:
             raise PilotCapRejected("STATE_UNAVAILABLE", _REVIEW) from exc
         state = self._journal_stops(state, journal)
-        if self._unknown(state, journal):
+        if _unknown(state, journal):
             return replace(state, review_required=True)
         return state
 
@@ -594,15 +594,6 @@ class PilotReservationGuard:
                 amounts[item.order.order_key] = price * exact_decimal(attempt["filled_quantity"], "filled_quantity")
         return amounts
 
-    @staticmethod
-    def _unknown(state, journal, resolution=None):
-        held = {f.order_key for f in state.provisional_fills}
-        proof = getattr(resolution, "attempt_id", None)
-        attempts = journal["attempts"]
-        return {item.attempt_id: item for item in state.pending if (attempt := attempts.get(item.attempt_id)) and (
-            attempt["certainty"] == "UNKNOWN" or "pilot_resolution" in attempt or (
-                attempt["certainty"] == "KNOWN_PENDING" and (item.attempt_id == proof or item.order.order_key in held)))}
-
     def _observe_unknown(self, state, unknown, item, facts, now, reasons):
         """Keep new UNKNOWN executions provisional until their own terminal agrees."""
         observed = facts.loss.observed_at
@@ -682,7 +673,7 @@ class PilotReservationGuard:
                                       review_required=state.last_gap_at is not None, init_incomplete=False)
                 _check(self._save(settled, version), "STATE_CONFLICT")
                 state = settled
-            if self._unknown(state, journal):
+            if _unknown(state, journal):
                 state = replace(state, review_required=True)
             if terminal:
                 _check(self.read_state() == state, _UNCERTAIN)
@@ -1047,6 +1038,27 @@ class PilotReservationGuard:
             return self._stop(state, now)
         return state
 
+    def _save_result(self, before, state, version, reasons, stops, now, trade_date, losses, basis, recovery):
+        clearing = before.loss_evidence_stopped_at is not None and state.loss_evidence_stopped_at is None
+        if state.last_gap_at is not None:
+            stops.add(_REVIEW)
+        if clearing:
+            stops.add(_EVIDENCE)
+        try:
+            saved = self._save(state, version, confirm=clearing)
+        except PilotCapRejected as exc:
+            self._missed(stops, now, trade_date, losses, basis)
+            raise PilotCapRejected(*exc.reasons, _REVIEW) from exc
+        if saved:
+            self._unsaved.clear()
+            # A fallback journal stop need not conflict with the cap CAS.
+            state = self.read_state() if recovery and not clearing else state
+            return PilotRiskDecision(_reasons(state, *reasons), state)
+        if recovery or clearing:
+            self._missed(stops, now, trade_date, losses, basis)
+            raise PilotCapRejected("STATE_CONFLICT", _REVIEW)
+        return None
+
     def _commit(self, facts, *, order=None, reconciliation=None, recovery=None, bound=None, resolution=None, hold=False, strict=()) -> PilotRiskDecision:
         if not isinstance(facts, PilotRiskFacts) or type(getattr(facts.exposure, "trade_date", None)) is not date:
             self.record_observation_gap()
@@ -1075,23 +1087,20 @@ class PilotReservationGuard:
                 # Loss-source errors alone must not create a separate observation gap.
                 stops.update(set(reasons) - {_REVIEW, _FACTS} if _EVIDENCE in reasons else reasons)
                 state = self._latch(state, stops, now, trade_date)
-                journal, errors = _marker.strict_gate(state, journal, errors, strict)
-                unknown = self._unknown(state, journal, resolution) if journal else None
+                unknown, errors = settlement_gate(
+                    state, journal, errors, strict, reasons, reconciliation, resolution, attempt)
                 if unknown:
                     return self._commit_unknown(state, version, journal, unknown, facts, now, resolution,
                                                 reasons, stops, losses, basis)
                 loss_reason_count = len(reasons)
-                review_version = state.review_version
-                clearing = False
+                before = state
                 try:
                     if errors:
                         reasons.extend(errors)
                     else:
-                        had_evidence_stop = state.loss_evidence_stopped_at is not None
                         state = self._advance(state, facts, now, loss, order, reconciliation, recovery, prepared,
                                               reasons, journal, retry=attempt > 0,
-                                              bound_attempt=bound.attempt_id if bound else None)
-                        clearing = had_evidence_stop and state.loss_evidence_stopped_at is None
+                                              bound_attempt=getattr(bound, "attempt_id", None))
                 except PilotCapRejected as exc:
                     reasons.extend(exc.reasons)
                     if self._unwritable(exc, state, stored, marker):
@@ -1100,29 +1109,18 @@ class PilotReservationGuard:
                     reasons.append(getattr(exc, "code", _FACTS))
                     state = self._stop(state, now)
                 reasons.extend(self._denied_on_retry(attempt, order, bound))
-                state = self._stop_on_review(state, review_version, reasons[loss_reason_count:], now)
-                if state.last_gap_at is not None:
-                    stops.add(_REVIEW)
-                if clearing:
-                    stops.add(_EVIDENCE)
-                try:
-                    saved = self._save(state, version, confirm=clearing)
-                except PilotCapRejected as exc:
-                    self._missed(stops, now, trade_date, losses, basis)
-                    raise PilotCapRejected(*exc.reasons, _REVIEW) from exc
-                if saved:
-                    self._unsaved.clear()
-                    # A fallback journal stop need not conflict with the cap CAS.
-                    state = self.read_state() if recovery and not clearing else state
-                    return PilotRiskDecision(_reasons(state, *reasons), state)
-                if recovery or clearing:
-                    break
+                state = self._stop_on_review(state, before.review_version, reasons[loss_reason_count:], now)
+                result = self._save_result(before, state, version, reasons, stops, now, trade_date, losses, basis, recovery)
+                if result is not None:
+                    return result
             self._missed(stops, now, trade_date, losses, basis)
             raise PilotCapRejected("STATE_CONFLICT", _REVIEW)
 
     def observe_pilot_risk(self, *, facts: PilotRiskFacts, resolution: PilotUnknownResolution | None = None, strict: bool = False) -> PilotRiskDecision:
-        # strict: refuse (release nothing) when the state this CAS would write carries a lock, block or review
-        return self._commit(facts, resolution=resolution, strict=(resolution is not None,) * strict)
+        result = self._commit(facts, resolution=resolution, strict=(resolution is not None,) * strict)
+        if strict and resolution is not None and blocking(result.reasons, True):
+            raise PilotCapRejected(*result.reasons)
+        return result
 
     def hold_pilot_observation(self, *, facts: PilotRiskFacts) -> PilotRiskDecision:  # no proof parameter: never settles
         return self._commit(facts, hold=True)
@@ -1221,5 +1219,6 @@ class PilotReservationGuard:
         self, *, reservation_id: str, outcome: PilotOrderEvidence, facts: PilotRiskFacts, strict: bool = False,
     ) -> None:
         result = self._commit(facts, reconciliation=(reservation_id, outcome), strict=(False,) * strict)
-        if result.reasons:
+        # A loss lock alone never refuses the settlement of an existing submission; every other reason does.
+        if blocking(result.reasons, True):
             raise PilotCapRejected(*result.reasons)
