@@ -180,6 +180,29 @@ class GcpObjectStore:
         except (Conflict, PreconditionFailed):
             return False
 
+    def read_text_versioned(self, uri: str) -> tuple[str, str]:
+        bucket, blob_name = self._parse_uri(uri)
+        blob = self.client.bucket(bucket).get_blob(blob_name)
+        if blob is None or not isinstance(blob.generation, int) or blob.generation <= 0:
+            raise FileNotFoundError(uri)
+        # The generation guard makes the text and its version one pair.
+        return blob.download_as_text(if_generation_match=blob.generation), str(blob.generation)
+
+    def write_text_if_version(
+        self, uri: str, data: str, version: str, content_type: str = "text/plain",
+    ) -> bool:
+        from google.api_core.exceptions import PreconditionFailed
+        if not str(version).isdigit() or int(version) <= 0:
+            raise ValueError("object version must be a positive generation")
+        bucket, blob = self._parse_uri(uri)
+        try:
+            self.client.bucket(bucket).blob(blob).upload_from_string(
+                data, content_type=content_type, if_generation_match=int(version)
+            )
+            return True
+        except PreconditionFailed:
+            return False
+
     def write_bytes(self, uri: str, data: bytes, content_type: str = "application/octet-stream") -> str:
         bucket, blob = self._parse_uri(uri)
         self.client.bucket(bucket).blob(blob).upload_from_string(data, content_type=content_type)
