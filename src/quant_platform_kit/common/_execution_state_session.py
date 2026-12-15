@@ -193,12 +193,7 @@ class AccountSubmissionSession:
 
     @contextmanager
     def _writer_guard(self):
-        """Exclude OPEN writers through submit, or deny when exclusion is unknown.
-
-        Local journals use the same kernel lock in every cooperating process.
-        ObjectStore has no release/CAS contract: claim permanent process ownership
-        instead. No lease expiry or automatic takeover can authorize a restart.
-        """
+        """Exclude OPEN writers through submit using cloud ownership or a local kernel lock."""
         if self._failed:
             raise AccountSubmissionError("session persistence uncertain")
         if self.store.cloud_prefix_uri:
@@ -636,6 +631,8 @@ class AccountSubmissionSession:
         location = self._location(event["sequence"])
         try:
             if self.store.cloud_prefix_uri:
+                if self._deployment_identity is not None:
+                    self.require_writer_authority()
                 created = self.store._object_store().create_text(str(location), encoded, "application/json")
             else:
                 location = cast(Path, location)

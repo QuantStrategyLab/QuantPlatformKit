@@ -173,37 +173,39 @@ def _holds(text: str, identity: DeploymentWriterIdentity | None) -> bool:
 
 @contextmanager
 def cloud_writer_guard(session: AccountSubmissionSession, process_token: str) -> Iterator[Callable[[], None]]:
-    """Establish and keep confirming cloud writer ownership; fail closed on doubt."""
+    """Confirm cloud ownership and bind a deployment session to its first verified version."""
     identity = session._deployment_identity
     location = session.store._cloud_uri_for_namespace(session.account_root, "account_writer_ownership")
     payload = process_payload(process_token) if identity is None else deployment_payload(identity)
-    known = (location, payload)
 
     def confirm_writer():
         try:
-            text = objects.read_text(location)
-            if (text != payload) if identity is None else not _holds(text, identity):
+            known = (location, payload)
+            if identity is not None:
+                text, version = objects.read_text_versioned(location)
+                if not isinstance(version, str) or not version or not _holds(text, identity):
+                    raise ValueError("different deployment writer or missing version")
+                known = (location, payload, version)
+            if session._writer_identity is not None and session._writer_identity != known:
+                raise ValueError("writer identity or version changed")
+            if identity is None and objects.read_text(location) != payload:
                 raise ValueError("different writer")
+            if session._writer_identity is None:
+                object.__setattr__(session, "_writer_identity", known)
         except Exception as exc:
             object.__setattr__(session, "_failed", True)
             raise AccountSubmissionError("exclusive account writer identity lost or unknown") from exc
 
     try:
-        objects = session.store._object_store()
-        if session._writer_identity is None:
-            # A stable identity never creates ownership at runtime: a missing
-            # object fails the read-back below. Only the legacy process path creates.
-            if identity is None:
-                created = objects.create_text(location, payload, "application/json")
-                if created is not True and created is not False:
-                    raise ValueError("unknown create result")
-        elif session._writer_identity != known:
-            raise ValueError("writer identity changed")
+        objects: Any = session.store._object_store()
+        if identity is None and session._writer_identity is None:
+            created = objects.create_text(location, payload, "application/json")
+            if created is not True and created is not False:
+                raise ValueError("unknown create result")
         confirm_writer()
     except Exception as exc:
         object.__setattr__(session, "_failed", True)
         raise AccountSubmissionError("exclusive account writer not established") from exc
-    object.__setattr__(session, "_writer_identity", known)
     yield confirm_writer
     confirm_writer()
 
