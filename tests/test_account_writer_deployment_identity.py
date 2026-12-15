@@ -1,4 +1,6 @@
 """Stable deployment writer identity: restart recovery, handover and fail-closed paths."""
+import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -9,14 +11,24 @@ import pytest
 
 from quant_platform_kit.common import _execution_state_session
 from quant_platform_kit.common._execution_state_writer_identity import (
-    DeploymentWriterIdentity, WriterHandoverRecord, hand_over_writer_ownership,
+    ABSENT_VERSION, DeploymentWriterIdentity, hand_over_writer_ownership, writer_handover_digest,
 )
 from quant_platform_kit.common.execution_state import AccountSubmissionError, AccountSubmissionSession
 from quant_platform_kit.cloud.local_provider import LocalObjectStore
 from test_account_submission_writer_authority import timeout_evidence, cloud_session as process_session
-from test_cross_process_dispatch import _FileObjects, _FileStore
+from test_cross_process_dispatch import _FileObjects, _FileStore as _BaseFileStore
 from test_execution_state import _JournalObjects, _JournalStore
 from pilot_reservation_support import ORDER, guard, port, snapshot
+
+class _Objects(_FileObjects):
+    def exists(self, uri):
+        return self.path(uri).exists()
+
+
+class _FileStore(_BaseFileStore):
+    def _object_store(self):
+        return _Objects(self.local_dir)
+
 
 GEN1 = DeploymentWriterIdentity("acct-ns", "pilot-writer", "g1")
 GEN2 = replace(GEN1, generation="g2")
@@ -35,6 +47,9 @@ class VersionedObjects(_JournalObjects):
         if created:
             self.versions[uri] = "1"
         return created
+
+    def exists(self, uri):
+        return uri in self.data
 
     def read_text_versioned(self, uri):
         return self.data[uri], self.versions[uri]
@@ -61,10 +76,23 @@ def ownership(objects, current):
     return uri
 
 
-def record(objects, current, old=GEN1, **changes):
+def approval(objects, current, old=GEN1, new=GEN2, **changes):
+    """Owner approval document bound to account, identities, ownership version and journal head."""
     uri = ownership(objects, current)
-    base = WriterHandoverRecord(objects.versions[uri], old, "owner", "approval-1", True, True)
-    return replace(base, **changes)
+    body = {
+        "schema_version": "writer-handover.v1", "account_root": current.account_root,
+        "old_identity": None if old is None else old.as_dict(), "new_identity": new.as_dict(),
+        "old_version": objects.versions.get(uri, ABSENT_VERSION),
+        "reconciled_head_sha256": current.read_state()["head_sha256"],
+        "old_principal_stopped": True, "account_reconciled": True,
+        "approved_by": "owner", "approval_ref": "approval-1",
+    } | changes
+    text = json.dumps(body)
+    return text, writer_handover_digest(text)
+
+
+def hand_over(target, objects, current, old=GEN1, new=GEN2, **changes):
+    hand_over_writer_ownership(target, *approval(objects, current, old, new, **changes))
 
 
 def test_identity_is_validated_and_immutable():
@@ -85,6 +113,7 @@ def test_identity_is_validated_and_immutable():
 def test_same_generation_restart_recovers_authority_and_never_old_grant(monkeypatch):
     objects = VersionedObjects()
     first = session(objects)
+    first.require_writer_authority()
     grant = first.reserve(ORDER, new_risk=True)
     monkeypatch.setattr(_execution_state_session, "_ACCOUNT_WRITER_TOKEN", "new-process")
     monkeypatch.setattr(_execution_state_session.os, "getpid", lambda: 4242)
@@ -116,11 +145,12 @@ def test_real_process_replacement_regains_authority_and_cannot_use_old_grant(tmp
         account_id="DU00000001", owner_id="o", profile="p", intent_id="1" * 64, release_id="2" * 64,
         writer_identity=GEN1)
     order = type("O", (), {"account_id": "DU00000001", "symbol": "TQQQ", "side": "buy", "quantity": 1})()
+    first.require_writer_authority()
     grant = first.reserve(order, new_risk=True)
     child = '''
 import os, sys
 sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[1] + "/src"); sys.path.insert(0, sys.argv[1] + "/tests")
-from test_cross_process_dispatch import _FileStore
+from test_account_writer_deployment_identity import _FileStore
 from quant_platform_kit.common.execution_state import AccountSubmissionSession
 from quant_platform_kit.common._execution_state_writer_identity import DeploymentWriterIdentity
 s = AccountSubmissionSession(_FileStore(local_dir=sys.argv[2], cloud_prefix_uri="gs://synthetic-bucket/test"),
@@ -204,26 +234,26 @@ def test_handover_moves_generation_and_locks_out_old_generation():
     old = session(objects)
     old.require_writer_authority()
     new = session(objects, GEN2, intent="d")
-    hand_over_writer_ownership(new, record(objects, old))
+    hand_over(new, objects, old)
     new.require_writer_authority()
     with pytest.raises(AccountSubmissionError):
         old.require_writer_authority()
-    assert "approval-1" in objects.data[ownership(objects, new)]
+    assert "approval_digest" in objects.data[ownership(objects, new)]
 
 
 def test_handover_with_stale_version_is_refused():
     objects = VersionedObjects()
     old = session(objects)
     old.require_writer_authority()
-    stale = record(objects, old, old_version="0")
+    stale = approval(objects, old, old_version="0")
     new = session(objects, GEN2)
     with pytest.raises(AccountSubmissionError, match="stale"):
-        hand_over_writer_ownership(new, stale)
-    approved = record(objects, old)
-    hand_over_writer_ownership(new, approved)
+        hand_over_writer_ownership(new, *stale)
+    approved = approval(objects, old)
+    hand_over_writer_ownership(new, *approved)
     again = session(objects, replace(GEN2, generation="g3"))
     with pytest.raises(AccountSubmissionError):
-        hand_over_writer_ownership(again, approved)
+        hand_over_writer_ownership(again, *approved)
     with pytest.raises(AccountSubmissionError):
         old.require_writer_authority()
 
@@ -232,29 +262,30 @@ def test_handover_cas_conflict_and_uncertain_write_fail_closed():
     objects = VersionedObjects()
     old = session(objects)
     old.require_writer_authority()
-    approved = record(objects, old)
+    approved = approval(objects, old)
     objects.versions[ownership(objects, old)] = "9"
     new = session(objects, GEN2)
     with pytest.raises(AccountSubmissionError):
-        hand_over_writer_ownership(new, approved)
+        hand_over_writer_ownership(new, *approved)
     objects.versions[ownership(objects, old)] = "1"
     objects.fail_write = True
     with pytest.raises(AccountSubmissionError, match="outcome unknown"):
-        hand_over_writer_ownership(new, approved)
+        hand_over_writer_ownership(new, *approved)
     with pytest.raises(AccountSubmissionError, match="uncertain"):
         new.require_writer_authority()
 
 
 @pytest.mark.parametrize("change", [
     {"old_principal_stopped": False}, {"account_reconciled": False}, {"approved_by": ""},
-    {"approval_ref": " "}, {"old_identity": GEN2}, {"old_version": ""},
+    {"approval_ref": " "}, {"old_identity": GEN2.as_dict()}, {"old_version": ""},
+    {"reconciled_head_sha256": "1" * 64}, {"extra": 1},
 ])
 def test_handover_preconditions_are_required(change):
     objects = VersionedObjects()
     old = session(objects)
     old.require_writer_authority()
     with pytest.raises(AccountSubmissionError):
-        hand_over_writer_ownership(session(objects, GEN2), record(objects, old, **change))
+        hand_over(session(objects, GEN2), objects, old, **change)
     assert "g1" in objects.data[ownership(objects, old)]
 
 
@@ -264,13 +295,15 @@ def test_handover_refused_with_unresolved_submission_and_no_cas_support():
     old.require_writer_authority()
     old.reserve(ORDER, new_risk=True)
     with pytest.raises(AccountSubmissionError, match="unresolved"):
-        hand_over_writer_ownership(session(objects, GEN2), record(objects, old))
+        hand_over(session(objects, GEN2), objects, old)
     plain = _JournalObjects()
+    plain.exists = lambda uri: uri in plain.data
     base = session(plain)
     base.require_writer_authority()
+    text = json.dumps(json.loads(approval(objects, old)[0]) | {
+        "account_root": base.account_root, "reconciled_head_sha256": "0" * 64})
     with pytest.raises(AccountSubmissionError, match="version-conditional"):
-        hand_over_writer_ownership(session(plain, GEN2), WriterHandoverRecord(
-            "1", GEN1, "owner", "approval-1", True, True))
+        hand_over_writer_ownership(session(plain, GEN2), text, writer_handover_digest(text))
 
 
 def test_handover_from_legacy_process_ownership():
@@ -278,10 +311,110 @@ def test_handover_from_legacy_process_ownership():
     legacy = session(objects, identity=None)
     legacy.require_writer_authority()
     new = session(objects, GEN1)
-    hand_over_writer_ownership(new, record(objects, legacy, old=None))
+    hand_over(new, objects, legacy, old=None, new=GEN1)
     new.require_writer_authority()
     with pytest.raises(AccountSubmissionError):
         legacy.require_writer_authority()
+
+
+# --- review round 1 reproductions ---------------------------------------
+
+def test_grant_is_bound_to_issuing_process_across_fork():
+    objects = VersionedObjects()
+    current = session(objects)
+    current.require_writer_authority()
+    grant = current.reserve(ORDER, new_risk=True)
+    read_end, write_end = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # child: inherited session and grant must be unusable
+        code = 1
+        try:
+            calls = []
+            try:
+                current.dispatch(grant, ORDER, lambda: calls.append(True))
+            except AccountSubmissionError:
+                code = 0 if not calls else 2
+            os.write(write_end, str(code).encode())
+        finally:
+            os._exit(code)
+    os.close(write_end)
+    os.waitpid(pid, 0)
+    assert os.read(read_end, 4) == b"0"
+    assert current.read_state()["attempts"][grant.attempt_id]["certainty"] == "PREPARED"
+
+
+def test_missing_ownership_with_existing_journal_is_not_auto_created():
+    objects = VersionedObjects()
+    first = session(objects)
+    first.require_writer_authority()
+    first.reserve(ORDER, new_risk=True)
+    del objects.data[ownership(objects, first)]
+    second = session(objects, GEN2, intent="d")
+    with pytest.raises(AccountSubmissionError, match="not established"):
+        second.require_writer_authority()
+    assert ownership(objects, first) not in objects.data
+
+
+def test_missing_ownership_recovers_only_through_approved_handover():
+    objects = VersionedObjects()
+    first = session(objects)
+    first.require_writer_authority()
+    first.reserve(ORDER, new_risk=True)
+    # The attempt is still PREPARED, so even recovery must refuse.
+    del objects.data[ownership(objects, first)]
+    objects.versions.pop(ownership(objects, first))
+    with pytest.raises(AccountSubmissionError, match="unresolved"):
+        hand_over(session(objects, GEN2), objects, first, old=None)
+    clean = VersionedObjects()
+    old = session(clean)
+    old.require_writer_authority()
+    del clean.data[ownership(clean, old)]
+    clean.versions.pop(ownership(clean, old))
+    new = session(clean, GEN2)
+    hand_over(new, clean, old, old=None)
+    new.require_writer_authority()
+
+
+def test_handover_record_for_another_target_or_account_is_refused():
+    objects = VersionedObjects()
+    old = session(objects)
+    old.require_writer_authority()
+    approved = approval(objects, old)  # approves g1 -> g2 only
+    g3 = session(objects, replace(GEN2, generation="g3"))
+    with pytest.raises(AccountSubmissionError, match="another account or target"):
+        hand_over_writer_ownership(g3, *approved)
+    other = AccountSubmissionSession(
+        _JournalStore(objects), broker="broker-x", account_id="other-account", owner_id="owner",
+        profile="profile", intent_id="a" * 64, release_id="b" * 64, writer_identity=GEN2)
+    with pytest.raises(AccountSubmissionError, match="another account or target"):
+        hand_over_writer_ownership(other, *approved)
+    assert "g1" in objects.data[ownership(objects, old)]
+
+
+@pytest.mark.parametrize("tamper", ["digest", "garbage", "unpinned"])
+def test_unverifiable_approval_is_refused_including_legacy(tamper):
+    objects = VersionedObjects()
+    legacy = session(objects, identity=None)
+    legacy.require_writer_authority()
+    text, digest = approval(objects, legacy, old=None, new=GEN1)
+    bad = {"digest": (text, "0" * 64), "garbage": ("not json", digest), "unpinned": (text, "")}[tamper]
+    with pytest.raises(AccountSubmissionError, match="not verifiable"):
+        hand_over_writer_ownership(session(objects, GEN1), *bad)
+    with pytest.raises(AccountSubmissionError):
+        legacy.require_writer_authority() if False else session(objects, GEN1).require_writer_authority()
+
+
+def test_handover_refuses_a_stale_journal_listing():
+    objects = VersionedObjects()
+    old = session(objects)
+    old.require_writer_authority()
+    old.reserve(ORDER, new_risk=True)
+    objects.list_transform = lambda keys: keys[:-1]  # stale listing hides the PREPARED event
+    approved = approval(objects, old)  # reconciled against the same stale view
+    with pytest.raises(AccountSubmissionError):
+        hand_over_writer_ownership(session(objects, GEN2), *approved)
+    objects.list_transform = lambda keys: keys
+    assert "g1" in objects.data[ownership(objects, old)]
 
 
 def test_local_object_store_version_conditional_write(tmp_path):

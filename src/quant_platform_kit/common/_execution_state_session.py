@@ -99,6 +99,7 @@ class AccountSubmissionSession:
         _account_mutex: threading.RLock
         _writer_identity: tuple | None
         _deployment_identity: DeploymentWriterIdentity | None
+        _process_binding: tuple[int, str] | None
         _failed: bool
         _issued: dict[str, AccountSubmissionGrant]
         _used: set[str]
@@ -160,6 +161,9 @@ class AccountSubmissionSession:
         object.__setattr__(self, "_failed", False)
         object.__setattr__(self, "_writer_identity", None)
         object.__setattr__(self, "_deployment_identity", writer_identity)
+        # A stable identity restores write authority only; its grants stay with the issuing process.
+        object.__setattr__(self, "_process_binding",
+                           None if writer_identity is None else (os.getpid(), _ACCOUNT_WRITER_TOKEN))
         object.__setattr__(self, "observation", resolved_observation)
         object.__setattr__(self, "account_domain", resolved_observation.account_domain)
         object.__setattr__(self, "observed_account_id", resolved_observation.observed_account_id)
@@ -1109,7 +1113,9 @@ class AccountSubmissionSession:
     def _owned_grant(self, grant: AccountSubmissionGrant) -> dict:
         if (not isinstance(grant, AccountSubmissionGrant) or self._issued.get(grant.attempt_id) is not grant
                 or grant.account_root != self.account_root or grant.intent_id != self.intent_id
-                or grant.release_id != self.release_id):
+                or grant.release_id != self.release_id
+                or (self._process_binding is not None
+                    and self._process_binding != (os.getpid(), _ACCOUNT_WRITER_TOKEN))):
             raise AccountSubmissionError("wrong/stale/session grant")
         state = self.read_state()
         attempt = state["attempts"].get(grant.attempt_id)
