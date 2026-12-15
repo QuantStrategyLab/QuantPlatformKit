@@ -191,11 +191,12 @@ def cloud_writer_guard(session: AccountSubmissionSession, process_token: str) ->
     try:
         objects = session.store._object_store()
         if session._writer_identity is None:
-            if identity is not None and not objects.exists(location) and journal_may_exist(session, objects):
-                raise ValueError("journal exists but ownership is missing; controlled recovery required")
-            created = objects.create_text(location, payload, "application/json")
-            if created is not True and created is not False:
-                raise ValueError("unknown create result")
+            # A stable identity never creates ownership at runtime: a missing
+            # object fails the read-back below. Only the legacy process path creates.
+            if identity is None:
+                created = objects.create_text(location, payload, "application/json")
+                if created is not True and created is not False:
+                    raise ValueError("unknown create result")
         elif session._writer_identity != known:
             raise ValueError("writer identity changed")
         confirm_writer()
@@ -207,15 +208,30 @@ def cloud_writer_guard(session: AccountSubmissionSession, process_token: str) ->
     confirm_writer()
 
 
-def journal_may_exist(session: AccountSubmissionSession, objects: Any, after: int = 0) -> bool:
-    """True if any journal object exists at or after sequence ``after + 1``.
+def initialize_writer_ownership(session: AccountSubmissionSession) -> None:
+    """One-time, create-only ownership for a stable identity (Owner ops tooling).
 
-    Lists the prefix AND probes the next sequence directly, so a stale or
-    incomplete listing cannot hide a journal. Errors propagate (fail closed).
+    Never called from reserve or dispatch. Refuses if an ownership object
+    already exists; any uncertain outcome latches the session failed.
     """
-    if list(objects.list(str(session._location()))):
-        return True
-    return bool(objects.exists(str(session._location(after + 1))))
+    identity = session._deployment_identity
+    if identity is None or not session.store.cloud_prefix_uri:
+        raise AccountSubmissionError("initialisation requires a deployment identity and a cloud store")
+    location = session.store._cloud_uri_for_namespace(session.account_root, "account_writer_ownership")
+    try:
+        objects = session.store._object_store()
+        created = objects.create_text(location, deployment_payload(identity), "application/json")
+        if created is not True and created is not False:
+            raise ValueError("unknown create result")
+        if created is False:
+            raise AccountSubmissionError("writer ownership already initialised")
+        if not _holds(objects.read_text(location), identity):
+            raise ValueError("initialisation read-back mismatch")
+    except AccountSubmissionError:
+        raise
+    except Exception as exc:
+        object.__setattr__(session, "_failed", True)
+        raise AccountSubmissionError("writer ownership initialisation not confirmed") from exc
 
 
 def _refuse(session: AccountSubmissionSession, message: str, *, uncertain: bool = False) -> AccountSubmissionError:
@@ -275,6 +291,15 @@ def _swap_ownership(session: AccountSubmissionSession, objects: Any, location: s
 
 
 def hand_over_writer_ownership(session: AccountSubmissionSession, approval_json: str, pinned_digest: str) -> None:
+    """Hand over ownership; ANY failure latches the session failed (a retry needs a new session)."""
+    try:
+        _hand_over(session, approval_json, pinned_digest)
+    except BaseException:
+        object.__setattr__(session, "_failed", True)
+        raise
+
+
+def _hand_over(session: AccountSubmissionSession, approval_json: str, pinned_digest: str) -> None:
     """Move ownership to the session's new generation with a version-conditional write.
 
     The session carries the NEW identity. ``approval_json`` must be the

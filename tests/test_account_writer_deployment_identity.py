@@ -11,7 +11,8 @@ import pytest
 
 from quant_platform_kit.common import _execution_state_session
 from quant_platform_kit.common._execution_state_writer_identity import (
-    DeploymentWriterIdentity, hand_over_writer_ownership, writer_handover_digest,
+    DeploymentWriterIdentity, hand_over_writer_ownership, initialize_writer_ownership,
+    writer_handover_digest,
 )
 from quant_platform_kit.common.execution_state import AccountSubmissionError, AccountSubmissionSession
 from quant_platform_kit.cloud.local_provider import LocalObjectStore
@@ -64,11 +65,15 @@ class VersionedObjects(_JournalObjects):
         return True
 
 
-def session(objects, identity=GEN1, intent="a"):
-    return AccountSubmissionSession(
+def session(objects, identity=GEN1, intent="a", init=True):
+    """Session over ``objects``; ``init`` runs the explicit one-time ownership initialisation."""
+    current = AccountSubmissionSession(
         _JournalStore(objects), broker="broker-x", account_id=ORDER.account_id, owner_id="owner",
         profile="profile", intent_id=intent * 64, release_id="b" * 64, writer_identity=identity,
     )
+    if init and identity is not None and not objects.exists(ownership(objects, current)):
+        initialize_writer_ownership(current)
+    return current
 
 
 def ownership(objects, current):
@@ -145,7 +150,7 @@ def test_real_process_replacement_regains_authority_and_cannot_use_old_grant(tmp
         account_id="DU00000001", owner_id="o", profile="p", intent_id="1" * 64, release_id="2" * 64,
         writer_identity=GEN1)
     order = type("O", (), {"account_id": "DU00000001", "symbol": "TQQQ", "side": "buy", "quantity": 1})()
-    first.require_writer_authority()
+    initialize_writer_ownership(first)
     grant = first.reserve(order, new_risk=True)
     child = '''
 import os, sys
@@ -185,21 +190,31 @@ def test_default_process_identity_is_unchanged(monkeypatch):
     assert process_session is not None
 
 
-@pytest.mark.parametrize("mode", ["lost", "before", "false"])
-def test_create_response_loss_never_submits(mode):
+@pytest.mark.parametrize("mode", ["lost", "before"])
+def test_init_response_loss_never_submits(mode):
     objects = VersionedObjects()
     objects.lose_kind = "DEPLOYMENT_WRITER_OWNERSHIP"
-    objects.lose_mode = "false" if mode == "false" else "raise"
     objects.before_write = mode == "before"
-    current = session(objects)
-    if mode == "false":
-        # A False create with no committed object cannot be read back.
-        objects.data.clear()
-        objects.fail_read = True
+    current = session(objects, init=False)
+    with pytest.raises(AccountSubmissionError):
+        initialize_writer_ownership(current)
     with pytest.raises(AccountSubmissionError):
         current.require_writer_authority()
     with pytest.raises(AccountSubmissionError):
         current.reserve(ORDER)
+
+
+def test_explicit_init_succeeds_once_and_refuses_a_second_time():
+    objects = VersionedObjects()
+    first = session(objects, init=False)
+    with pytest.raises(AccountSubmissionError):  # runtime never creates ownership
+        first.require_writer_authority()
+    initialize_writer_ownership(session(objects, init=False))
+    session(objects, init=False).require_writer_authority()
+    with pytest.raises(AccountSubmissionError, match="already initialised"):
+        initialize_writer_ownership(session(objects, init=False))
+    with pytest.raises(AccountSubmissionError, match="deployment identity"):
+        initialize_writer_ownership(session(objects, identity=None))
 
 
 def test_lost_identity_or_read_failure_blocks_dispatch():
@@ -246,11 +261,10 @@ def test_handover_with_stale_version_is_refused():
     old = session(objects)
     old.require_writer_authority()
     stale = approval(objects, old, old_version="0")
-    new = session(objects, GEN2)
     with pytest.raises(AccountSubmissionError, match="stale"):
-        hand_over_writer_ownership(new, *stale)
+        hand_over_writer_ownership(session(objects, GEN2), *stale)
     approved = approval(objects, old)
-    hand_over_writer_ownership(new, *approved)
+    hand_over_writer_ownership(session(objects, GEN2), *approved)
     again = session(objects, replace(GEN2, generation="g3"))
     with pytest.raises(AccountSubmissionError):
         hand_over_writer_ownership(again, *approved)
@@ -264,11 +278,11 @@ def test_handover_cas_conflict_and_uncertain_write_fail_closed():
     old.require_writer_authority()
     approved = approval(objects, old)
     objects.versions[ownership(objects, old)] = "9"
-    new = session(objects, GEN2)
     with pytest.raises(AccountSubmissionError):
-        hand_over_writer_ownership(new, *approved)
+        hand_over_writer_ownership(session(objects, GEN2), *approved)
     objects.versions[ownership(objects, old)] = "1"
     objects.fail_write = True
+    new = session(objects, GEN2)
     with pytest.raises(AccountSubmissionError, match="outcome unknown"):
         hand_over_writer_ownership(new, *approved)
     with pytest.raises(AccountSubmissionError, match="uncertain"):
@@ -343,16 +357,25 @@ def test_grant_is_bound_to_issuing_process_across_fork():
     assert current.read_state()["attempts"][grant.attempt_id]["certainty"] == "PREPARED"
 
 
-def test_missing_ownership_with_existing_journal_is_not_auto_created():
+@pytest.mark.parametrize("journal", [False, True])
+@pytest.mark.parametrize("target", [GEN1, GEN2])
+def test_lost_ownership_is_never_auto_created(journal, target):
     objects = VersionedObjects()
     first = session(objects)
-    first.require_writer_authority()
-    first.reserve(ORDER, new_risk=True)
+    if journal:
+        rejected = type("R", (), {"status": "Rejected", "broker_order_id": None,
+                                  "filled_quantity": 0.0, "average_fill_price": None})()
+        first.dispatch(first.reserve(ORDER, new_risk=True), ORDER, lambda: rejected)
     del objects.data[ownership(objects, first)]
-    second = session(objects, GEN2, intent="d")
-    with pytest.raises(AccountSubmissionError, match="not established"):
+    second = session(objects, target, intent="d", init=False)
+    grant = second.reserve(ORDER, new_risk=True) if journal else None
+    calls = []
+    with pytest.raises(AccountSubmissionError):
         second.require_writer_authority()
-    assert ownership(objects, first) not in objects.data
+    if grant is not None:
+        with pytest.raises(AccountSubmissionError):
+            second.dispatch(grant, ORDER, lambda: calls.append(True))
+    assert calls == [] and ownership(objects, first) not in objects.data
 
 
 def test_lost_ownership_has_no_automated_recovery():
@@ -365,7 +388,7 @@ def test_lost_ownership_has_no_automated_recovery():
     del objects.data[ownership(objects, old)]
     objects.versions.pop(ownership(objects, old))
     for target, change in ((GEN2, {}), (GEN1, {"old_identity": None})):
-        new = session(objects, target)
+        new = session(objects, target, init=False)
         approved = approval(objects, old, **change)
         with pytest.raises(AccountSubmissionError):
             hand_over_writer_ownership(new, *approved)
@@ -449,19 +472,50 @@ def test_every_approval_field_is_covered_by_the_pinned_digest(field):
     assert "g1" in objects.data[ownership(objects, old)]
 
 
-def test_failed_handover_leaves_session_unable_to_submit():
+def _assert_session_dead(new, grant):
+    calls = []
+    with pytest.raises(AccountSubmissionError):
+        new.reserve(ORDER, new_risk=True)
+    with pytest.raises(AccountSubmissionError, match="persistence uncertain"):
+        new.dispatch(grant, ORDER, lambda: calls.append(True))
+    assert calls == [] and new._failed
+
+
+@pytest.mark.parametrize("failure", ["uncertain", "version_conflict", "cas_false", "refused_approval"])
+def test_failed_handover_leaves_session_unable_to_submit(failure, monkeypatch):
+    from quant_platform_kit.common import _execution_state_writer_identity as module
     objects = VersionedObjects()
     old = session(objects)
-    old.require_writer_authority()
-    new = session(objects, GEN2, intent="d")
+    new = session(objects, GEN2, intent="d", init=False)
+    grant = new.reserve(ORDER, new_risk=True)  # a valid grant held before the failed handover
+    monkeypatch.setattr(module, "_UNRESOLVED", frozenset())  # isolate each failure path
     approved = approval(objects, old)
-    objects.fail_write = True
+    if failure == "uncertain":
+        objects.fail_write = True
+    elif failure == "version_conflict":
+        objects.versions[ownership(objects, old)] = "9"
+    elif failure == "cas_false":
+        monkeypatch.setattr(objects, "write_text_if_version", lambda *args, **kwargs: False)
+    else:
+        approved = (approved[0], "0" * 64)
     with pytest.raises(AccountSubmissionError):
         hand_over_writer_ownership(new, *approved)
+    _assert_session_dead(new, grant)
+    # A repeated failure on the same session stays dead; the owner needs a new session.
     objects.fail_write = False
-    calls = []
-    for action in (new.require_writer_authority, lambda: new.reserve(ORDER, new_risk=True),
-                   lambda: new.dispatch(None, ORDER, lambda: calls.append(True))):
-        with pytest.raises(AccountSubmissionError):
-            action()
-    assert calls == []
+    with pytest.raises(AccountSubmissionError):
+        hand_over_writer_ownership(new, *approved)
+    _assert_session_dead(new, grant)
+    assert "g1" in objects.data[ownership(objects, old)]
+
+
+def test_repeated_handover_after_success_fails_and_session_dies():
+    objects = VersionedObjects()
+    old = session(objects)
+    new = session(objects, GEN2, intent="d")
+    approved = approval(objects, old)
+    hand_over_writer_ownership(new, *approved)
+    grant = new.reserve(ORDER, new_risk=True)
+    with pytest.raises(AccountSubmissionError):
+        hand_over_writer_ownership(new, *approved)
+    _assert_session_dead(new, grant)
