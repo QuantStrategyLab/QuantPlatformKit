@@ -34,14 +34,9 @@ def test_both_loss_bases_latch_before_missing_costs_bad_order_and_mismatch(tmp_p
     assert state.daily_latched_at == state.max_loss_latched_at == NOW
     assert not state.pending
     assert restarted.observe_pilot_risk(facts=snapshot()).reasons[:2] == (MAX, DAILY)
-    # Loss locks stop buys only. A sell stays allowed unless a review stop (observation gap) is also set.
     with pytest.raises(PilotCapRejected, match=MAX):
         restarted.reserve_order(ORDER, facts=snapshot())
-    if pnl == -50:
-        with pytest.raises(PilotCapRejected, match=MAX):
-            restarted.reserve_order(SELL, facts=snapshot())
-    else:
-        assert restarted.reserve_order(SELL, facts=snapshot()).order.side == "sell"
+
 
 
 def test_daily_recovery_requires_later_day_close_and_approved_procedure(tmp_path):
@@ -945,16 +940,3 @@ def test_initial_evidence_only_resumes_without_gap_review(
     else:
         port(other, delegate, lambda order: clean).submit_order(ORDER)
         delegate.submit_order.assert_called_once()
-
-
-def test_trusted_snapshot_clears_evidence_stop_when_only_projected_max_loss_remains(tmp_path):
-    risk, now = _second_day(tmp_path, D(960))
-    bad = snapshot(now, start=960, nav=960, pnl=-40, day_net_flow_usd=None)
-    assert EVIDENCE in risk.observe_pilot_risk(facts=bad).reasons
-    later = now + timedelta(seconds=1)
-    other = guard(tmp_path, now=later)
-    clean = snapshot(later, start=960, nav=951, pnl=-49, new_costs_usd=D(1))
-    result = other.observe_pilot_risk(facts=clean)
-    assert "PILOT_MAX_LOSS_LIMIT" in result.reasons and EVIDENCE not in result.reasons
-    state = other.read_state()
-    assert state.loss_evidence_stopped_at is None and not state.review_required

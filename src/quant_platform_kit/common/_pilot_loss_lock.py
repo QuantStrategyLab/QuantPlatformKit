@@ -10,20 +10,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..risk.pilot_live_cap import MAX_LOSS_REACHED, PilotCapError, exact_decimal
 from . import _pilot_observation_marker as _marker
-
-if TYPE_CHECKING:
-    from .pilot_reservations import PilotRiskFacts, PilotRiskState
+from ._pilot_reservation_types import PilotRiskFacts
 
 _DAILY = "PILOT_DAILY_LOSS_LATCHED"
 _REVIEW = "PILOT_RECONCILIATION_REQUIRED"
 LOSS_LOCKS = frozenset({_DAILY, MAX_LOSS_REACHED})
 
 
-def _reasons(state: PilotRiskState, *other: str) -> tuple[str, ...]:
+def _reasons(state: Any, *other: str) -> tuple[str, ...]:
     reasons = []
     if state.max_loss_latched_at:
         reasons.append(MAX_LOSS_REACHED)

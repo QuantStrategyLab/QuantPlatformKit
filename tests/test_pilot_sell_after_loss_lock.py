@@ -1,6 +1,7 @@
 """A loss lock stops new risk (buys). A plain reducing sell within sellable stays allowed."""
 
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal as D
 from unittest.mock import Mock
 
@@ -9,6 +10,7 @@ import pytest
 from quant_platform_kit.common.pilot_cap_guarded_execution_port import PilotCapRejected
 from quant_platform_kit.common.pilot_reservations import PilotFill
 from pilot_reservation_support import ORDER, SELL, guard, port, snapshot
+from test_pilot_loss_limits import EVIDENCE, _second_day
 from test_pilot_turnover_reservations import report
 
 DAILY = "PILOT_DAILY_LOSS_LATCHED"
@@ -124,3 +126,33 @@ def test_non_lock_rejection_keeps_its_original_reasons_without_order_invalid(tmp
         risk.reserve_order(order, facts=snapshot())
     assert "ORDER_INVALID" not in exc.value.reasons
     assert exc.value.reasons == ("PILOT_RECONCILIATION_REQUIRED", "PILOT_FACTS_INCOMPLETE")
+
+
+def test_trusted_snapshot_clears_evidence_stop_when_only_projected_max_loss_remains(tmp_path):
+    risk, now = _second_day(tmp_path, D(960))
+    bad = snapshot(now, start=960, nav=960, pnl=-40, day_net_flow_usd=None)
+    assert EVIDENCE in risk.observe_pilot_risk(facts=bad).reasons
+    later = now + timedelta(seconds=1)
+    other = guard(tmp_path, now=later)
+    clean = snapshot(later, start=960, nav=951, pnl=-49, new_costs_usd=D(1))
+    result = other.observe_pilot_risk(facts=clean)
+    assert "PILOT_MAX_LOSS_LIMIT" in result.reasons and EVIDENCE not in result.reasons
+    state = other.read_state()
+    assert state.loss_evidence_stopped_at is None and not state.review_required
+
+
+@pytest.mark.parametrize("pnl", [-49, -50, -51])
+def test_sell_after_both_loss_locks_replaces_the_old_sells_rejected_rule(tmp_path, pnl):
+    # Replaces the old assertion in test_pilot_loss_limits.py that a SELL is rejected after the locks.
+    risk = guard(tmp_path, initialize=True)
+    facts = snapshot(nav=950 if pnl != -51 else 951, pnl=pnl, new_costs_usd=None)
+    with pytest.raises(PilotCapRejected):
+        risk.reserve_order(replace(SELL, symbol="OTHER"), facts=facts)
+    restarted = guard(tmp_path)
+    with pytest.raises(PilotCapRejected, match=MAX):
+        restarted.reserve_order(ORDER, facts=snapshot())
+    if pnl == -50:  # an observation gap (review stop) is also set: both sides stay rejected
+        with pytest.raises(PilotCapRejected, match=MAX):
+            restarted.reserve_order(SELL, facts=snapshot())
+    else:
+        assert restarted.reserve_order(SELL, facts=snapshot()).order.side == "sell"
