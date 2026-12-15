@@ -1,7 +1,7 @@
 """Independent account runners over a shared, versioned local store."""
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -175,7 +175,8 @@ def test_release_cas_loses_to_changed_version_even_with_identical_content(tmp_pa
     write = objects.write_text_if_version
 
     def race(uri, text, version, content_type):
-        assert write(uri, objects.read_text(uri), version)
+        raced = write(uri, objects.read_text(uri), version)
+        assert raced
         return write(uri, text, version, content_type)
 
     monkeypatch.setattr(objects, "write_text_if_version", race)

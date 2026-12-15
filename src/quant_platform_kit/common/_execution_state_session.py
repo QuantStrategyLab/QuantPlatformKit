@@ -1170,8 +1170,7 @@ class AccountSubmissionSession:
                     raise AccountSubmissionError("grant no longer prepared")
                 if attempt.get("new_risk") and current["circuit_breaker_open"]:
                     raise AccountSubmissionError("new risk prohibited by circuit breaker")
-                # Acquire cross-process exclusion after the preliminary read;
-                # only a read inside this guard may authorize the broker write.
+                # Exclusion follows the preliminary read; only an in-guard read authorizes the write.
                 with self._writer_guard() as confirm_writer:
                     current = self._owned_grant(grant)
                     attempt = current["attempts"][grant.attempt_id]

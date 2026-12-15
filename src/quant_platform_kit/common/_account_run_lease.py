@@ -15,16 +15,12 @@ import secrets
 from dataclasses import asdict, dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ._execution_state_submission_models import AccountSubmissionError, _submission_digest, _submission_text
 from ._execution_state_writer_identity import _check_pinned
 from .account_domain import _time
 from .jsonio import strict_json_loads, utc_now_iso
-
-if TYPE_CHECKING:
-    from ._execution_state_session import AccountSubmissionSession
-    from ._execution_state_store import ExecutionMarkerStore
 
 
 class LeaseJournalAdvancedError(AccountSubmissionError):
@@ -60,7 +56,7 @@ def _require_reconciled_head(expected: str, actual: str) -> None:
         raise LeaseJournalAdvancedError("account journal changed after stale release, Owner review required")
 
 
-def lease_uri(store: ExecutionMarkerStore, account_root: str) -> str:
+def lease_uri(store: Any, account_root: str) -> str:
     if store.cloud_prefix_uri:
         return store._cloud_uri_for_namespace(account_root, "account_run_lease")
     return str(Path(str(store.local_dir)).expanduser().resolve() / "account_run_lease" / f"{account_root}.json")
@@ -94,7 +90,7 @@ class AccountRunLease:
     provider must implement VersionedObjectStore (local provider in tests).
     """
 
-    journal: AccountSubmissionSession
+    journal: Any  # AccountSubmissionSession; typed loosely to avoid an import cycle
     holder: LeaseHolder
 
     @property
