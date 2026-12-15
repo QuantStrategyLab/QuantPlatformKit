@@ -6,7 +6,7 @@ Status: library + schema only. No platform reads it yet; existing variables
 platform migrates in its own reviewed PR.
 
 An optional [offline dry-run consistency check](runtime-control-checks.md)
-([中文](runtime-control-checks.zh-CN.md)) is available for migration previews.
+is available for migration previews.
 It does not change existing runtime parsers or wire any platform into this contract.
 
 ## Why

@@ -1,7 +1,5 @@
 # Multisource Daily Bar Data Assurance Gate
 
-[简体中文](multisource-data-assurance.zh-CN.md)
-
 `quant_platform_kit.data.multisource_assurance` is a pure validation layer shared across markets, strategies, platforms, and plugins. It performs no network calls, stores no quotes, accesses no brokers, and never backfills or rewrites missing data from another source.
 
 Each market-data adapter emits an immutable `DailyBarSourceSnapshot` containing source ID, symbol, cutoff date, adjustment convention, source root digest, and the full OHLCV series. When an adapter is unavailable, it emits `DailyBarSourceObservation(status="UNAVAILABLE")` with a stable reason code such as `provider_auth_or_entitlement`—never raw error responses, keys, or price payloads.

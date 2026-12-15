@@ -1,7 +1,5 @@
 # P2 Real Paired Shadow Evidence Contract
 
-[简体中文](paired-shadow-evidence.zh-CN.md)
-
 `quant_platform_kit.strategy_lifecycle.paired_shadow_evidence` defines `paired_shadow_evidence.v1`. It is a companion artifact to `forward_observation_receipt.v1` and does not replace `ForwardObservationPolicy`, existing receipts, or the lifecycle state machine.
 
 Every evidence record must bind to a verified Forward Observation receipt and include:

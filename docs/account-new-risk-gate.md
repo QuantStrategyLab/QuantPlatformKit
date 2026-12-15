@@ -1,7 +1,5 @@
 # Account New-Risk Gate
 
-[简体中文](account-new-risk-gate.zh-CN.md)
-
 `quant_platform_kit.risk.account_new_risk_gate` provides an injected, read-only adapter that decides whether an account may add new risk. It complements order-level `RiskEngine` and `risk.gate` checks and does not replace them.
 
 The library never grants live trading authority or enables accounts automatically. Platform adapters (`Schwab`, `LongBridge`, `IBKR`), capital-envelope evaluation (`evaluate_capital_risk_envelope`), W2 offline probes, and production drift checks (`production_drift_new_risk`) are source-level building blocks; deployed Cloud Run configuration, live metrics, and trading-cycle behavior still require separate operational verification.

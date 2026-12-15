@@ -1,7 +1,5 @@
 # Strategy–M0 Research Coverage Catalog
 
-[简体中文](strategy-context-coverage-catalog.zh-CN.md)
-
 `qsl.strategy-context-coverage-catalog.v1` is a versioned, read-only research coverage catalog. It links an **explicitly specified** `strategy_profile` to its strategy kind, instrument classes, exposure buckets, capital role, benchmark identifiers, and permitted M0 research subject types.
 
 It is not a runtime configuration: it must contain no positions, orders, accounts, brokers, platforms, schedulers, or enable flags, and fixes `authority={"research_only": true, "no_order": true}`. Loaders never infer classification from profile names, display names, or tickers; profiles lacking an explicit owner entry stay `not_mapped` and cannot consume M0 research outputs.

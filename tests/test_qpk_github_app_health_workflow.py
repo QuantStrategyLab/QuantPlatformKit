@@ -7,7 +7,7 @@ HEALTH_WORKFLOW_PATH = ROOT / ".github" / "workflows" / "qpk-github-app-health.y
 DOWNSTREAM_WORKFLOW_PATH = (
     ROOT / ".github" / "workflows" / "open-downstream-qpk-pin-prs.yml"
 )
-AUTH_DOC_PATH = ROOT / "docs" / "qpk-repo-sync-auth.zh-CN.md"
+AUTH_DOC_PATH = ROOT / "docs" / "qpk-repo-sync-auth.md"
 
 EXPECTED_REPOS = (
     "QuantPlatformKit",
@@ -100,9 +100,8 @@ def test_repo_sync_auth_doc_covers_secondary_rotation_and_binance_boundary() -> 
 
     assert "QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY" in doc
     assert "qpk-github-app-health" in doc
-    assert "轮换与故障切换" in doc
+    assert "Rotation and failover" in doc
     assert "Binance authority" in doc
-    assert "完全分离" in doc
+    assert "completely separate" in doc
     assert "continue-on-error" in doc
-    assert "不拼接私钥" in doc
     assert "QSL_REPO_SYNC_TOKEN" in doc

@@ -1,7 +1,5 @@
 # Strategy Lifecycle Policy
 
-[简体中文](./strategy-lifecycle-policy.zh-CN.md)
-
 This document defines the lifecycle gates for strategy profiles across the
 quant repositories.
 

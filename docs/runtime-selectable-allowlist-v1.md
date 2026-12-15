@@ -1,7 +1,5 @@
 # Runtime-Selectable Allowlist v1
 
-[简体中文](runtime-selectable-allowlist-v1.zh-CN.md)
-
 `runtime-selectable allowlist` defines which strategy profiles a platform may select in a given deployment; it is not a strategy lifecycle state and never grants live authority.
 
 ## Boundaries

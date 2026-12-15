@@ -1,7 +1,5 @@
 # Lifecycle AI Task Service Migration (V2)
 
-[简体中文](task-service-v2.zh-CN.md)
-
 Note: This baseline describes local migration behavior in `QuantPlatformKit`; downstream pinned consumer versions do not include it until those pins are explicitly updated.
 
 `strategy_lifecycle/ai_provider.py` now uses `ai_service.client.TaskClient` and calls only the V2 submit and query endpoints. The legacy HTTP client, CLI/VPS routing, built-in model mappings, provider chains, and paid fallbacks have been removed. `AiProviderConfig` takes `label`, `mode`, `model`, and `profile`; the legacy `codex_vps()`, `claude()`, and `gpt()` factories are removed.

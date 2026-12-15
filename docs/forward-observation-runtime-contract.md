@@ -1,7 +1,5 @@
 # Forward Observation Runtime Contract
 
-[简体中文](forward-observation-runtime-contract.zh-CN.md)
-
 `quant_platform_kit.strategy_lifecycle.forward_observation` is a pure decision layer shared across strategies, plugins, and platforms. It never connects to brokers, mutates runtime targets, deploys services, or places orders.
 
 `shadow` is the mandatory non-live channel for every forward-observation candidate; `paper` is an **optional target-platform capability**, not a prerequisite for shadow or forward observation. When a target lacks paper support, its policy may list `shadow` only, and `paper_status=unsupported` in snapshots is a valid capability fact rather than a shadow failure.

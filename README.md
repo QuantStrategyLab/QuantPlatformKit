@@ -2,8 +2,6 @@
 
 [Specification index](docs/README.md) — architecture topics, development-standard overview and historical compatibility.
 
-[Chinese README](README.zh-CN.md)
-
 > Investing involves risk. This project does not provide investment advice and is for education, research, and engineering review only.
 
 ## What this repository is
@@ -122,12 +120,12 @@ rw.update_secret("my-token", "new-token-value")
 - [`docs/evidence-package-template.md`](docs/evidence-package-template.md)
 
 - [`docs/platform-notification-outcomes.md`](docs/platform-notification-outcomes.md)
-- [`docs/platform-notification-outcomes.zh-CN.md`](docs/platform-notification-outcomes.zh-CN.md)
+- [`docs/platform-notification-outcomes.md`](docs/platform-notification-outcomes.md)
 - [`docs/platform-repo-boundaries.md`](docs/platform-repo-boundaries.md)
-- [`docs/platform-repo-boundaries.zh-CN.md`](docs/platform-repo-boundaries.zh-CN.md)
+- [`docs/platform-repo-boundaries.md`](docs/platform-repo-boundaries.md)
 - [`docs/quantconnect.md`](docs/quantconnect.md)
 - [`docs/strategy-plugin-runtime-contract.md`](docs/strategy-plugin-runtime-contract.md)
-- [`docs/strategy-plugin-runtime-contract.zh-CN.md`](docs/strategy-plugin-runtime-contract.zh-CN.md)
+- [`docs/strategy-plugin-runtime-contract.md`](docs/strategy-plugin-runtime-contract.md)
 - [`docs/us-equity-cross-platform-strategy-spec.md`](docs/us-equity-cross-platform-strategy-spec.md)
 
 ## Schwab reporting snapshots
@@ -156,7 +154,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). AI assistants and maintainers follow [AG
 
 ### AI task-service upgrade
 
-The local 2.0 migration uses the generic task interface for lifecycle AI calls and distinguishes API tasks from persistent assistants. See the [Chinese migration note](docs/ai-service/task-service-v2.zh-CN.md) for route configuration, approved client artifacts, original-task recovery and research authority boundaries. That note describes an unpublished, undeployed local migration baseline; it is not a current deployment readback.
+The local 2.0 migration uses the generic task interface for lifecycle AI calls and distinguishes API tasks from persistent assistants. See the [migration note](docs/ai-service/task-service-v2.md) for route configuration, approved client artifacts, original-task recovery and research authority boundaries. That note describes an unpublished, undeployed local migration baseline; it is not a current deployment readback.
 
 Display/notification naming configuration: [display names](docs/display-names.md).
 

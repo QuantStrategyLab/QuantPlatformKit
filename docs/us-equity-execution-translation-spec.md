@@ -1,7 +1,5 @@
 # US equity execution translation spec
 
-[简体中文](us-equity-execution-translation-spec.zh-CN.md)
-
 ## Goal
 
 This document defines the P3 rule set for translating a unified US equity

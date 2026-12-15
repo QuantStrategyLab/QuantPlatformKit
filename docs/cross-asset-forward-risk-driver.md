@@ -1,7 +1,5 @@
 # Cross-Asset P4/P5 Forward-Risk Observation Adapter Contract
 
-[简体中文](cross-asset-forward-risk-driver.zh-CN.md)
-
 ## Architecture overview
 
 The P1-P3 research driver binds inputs, frozen configuration, and historical/OOS evidence. Because P4/P5 carry distinct temporal and account/portfolio properties, they remain separate in `forward_risk_terminal.v1` as a second pure-observation envelope:

@@ -1,7 +1,5 @@
 # QSL Backtest Standard v1 (Research-Only)
 
-[简体中文](backtest-standard-v1.zh-CN.md)
-
 Version: v1. Status: research standard, **documentation only**.
 
 This standard supplements the [Strategy Promotion and Risk Standard](strategy-promotion-risk-standard.md) by specifying what research backtests must report, how metrics are computed, how data identity is labeled, and minimum observation counts. It does not replace or alter promotion metric lists, `strategy_evidence_package.v2`/`v3` schemas, the `BacktestOrchestrator.run_promotion` structural gate, or the [Kelly Contract](kelly-contract-v2.md).

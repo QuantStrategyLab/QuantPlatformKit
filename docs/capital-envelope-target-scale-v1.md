@@ -1,7 +1,5 @@
 # Capital Envelope Target Scaling and Attention Budget
 
-[简体中文](capital-envelope-target-scale-v1.zh-CN.md)
-
 ## API
 
 1. `apply_combined_scale_to_targets(targets, combined_scale)`

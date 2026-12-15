@@ -1,7 +1,5 @@
 # Window Metrics Semantics (`compute_window_metrics`, `qpk.window_metrics.v2`)
 
-[简体中文](window-metrics-semantics.zh-CN.md)
-
 Applies to `WindowPerformance` outputs from `quant_platform_kit.strategy_lifecycle.performance_metrics.compute_window_metrics` and `compute_windows` (context: [#659](https://github.com/QuantStrategyLab/QuantPlatformKit/issues/659)).
 
 `v2` **only adds new fields**. Under identical inputs and default arguments, all `v1` fields (`volatility`, `sharpe_ratio`, `win_rate`, `profit_factor`, benchmark fields, etc.) preserve bit-exact values (`tests/test_lifecycle_metrics_semantics_v2.py::LegacyFieldRegressionTest`). Generated records set `metric_semantics_version="qpk.window_metrics.v2"`; manually constructed or deserialized legacy records carry an empty version string with `None` for new fields (`volatility_ddof=0`), meaning "undeclared" rather than zero.

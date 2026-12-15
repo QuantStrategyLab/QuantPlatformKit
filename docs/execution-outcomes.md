@@ -1,7 +1,5 @@
 # Immutable Execution Outcomes
 
-[简体中文](execution-outcomes.zh-CN.md)
-
 `ExecutionMarkerStore` separates execution deduplication claims from terminal execution outcomes:
 
 - `execution_markers/`: written atomically with create-only semantics before execution; serves as the sole deduplication authority and is never overwritten.

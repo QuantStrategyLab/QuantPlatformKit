@@ -1,7 +1,5 @@
 # `research_stats` (RS-01, Research-Only)
 
-[简体中文](research-stats.zh-CN.md)
-
 `quant_platform_kit.research_stats` provides statistical primitives for backtest evidence. It **never** reads accounts, calls brokers, places orders, writes risk policy, or grants paper/shadow/live authority. Runtime, execution-kernel, and notification modules must not import it (enforced by `tests/test_research_stats_import_boundary.py`).
 
 Install with `pip install 'quant-platform-kit[research]'`. `numpy` and `pandas` stay strictly in the optional `research` and `dev` extras while core `dependencies` remain empty. PSR/DSR, PBO, and cost stress use Python's standard library only; `stationary_bootstrap_ci` imports `numpy` lazily.

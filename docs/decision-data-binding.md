@@ -1,7 +1,5 @@
 # Decision Data Binding (v1)
 
-[简体中文](decision-data-binding.zh-CN.md)
-
 `DecisionDataBinding` records the historical market-data evidence behind a strategy decision, keeping it on a separate channel from broker account state, live execution quotes, and order submission:
 
 ```text

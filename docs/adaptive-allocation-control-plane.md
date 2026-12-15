@@ -1,7 +1,5 @@
 # Adaptive Allocation Control Plane (Shadow-Only Observation Slice)
 
-[简体中文](adaptive-allocation-control-plane.zh-CN.md)
-
 This module produces uniform, read-only shadow selection decisions without granting trading authority. It explains why an approved strategy and platform pair is suggested for shadow observation rather than letting a model mutate live runtime configuration.
 
 This selector is not lifecycle stage `P0`. Canonical `P0` remains the authorized policy and control root, and this module never implies that `P4` Paper, `P5` Shadow, or `P6` Live is active or approved.

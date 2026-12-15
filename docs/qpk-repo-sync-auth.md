@@ -1,7 +1,5 @@
 # QPK Downstream Pin Automation Token Configuration
 
-[简体中文](qpk-repo-sync-auth.zh-CN.md)
-
 The `open-downstream-qpk-pin-prs.yml`, `update-qpk-pin.yml`, and `advance-staged-qpk-pin.yml` workflows run on short-lived GitHub App installation tokens minted for the organization GitHub App (`<github-app-name>`, `<github-app-slug>`) via `QSL_GITHUB_APP_ID`, `QSL_GITHUB_APP_PRIVATE_KEY`, and `QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY`. `update-qpk-pin.yml` and `advance-staged-qpk-pin.yml` also support `disable_legacy_pat_fallback` for fail-closed verification of the App token path. `QSL_REPO_SYNC_TOKEN` has been retired and removed from both `QuantPlatformKit` repository secrets and `QuantStrategyLab` organization secrets (historical reference only).
 
 Read-only self-checks run via the `qpk-github-app-health` workflow (scheduled and manual): it mints a short-lived token using the primary private key first, falls back to the secondary key only if primary minting fails, and verifies repository access and `QPK_PIN` readback, failing closed without exposing secret, token, or private key material in summaries.

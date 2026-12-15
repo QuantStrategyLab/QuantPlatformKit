@@ -1,7 +1,5 @@
 # US equity cross-platform strategy spec
 
-[简体中文](us-equity-cross-platform-strategy-spec.zh-CN.md)
-
 ## Goal
 
 All US equity strategies should be written once and be portable across the

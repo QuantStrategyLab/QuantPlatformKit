@@ -1,7 +1,5 @@
 # Actionable Attention Thresholds v1 (`AttentionLevel`)
 
-[简体中文](operational-attention-v1.zh-CN.md)
-
 Scope: notification severity grading and human recovery routing only; grants no live authority, raises no RRL, and performs no Kelly calculations.
 
 ## Principles

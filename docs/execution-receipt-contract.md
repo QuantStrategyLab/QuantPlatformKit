@@ -1,7 +1,5 @@
 # Execution Receipt Contract v1
 
-[简体中文](execution-receipt-contract.zh-CN.md)
-
 `qsl_execution_receipt.v1` is a **read-only, minimal** execution-outcome fact. It lets the console distinguish among "not in trading window", "strategy emitted no orders", "blocked by risk controls", "submitted", "broker acknowledged", "filled", and "reconciliation required". It never includes or leaks accounts, order IDs, symbols, prices, quantities, positions, cash, raw exception text, or credentials.
 
 ## Fixed fields

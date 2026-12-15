@@ -1,7 +1,5 @@
 # Strategy Lifecycle Terminology
 
-[简体中文](strategy-lifecycle-terminology.zh-CN.md)
-
 The current system no longer treats `research-only` as "halted development". It indicates that automated research may process the strategy continuously while trading authority remains disabled.
 
 | State | Permitted | Forbidden |
