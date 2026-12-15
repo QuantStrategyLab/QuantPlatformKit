@@ -115,3 +115,12 @@ def test_locked_sell_is_reproved_against_fresh_facts_at_dispatch(locked):
     with pytest.raises(PilotCapRejected):
         locked.require_bound(reservation_id=item.reservation_id, grant=grant, facts=snapshot(sellable=1))
     locked.require_bound(reservation_id=item.reservation_id, grant=grant, facts=snapshot())
+
+
+def test_non_lock_rejection_keeps_its_original_reasons_without_order_invalid(tmp_path):
+    risk = guard(tmp_path, initialize=True)
+    order = replace(ORDER, metadata={"weight": D("0.10")})
+    with pytest.raises(PilotCapRejected) as exc:
+        risk.reserve_order(order, facts=snapshot())
+    assert "ORDER_INVALID" not in exc.value.reasons
+    assert exc.value.reasons == ("PILOT_RECONCILIATION_REQUIRED", "PILOT_FACTS_INCOMPLETE")

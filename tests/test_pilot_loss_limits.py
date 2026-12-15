@@ -945,3 +945,16 @@ def test_initial_evidence_only_resumes_without_gap_review(
     else:
         port(other, delegate, lambda order: clean).submit_order(ORDER)
         delegate.submit_order.assert_called_once()
+
+
+def test_trusted_snapshot_clears_evidence_stop_when_only_projected_max_loss_remains(tmp_path):
+    risk, now = _second_day(tmp_path, D(960))
+    bad = snapshot(now, start=960, nav=960, pnl=-40, day_net_flow_usd=None)
+    assert EVIDENCE in risk.observe_pilot_risk(facts=bad).reasons
+    later = now + timedelta(seconds=1)
+    other = guard(tmp_path, now=later)
+    clean = snapshot(later, start=960, nav=951, pnl=-49, new_costs_usd=D(1))
+    result = other.observe_pilot_risk(facts=clean)
+    assert "PILOT_MAX_LOSS_LIMIT" in result.reasons and EVIDENCE not in result.reasons
+    state = other.read_state()
+    assert state.loss_evidence_stopped_at is None and not state.review_required

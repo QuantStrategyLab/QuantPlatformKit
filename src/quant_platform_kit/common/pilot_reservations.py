@@ -945,7 +945,7 @@ class PilotReservationGuard:
             reasons.extend(exc.reasons)
             return self._retain_disputed_fills(original, fills, amounts, reported)
         if (state.loss_evidence_stopped_at is not None and not retry
-                and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT"}):
+                and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"}):
             state = replace(state, loss_evidence_stopped_at=None, loss_evidence_reason=None,
                             review_required=state.last_gap_at is not None, init_incomplete=False)
         if order is not None and not blocking(_reasons(state, *reasons), reducing_sell(order, facts, state.pending)):
@@ -1139,6 +1139,8 @@ class PilotReservationGuard:
 
     def reserve_order(self, order: OrderIntent, *, facts: PilotRiskFacts) -> PilotOrderReservation:
         result = self._commit(facts, order=order)
+        if blocking(result.reasons, True):
+            raise PilotCapRejected(*result.reasons)  # a non-lock reason rejects with the original reasons first
         _check(isinstance(order, OrderIntent), "ORDER_INVALID")
         try:
             key = f"{self.session.intent_id}/{self.session._order(order)[0]}"
