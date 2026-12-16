@@ -16,6 +16,11 @@ from types import MappingProxyType
 
 from quant_platform_kit.common.jsonio import _reject_duplicate_keys, _reject_non_finite_constant
 from quant_platform_kit.common.models import OrderIntent
+from quant_platform_kit.risk._pilot_execution_universe import (
+    parse_execution_universe,
+    parse_substitution_table,
+    substitution_digest as substitution_digest,
+)
 from quant_platform_kit.risk.pilot_live_cap import (
     MAX_LOSS_REACHED,
     PilotCapBinding,
@@ -77,6 +82,9 @@ class PilotExecutionLimits:
     max_daily_loss_usd: Decimal
     pnl_tolerance_usd: Decimal
     allowed_symbols: frozenset[str]
+    substitution_table: Mapping[str, str]
+    substitution_digest: str
+    execution_universe: Mapping[str, Mapping[str, str | int]]
     max_position_usd_by_symbol: Mapping[str, Decimal]
     nominal_caps: Mapping[str, Decimal]
     product_leverage_factors: Mapping[str, int]
@@ -171,11 +179,11 @@ def parse_pilot_execution_limits(
         data["lambda_ref"] = _positive(data["lambda_ref"])
         _require(data["lambda_ref"] == exact_decimal(tier["lambda_ref"], "lambda_ref"))
 
-        policy = spec.policy
-        universe = {symbol for symbol, _ in policy.core_equity}
-        universe.update((*policy.momentum_pool, policy.gold_symbol, policy.cash_proxy, spec.bucket_b_symbol))
         symbols = data["allowed_symbols"] = _names(data["allowed_symbols"])
-        _require(symbols <= universe)
+        table = data["substitution_table"] = parse_substitution_table(
+            data["substitution_table"], data["substitution_digest"], spec,
+        )
+        data["execution_universe"] = parse_execution_universe(data["execution_universe"], symbols, table)
         symbol_maps = ("max_position_usd_by_symbol", "nominal_caps", "product_leverage_factors")
         for key in symbol_maps:
             _require(isinstance(data[key], dict) and data[key].keys() == symbols)
