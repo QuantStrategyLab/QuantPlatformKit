@@ -1,7 +1,5 @@
 # Platform Notification Outcomes
 
-[简体中文](platform-notification-outcomes.zh-CN.md)
-
 Platform runtimes should use the shared execution outcome and notification
 envelope helpers in `quant_platform_kit` instead of defining private stage or
 notification sink semantics in each repository.

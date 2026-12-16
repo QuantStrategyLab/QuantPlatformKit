@@ -1,7 +1,5 @@
 # Research Execution and Cost Models v1 (A2)
 
-[简体中文](research-execution-models-v1.zh-CN.md)
-
 `quant_platform_kit.research_stats.execution_models` provides pure standard-library helpers that never read accounts, quotes, files, or configuration, and never call brokers. Existing backtest entry points do not migrate automatically.
 
 `FillModel(timing).resolve(signal_index=..., available_index=..., bar_count=...)` returns `FillPoint(index, price_field, timing)`, or `None` when the final signal lacks a subsequent bar. Indices follow the caller's strictly ordered trading calendar, and `available_index` cannot be later than signal-day close.

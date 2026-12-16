@@ -1,7 +1,5 @@
 # Account Owner Fence Operations
 
-[简体中文](account-owner-fence-ops.zh-CN.md)
-
 `claim_account_owner` establishes an exclusive fence for a **physical account** before submitting broker orders. It is distinct from per-signal-day / `strategy_profile` execution claims: execution claims prevent duplicate orders for the same signal, while the owner fence prevents multiple writers from concurrently managing the same funded account.
 
 ## Stable semantics

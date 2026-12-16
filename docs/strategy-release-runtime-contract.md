@@ -1,7 +1,5 @@
 # Strategy Release and Runtime Receipt Contract (v1)
 
-[简体中文](strategy-release-runtime-contract.zh-CN.md)
-
 `StrategyReleaseManifest` is an immutable release record binding strategy,
 configuration, risk rules, evidence, and plugin bundles. It is neither a
 backtest result nor standalone trading authorization.

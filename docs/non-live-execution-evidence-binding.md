@@ -1,7 +1,5 @@
 # Non-Live Execution Evidence Binding
 
-[简体中文](non-live-execution-evidence-binding.zh-CN.md)
-
 `quant_platform_kit.strategy_lifecycle.non_live_execution_evidence` defines `non_live_execution_evidence_binding.v1`. It freezes three previously separate facts into one verifiable record:
 
 - A frozen candidate and its immutable candidate revision digest.

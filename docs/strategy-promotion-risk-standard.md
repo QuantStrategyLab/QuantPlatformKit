@@ -1,7 +1,5 @@
 # Strategy Promotion and Risk Standard
 
-[简体中文](strategy-promotion-risk-standard.zh-CN.md)
-
 This standard defines unified gates for strategy promotion, plugin automation, AI optimization, and Kelly readiness.
 
 Research backtest reporting items, cost models, timing, data identity, and minimum observation rules appear in [QSL Backtest Standard v1](backtest-standard-v1.md) (module `research_stats`, template `qsl.backtest_report.v1`); that standard sets no numeric pass thresholds.

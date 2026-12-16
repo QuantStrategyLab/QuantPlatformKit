@@ -1,7 +1,5 @@
 # Account Identity Gate
 
-[简体中文](account-identity-gate.zh-CN.md)
-
 The account identity gate sits in front of a platform's order-submission port and stays separate from strategy formulas, position sizing, and plugin signals. It compares read-only broker account metadata against the reviewed target in `RUNTIME_TARGET_JSON`. Strategies and plugins cannot bypass or alter this check.
 
 ## Runtime target configuration

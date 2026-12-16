@@ -1,7 +1,5 @@
 # Broker Reconciliation Continuity Contract for Legacy Live Baselines
 
-[简体中文](broker-reconciliation-continuity.zh-CN.md)
-
 `RECONCILE_ONLY` is the protective state entered by a legacy live baseline
 after migration, configuration drift, or runtime anomalies. It permits
 read-only verification while blocking normal strategy order placement. Service

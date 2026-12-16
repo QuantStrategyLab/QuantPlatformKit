@@ -1,7 +1,5 @@
 # Runtime Execution Environment Contract
 
-[简体中文](runtime-execution-environment.zh-CN.md)
-
 Previously, `dry_run_only` overloaded both local previews and broker PAPER accounts, blurring side-effect-free simulation with broker PAPER execution. Runtime targets now use `execution_environment` to declare exact side-effect boundaries:
 
 | Value | `dry_run_only` | Permitted side effects |

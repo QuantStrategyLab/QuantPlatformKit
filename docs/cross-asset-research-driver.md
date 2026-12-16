@@ -1,7 +1,5 @@
 # Cross-Asset Research Driver Contract
 
-[简体中文](cross-asset-research-driver.zh-CN.md)
-
 ## Goals and boundaries
 
 `research_driver_terminal.v1` provides a uniform P1-P3 research terminal format across US, CN, HK, and Crypto domains. It aggregates identities of previously generated and validated artifacts without fetching data, running backtests, reading strategy catalogs, or connecting to brokers.

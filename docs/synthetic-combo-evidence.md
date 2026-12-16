@@ -1,7 +1,5 @@
 # Synthetic Combo Evidence
 
-[简体中文](synthetic-combo-evidence.zh-CN.md)
-
 - Produces `learning_only` synthetic combo research evidence only.
 - Outputs always fix `promotion_eligible=false`, `live_ready=false`, and `synthetic=true`.
 - Evaluates whether correlated strategy sleeves held together require a group risk-sleeve haircut.

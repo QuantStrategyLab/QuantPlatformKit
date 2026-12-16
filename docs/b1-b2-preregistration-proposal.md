@@ -49,7 +49,7 @@ PR 或 CI 绿色不等于研究环境已安装该版本，也不证明相互叠�
 
 上述 `existing_cap` 是本研究作用域已批准风险/仓位/产品/现金上限的
 共同最小值；单位为资金暴露。不能把 QPK `bet_loss_risk_share` 的旧字段
-直接当暴露，单位与换算见[Kelly 契约](kelly-contract-v2.zh-CN.md)。
+直接当暴露，单位与换算见[Kelly 契约](kelly-contract-v2.md)。
 forecast_vol 和 target_vol 必须同一预测期、同一收益定义和单位。
 目标波动、EWMA decay、HAR 窗口/模型变体/重拟合周期均 **PENDING**；
 不能依据 holdout 或主比较结果选它们。候选笛卡尔积须显式列出、审批后

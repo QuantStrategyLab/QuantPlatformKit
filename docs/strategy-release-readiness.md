@@ -1,7 +1,5 @@
 # Strategy Release Readiness Gate
 
-[简体中文](strategy-release-readiness.zh-CN.md)
-
 `assess_strategy_release_readiness` is a pre-release pure function shared across strategies, platforms, and plugins. It never connects to brokers, mutates parameters, deploys services, or places orders.
 
 `StrategyReleaseReadiness.build_manifest()` generates a loadable `StrategyReleaseManifest` only when all of the following pass:

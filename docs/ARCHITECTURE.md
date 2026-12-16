@@ -1,6 +1,6 @@
 # QuantStrategyLab Architecture
 
-[Specification index](README.md) · [中文](ARCHITECTURE.zh-CN.md). Use the index for topic navigation and the historical plugin boundary when reading legacy mount examples.
+[Specification index](README.md). Use the index for topic navigation and the historical plugin boundary when reading legacy mount examples.
 
 > Architecture reference for the QuantStrategyLab ecosystem.
 > Layer responsibilities, data flow, design patterns, and naming conventions across all repositories.

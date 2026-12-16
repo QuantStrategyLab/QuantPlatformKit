@@ -1,7 +1,5 @@
 # Kelly Contract v2 (Research-Only)
 
-[简体中文](kelly-contract-v2.zh-CN.md)
-
 This document specifies QPK Kelly helper units and compatibility boundaries. It grants no paper or live trading authority and leaves trading consumers unchanged.
 
 ## Units
