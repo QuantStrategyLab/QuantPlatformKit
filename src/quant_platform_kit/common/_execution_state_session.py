@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
 import stat
-import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -20,11 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-from ._execution_state_helpers import (
-    _clean_relative_key,
-    _first_non_empty,
-    _parse_cloud_uri,
-)
+from ._account_run_lease import Lease, lease_uri
 from ._execution_state_store import ExecutionMarkerStore
 from ._execution_state_submission_models import (
     _ACCOUNT_SUBMISSION_LOCKS,
@@ -99,6 +93,7 @@ class AccountSubmissionSession:
         _account_mutex: threading.RLock
         _writer_identity: tuple | None
         _deployment_identity: DeploymentWriterIdentity | None
+        _run_lease: Lease | None
         _process_binding: tuple[int, str] | None
         _failed: bool
         _issued: dict[str, AccountSubmissionGrant]
@@ -126,6 +121,7 @@ class AccountSubmissionSession:
         observed_lifecycle_id: Any = _UNSET,
         clock: Callable[[], Any] | None = None,
         writer_identity: DeploymentWriterIdentity | None = None,
+        run_lease: Lease | None = None,
     ):
         if not isinstance(store, ExecutionMarkerStore) or not (store.cloud_prefix_uri or store.local_dir):
             raise AccountSubmissionError("existing durable execution store required")
@@ -147,6 +143,9 @@ class AccountSubmissionSession:
             },
         )
         account_root = "v1/" + submission_binding_digest({"broker": broker, "account_id": account})
+        if run_lease is not None and (not isinstance(run_lease, Lease) or run_lease.manager.uri != lease_uri(store, account_root)):
+            raise AccountSubmissionError("invalid account run lease binding")
+        object.__setattr__(self, "_run_lease", run_lease)
         object.__setattr__(self, "store", store)
         object.__setattr__(self, "broker", broker)
         object.__setattr__(self, "account_id", account)
@@ -181,15 +180,14 @@ class AccountSubmissionSession:
             account_mutex = _ACCOUNT_SUBMISSION_LOCKS.setdefault(lock_key, threading.RLock())
         object.__setattr__(self, "_account_mutex", account_mutex)
 
-    def require_writer_authority(self) -> None:
-        """Confirm the existing writer contract without issuing a grant.
+    def _require_run_lease(self) -> None:
+        if self._run_lease is not None:
+            self._run_lease.manager.assert_held(self._run_lease)
 
-        Local exclusion ends here. Dispatch must still acquire its own guard.
-        Cloud ownership is permanent; only an opt-in deployment writer identity
-        lets a same-generation restart regain it.
-        """
+    def require_writer_authority(self) -> None:
+        """Confirm authority without a grant. Dispatch still takes its own guard."""
         with self._mutex, self._account_mutex, self._writer_guard():
-            pass
+            self._require_run_lease()
 
     @contextmanager
     def _writer_guard(self):
@@ -630,9 +628,11 @@ class AccountSubmissionSession:
         encoded = json.dumps(event, sort_keys=True, allow_nan=False)
         location = self._location(event["sequence"])
         try:
+            if self.store.cloud_prefix_uri and self._deployment_identity is not None:
+                self.require_writer_authority()
+            else:
+                self._require_run_lease()
             if self.store.cloud_prefix_uri:
-                if self._deployment_identity is not None:
-                    self.require_writer_authority()
                 created = self.store._object_store().create_text(str(location), encoded, "application/json")
             else:
                 location = cast(Path, location)
@@ -1086,6 +1086,7 @@ class AccountSubmissionSession:
                 if observation is None or any(reservation[key] != observation[key] for key in ("valuation_at", "source_digest")):
                     raise AccountSubmissionError("account risk reservation is stale")
             if any(a["certainty"] in {"PREPARED", "UNKNOWN"} for a in state["attempts"].values()):
+                self._require_run_lease()
                 raise AccountSubmissionError("unresolved UNKNOWN/account submission")
             if self.account_domain is not None and any(
                 a["order_sha256"] == digest and not a.get("reduction") for a in state["attempts"].values()
@@ -1169,8 +1170,7 @@ class AccountSubmissionSession:
                     raise AccountSubmissionError("grant no longer prepared")
                 if attempt.get("new_risk") and current["circuit_breaker_open"]:
                     raise AccountSubmissionError("new risk prohibited by circuit breaker")
-                # Acquire cross-process exclusion after the preliminary read;
-                # only a read inside this guard may authorize the broker write.
+                # Exclusion follows the preliminary read; only an in-guard read authorizes the write.
                 with self._writer_guard() as confirm_writer:
                     current = self._owned_grant(grant)
                     attempt = current["attempts"][grant.attempt_id]
@@ -1179,6 +1179,7 @@ class AccountSubmissionSession:
                     if attempt.get("new_risk") and current["circuit_breaker_open"]:
                         raise AccountSubmissionError("new risk prohibited by circuit breaker")
                     confirm_writer()
+                    self._require_run_lease()
                     self._used.add(grant.attempt_id)
                     try:
                         confirm_writer()
@@ -1294,5 +1295,3 @@ class AccountSubmissionSession:
             if invalid:
                 raise AccountSubmissionError("invalid/non-monotonic broker observation; UNKNOWN persisted")
             return True
-
-
