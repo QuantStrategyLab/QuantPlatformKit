@@ -16,6 +16,7 @@ from quant_platform_kit.risk.pilot_live_cap import seal_document
 from pilot_reservation_support import (
     LATER, NOW, ORDER, SELL, approval, guard, port, prepare, reconcile, recovery, reviewed, snapshot,
 )
+from test_pilot_execution_limits import CAP_RAW, document, parse, quote
 
 
 def report(status, filled=0, broker="order-a", price=50):
@@ -34,12 +35,41 @@ def test_create_only_no_migration_or_reset(tmp_path):
     store = FilePilotCapStateStore(tmp_path / "cap")
     body = json.loads(json.loads(store.load()[0])["body"])
     for bad in ("bad", seal_document(body | {"schema_version": "pilot-live-cap-account.v1"}),
+                seal_document(body | {"schema_version": "pilot-live-cap-account.v2"}),
                 seal_document(body | {"guard": "bad"}), seal_document(body | {"pending": {}}),
                 seal_document({k: v for k, v in body.items() if k != "daily_latched_at"})):
         assert store.compare_and_set(bad, store.load()[1])
         with pytest.raises(PilotCapRejected, match="STATE_INVALID"):
             risk.reserve_order(ORDER, facts=snapshot())
         assert store.load()[0] == bad
+
+
+def test_v3_round_trip_preserves_substitutions_contracts_and_pending_order(tmp_path):
+    data = document(("QLD", "QQQM"), substitutions={"QQQ": "QQQM"})
+    data["execution_universe"]["QQQM"]["con_id"] = 9007199254740993
+    risk = guard(tmp_path, initialize=True, config=(CAP_RAW, parse(data)))
+    facts = snapshot()
+    quotes = {"QLD": quote(), "QQQM": quote("QQQM")}
+    facts = replace(facts, exposure=replace(facts.exposure, quotes=quotes))
+    item = risk.reserve_order(replace(ORDER, symbol="QQQM"), facts=facts)
+    saved, _ = FilePilotCapStateStore(tmp_path / "cap").load()
+    state = guard(tmp_path, config=(CAP_RAW, parse(data))).read_state()
+    assert state.schema_version == "pilot-live-cap-account.v3"
+    assert state.pending == (item,)
+    for key in ("substitution_table", "substitution_digest", "execution_universe"):
+        assert state.execution_limits[key] == data[key]
+    assert state._dump() == saved
+
+
+@pytest.mark.parametrize("change", [{"con_id": 99}, {"primary_exchange": "OTHER"}])
+def test_changed_contract_under_same_approval_cannot_reserve(tmp_path, change):
+    risk = guard(tmp_path, initialize=True)
+    universe = document()["execution_universe"]
+    universe["QLD"].update(change)
+    restarted = guard(tmp_path, config=approval(execution_universe=universe))
+    with pytest.raises(PilotCapRejected, match="PILOT_APPROVAL_INVALID"):
+        restarted.reserve_order(ORDER, facts=snapshot())
+    assert risk.read_state().pending == ()
 
 
 def test_crash_before_grant_never_times_out_or_rolls_over(tmp_path):

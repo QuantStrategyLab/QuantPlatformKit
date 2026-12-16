@@ -19,6 +19,7 @@ from quant_platform_kit.risk.pilot_execution_limits import (
     evaluate_symbol_exposure,
     order_notional_bound,
     parse_pilot_execution_limits,
+    substitution_digest,
 )
 from quant_platform_kit.risk.pilot_live_cap import PilotCapBinding, parse_pilot_cap_record
 from quant_platform_kit.risk.v2_policy import load_v2_policy
@@ -30,16 +31,20 @@ SPEC = load_v2_policy()
 BINDING = PilotCapBinding("synthetic", SPEC.spec_digest, "broker-x", "opaque-a")
 SIGNED = "2026-12-07T00:00:00Z"
 EXPIRES = "2026-12-09T00:00:00Z"
-CAP = parse_pilot_cap_record(json.dumps({
+CAP_RAW = json.dumps({
     **asdict(BINDING), "schema_version": "pilot-live-cap.v1", "signed_by": "owner",
     "signed_at": SIGNED, "valid_until": EXPIRES, "current_step": 1,
     "steps": [{"step": 1, "max_capital": "1000", "max_loss": "50"}],
-}))
+})
+CAP = parse_pilot_cap_record(CAP_RAW)
 BUY = OrderIntent("QLD", "buy", 2, "limit", 50, "DAY")
 SELL = replace(BUY, side="sell")
+SIGNALS = ("QLD", "QQQ", "GLD", "SPY", "XLK", "IEF", "SHY", "SCHD")
 
 
-def document(symbols=("QLD", "QQQ")):
+def document(symbols=("QLD", "QQQ"), *, substitutions=None):
+    table = {s: s for s in SIGNALS} | (substitutions or {})
+    signals = {execution: signal for signal, execution in table.items()}
     return {
         **asdict(BINDING), "schema_version": "pilot-execution-limits.v1",
         "strategy_version": SPEC.spec["spec_version"], "target_id": "target-a", "stage": "A",
@@ -49,6 +54,11 @@ def document(symbols=("QLD", "QQQ")):
         "max_order_notional_usd": "100", "max_daily_turnover_usd": "300",
         "max_daily_loss_usd": "20", "pnl_tolerance_usd": "0.01",
         "allowed_symbols": list(symbols), "max_position_usd_by_symbol": dict.fromkeys(symbols, "300"),
+        "substitution_table": table, "substitution_digest": substitution_digest(table),
+        "execution_universe": {
+            symbol: {"signal_symbol": signals.get(symbol, symbol), "con_id": index, "primary_exchange": "TEST"}
+            for index, symbol in enumerate(symbols, 1)
+        },
         "nominal_caps": dict.fromkeys(symbols, 0.3),
         "product_leverage_factors": {s: 2 if s == "QLD" else 1 for s in symbols},
         "total_nominal_exposure_cap": 1, "total_effective_exposure_cap": 1.2, "max_positions": 2,
@@ -72,9 +82,9 @@ def limits(**changes):
 
 
 def test_only_active_frozen_symbols_are_eligible_and_approval_is_immutable():
-    active = ("QLD", "QQQ", "GLD", "SPY", "XLK", "IEF", "SHY", "SCHD")
-    approved = parse(document(active), now=CAP.signed_at)
-    assert approved.allowed_symbols == frozenset(active)
+    approved = parse(document(SIGNALS), now=CAP.signed_at)
+    assert approved.allowed_symbols == frozenset(SIGNALS)
+    assert approved.substitution_table == {s: s for s in SIGNALS}
     assert approved.cap_record is CAP
     with pytest.raises(TypeError):
         approved.nominal_caps["QLD"] = 1

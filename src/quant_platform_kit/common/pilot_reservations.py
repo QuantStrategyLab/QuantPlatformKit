@@ -37,7 +37,7 @@ from ._pilot_cap_shared import (
     PilotCapRejected, PilotCapStateStore, _CAS_ATTEMPTS, _aware,
 )
 
-_SCHEMA = "pilot-live-cap-account.v2"
+_SCHEMA = "pilot-live-cap-account.v3"
 _APPROVAL = "PILOT_APPROVAL_INVALID"
 _UNCERTAIN = "PILOT_RESERVATION_UNCERTAIN"
 _OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete")
@@ -114,14 +114,14 @@ def _execution_limits(limits: PilotExecutionLimits) -> dict[str, Any]:
     """Persist the approved values alongside the separately bound cap record."""
     def encode(value):
         if isinstance(value, Mapping):
-            return {key: encode(item) for key, item in value.items()}
+            return {key: encode(value[key]) for key in sorted(value)}
         if isinstance(value, frozenset):
             return sorted(value)
         if isinstance(value, Decimal):
             return str(value)
         return value
 
-    return {key: encode(getattr(limits, key)) for key in _EXECUTION_FIELDS}
+    return {key: encode(getattr(limits, key)) for key in sorted(_EXECUTION_FIELDS)}
 
 
 def _fills(items: tuple[PilotFill, ...]) -> dict[str, PilotFill]:
