@@ -9,7 +9,13 @@ from zoneinfo import ZoneInfo
 
 from quant_platform_kit.common.exchange_full_day_closures_2026 import (
     XHKG_FULL_DAY_CLOSURES_2026,
+    XNYS_FULL_DAY_CLOSURES,
     XNYS_FULL_DAY_CLOSURES_2026,
+    XNYS_FULL_DAY_CLOSURES_2027,
+)
+from quant_platform_kit.strategy_lifecycle._contracts_observation import (
+    exchange_holiday_calendar_readiness,
+    resolve_return_observation_contract,
 )
 from quant_platform_kit.common.us_equity_sessions import (
     Session,
@@ -386,6 +392,36 @@ class HKEquityAndFuturesTests(unittest.TestCase):
         )
         self.assertEqual(us_closed.phase, MarketPhase.CLOSED)
         self.assertFalse(us_closed.is_open)
+
+        for holiday_dt in (
+            datetime(2027, 1, 1, 10, 0, tzinfo=ET),
+            datetime(2027, 6, 18, 10, 0, tzinfo=ET),
+            datetime(2027, 7, 5, 10, 0, tzinfo=ET),
+            datetime(2027, 12, 24, 10, 0, tzinfo=ET),
+        ):
+            us_2027_closed = evaluate_market_session(
+                MarketProfileId.US_EQUITY_23X5,
+                holiday_dt,
+                is_trading_day=lambda d: d.weekday() < 5 and d.isoformat() not in XNYS_FULL_DAY_CLOSURES,
+            )
+            self.assertEqual(us_2027_closed.phase, MarketPhase.CLOSED)
+            self.assertFalse(us_2027_closed.is_open)
+
+        self.assertEqual(len(XNYS_FULL_DAY_CLOSURES_2027), 10)
+        us_contract = resolve_return_observation_contract("us_equity")
+        self.assertEqual(us_contract.holiday_coverage_end, date(2027, 12, 31))
+        self.assertEqual(
+            exchange_holiday_calendar_readiness(
+                us_contract, span_start=date(2026, 12, 1), span_end=date(2027, 12, 31)
+            ),
+            (True, "published_exchange_closures_2027"),
+        )
+        self.assertEqual(
+            exchange_holiday_calendar_readiness(
+                us_contract, span_start=date(2027, 12, 1), span_end=date(2028, 1, 5)
+            ),
+            (False, "exchange_holiday_coverage_exceeded"),
+        )
 
         hk_closed = evaluate_market_session(
             MarketProfileId.HK_EQUITY,

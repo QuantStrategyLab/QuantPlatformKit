@@ -997,10 +997,20 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         self.assertEqual(out_of_range.status, "incomplete_calendar")
         self.assertIn("coverage_exceeded", out_of_range.detail)
 
+        # 2027 New Year's Day (2027-01-01) is covered by the published 2027 XNYS calendar.
+        nyd_2027 = live_run_records_to_return_series_result(
+            [
+                {"recorded_at": "2026-12-31T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
+                {"recorded_at": "2027-01-04T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
+            ],
+            domain="us_equity",
+        )
+        self.assertEqual(nyd_2027.status, "ok")
+
         future = live_run_records_to_return_series_result(
             [
-                {"recorded_at": "2027-01-04T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
-                {"recorded_at": "2027-01-05T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
+                {"recorded_at": "2028-01-03T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
+                {"recorded_at": "2028-01-04T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
             ],
             domain="us_equity",
         )

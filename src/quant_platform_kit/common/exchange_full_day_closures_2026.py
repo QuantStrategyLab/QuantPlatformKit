@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import date
 
-# https://www.nyse.com/trade/hours-calendars — 2026 full-day closures.
+# https://www.nyse.com/trade/hours-calendars — 2026 & 2027 full-day closures (aligned with ShadowResearch specs/csa22-v3).
 XNYS_HOLIDAY_SOURCE_2026 = "https://www.nyse.com/trade/hours-calendars"
 XNYS_HOLIDAY_COVERAGE_2026 = (date(2026, 1, 1), date(2026, 12, 31))
 XNYS_FULL_DAY_CLOSURES_2026: frozenset[str] = frozenset(
@@ -30,6 +30,27 @@ XNYS_FULL_DAY_CLOSURES_2026: frozenset[str] = frozenset(
     }
 )
 # Half days (still sessions): 2026-11-27, 2026-12-24.
+
+XNYS_HOLIDAY_SOURCE_2027 = "https://www.nyse.com/trade/hours-calendars"
+XNYS_HOLIDAY_COVERAGE_2027 = (date(2027, 1, 1), date(2027, 12, 31))
+XNYS_FULL_DAY_CLOSURES_2027: frozenset[str] = frozenset(
+    {
+        "2027-01-01",
+        "2027-01-18",
+        "2027-02-15",
+        "2027-03-26",
+        "2027-05-31",
+        "2027-06-18",
+        "2027-07-05",
+        "2027-09-06",
+        "2027-11-25",
+        "2027-12-24",
+    }
+)
+# Half days (still sessions): 2027-11-26.
+
+XNYS_HOLIDAY_COVERAGE = (date(2026, 1, 1), date(2027, 12, 31))
+XNYS_FULL_DAY_CLOSURES: frozenset[str] = XNYS_FULL_DAY_CLOSURES_2026 | XNYS_FULL_DAY_CLOSURES_2027
 
 # HKEX Securities Market circular CT/075/25 (published 2025-06-02).
 XHKG_HOLIDAY_SOURCE_2026 = (
@@ -61,7 +82,12 @@ __all__ = [
     "XHKG_FULL_DAY_CLOSURES_2026",
     "XHKG_HOLIDAY_COVERAGE_2026",
     "XHKG_HOLIDAY_SOURCE_2026",
+    "XNYS_FULL_DAY_CLOSURES",
     "XNYS_FULL_DAY_CLOSURES_2026",
+    "XNYS_FULL_DAY_CLOSURES_2027",
+    "XNYS_HOLIDAY_COVERAGE",
     "XNYS_HOLIDAY_COVERAGE_2026",
+    "XNYS_HOLIDAY_COVERAGE_2027",
     "XNYS_HOLIDAY_SOURCE_2026",
+    "XNYS_HOLIDAY_SOURCE_2027",
 ]
