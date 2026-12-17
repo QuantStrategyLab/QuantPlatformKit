@@ -12,9 +12,10 @@ from quant_platform_kit.common.exchange_full_day_closures_2026 import (
     XHKG_FULL_DAY_CLOSURES_2026,
     XHKG_HOLIDAY_COVERAGE_2026,
     XHKG_HOLIDAY_SOURCE_2026,
-    XNYS_FULL_DAY_CLOSURES_2026,
-    XNYS_HOLIDAY_COVERAGE_2026,
+    XNYS_FULL_DAY_CLOSURES,
+    XNYS_HOLIDAY_COVERAGE,
     XNYS_HOLIDAY_SOURCE_2026,
+    XNYS_HOLIDAY_SOURCE_2027,
 )
 
 # ── Return observation / annualization contract ─────────────────────
@@ -82,9 +83,10 @@ _SYNTHETIC_HOLIDAY_SOURCES: frozenset[str] = frozenset(
     }
 )
 
-_PUBLISHED_EXCHANGE_HOLIDAY_SOURCES_2026: frozenset[str] = frozenset(
+_PUBLISHED_EXCHANGE_HOLIDAY_SOURCES: frozenset[str] = frozenset(
     {
         XNYS_HOLIDAY_SOURCE_2026,
+        XNYS_HOLIDAY_SOURCE_2027,
         XHKG_HOLIDAY_SOURCE_2026,
     }
 )
@@ -94,6 +96,14 @@ def is_synthetic_holiday_source(holiday_source: str) -> bool:
     """Return True when the source must not be treated as real exchange evidence."""
     text = str(holiday_source or "").strip().lower()
     return (not text) or text in _SYNTHETIC_HOLIDAY_SOURCES
+
+
+def _published_exchange_closure_reason(span_end: date) -> str:
+    return (
+        "published_exchange_closures_2026"
+        if span_end <= date(2026, 12, 31)
+        else "published_exchange_closures_2027"
+    )
 
 
 def exchange_holiday_calendar_readiness(
@@ -126,8 +136,8 @@ def exchange_holiday_calendar_readiness(
         if span_start < contract.holiday_coverage_start or span_end > contract.holiday_coverage_end:
             return False, "exchange_holiday_coverage_exceeded"
         source = str(contract.holiday_source or "").strip()
-        if source in _PUBLISHED_EXCHANGE_HOLIDAY_SOURCES_2026:
-            return True, "published_exchange_closures_2026"
+        if source in _PUBLISHED_EXCHANGE_HOLIDAY_SOURCES:
+            return True, _published_exchange_closure_reason(span_end)
         # Non-synthetic caller-attested overlays remain allowed inside their coverage.
         return True, "caller_supplied_exchange_holidays"
     return False, f"unsupported_calendar_id:{calendar_id}"
@@ -304,10 +314,10 @@ _DOMAIN_RETURN_OBSERVATION_CONTRACTS: Mapping[str, ReturnObservationContract] = 
         calendar_id="XNYS",
         periods_per_year=_EQUITY_PERIODS_PER_YEAR,
         domain="us_equity",
-        session_holidays=XNYS_FULL_DAY_CLOSURES_2026,
-        holiday_source=XNYS_HOLIDAY_SOURCE_2026,
-        holiday_coverage_start=XNYS_HOLIDAY_COVERAGE_2026[0],
-        holiday_coverage_end=XNYS_HOLIDAY_COVERAGE_2026[1],
+        session_holidays=XNYS_FULL_DAY_CLOSURES,
+        holiday_source=XNYS_HOLIDAY_SOURCE_2027,
+        holiday_coverage_start=XNYS_HOLIDAY_COVERAGE[0],
+        holiday_coverage_end=XNYS_HOLIDAY_COVERAGE[1],
     ),
     "cn_equity": ReturnObservationContract(
         calendar_id="XSHG",

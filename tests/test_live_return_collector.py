@@ -999,8 +999,8 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
 
         future = live_run_records_to_return_series_result(
             [
-                {"recorded_at": "2027-01-04T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
-                {"recorded_at": "2027-01-05T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
+                {"recorded_at": "2028-01-03T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
+                {"recorded_at": "2028-01-04T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
             ],
             domain="us_equity",
         )
