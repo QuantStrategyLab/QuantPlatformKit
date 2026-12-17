@@ -98,6 +98,14 @@ def is_synthetic_holiday_source(holiday_source: str) -> bool:
     return (not text) or text in _SYNTHETIC_HOLIDAY_SOURCES
 
 
+def _published_exchange_closure_reason(span_end: date) -> str:
+    return (
+        "published_exchange_closures_2026"
+        if span_end <= date(2026, 12, 31)
+        else "published_exchange_closures_2027"
+    )
+
+
 def exchange_holiday_calendar_readiness(
     contract: ReturnObservationContract,
     *,
@@ -129,8 +137,7 @@ def exchange_holiday_calendar_readiness(
             return False, "exchange_holiday_coverage_exceeded"
         source = str(contract.holiday_source or "").strip()
         if source in _PUBLISHED_EXCHANGE_HOLIDAY_SOURCES:
-            reason = "published_exchange_closures_2026" if span_end <= date(2026, 12, 31) else "published_exchange_closures_2027"
-            return True, reason
+            return True, _published_exchange_closure_reason(span_end)
         # Non-synthetic caller-attested overlays remain allowed inside their coverage.
         return True, "caller_supplied_exchange_holidays"
     return False, f"unsupported_calendar_id:{calendar_id}"
