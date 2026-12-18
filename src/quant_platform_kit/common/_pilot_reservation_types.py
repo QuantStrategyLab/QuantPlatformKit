@@ -79,6 +79,8 @@ class PilotRecovery:
     # Protected evidence that the new trading day opened; a day roll needs it.
     day_opened_on: date | None = None
     day_opened_at: datetime | None = None
+    # Original cap for an explicit same-step Owner re-authorization only.
+    predecessor_json: str | None = None
 
 
 @dataclass(frozen=True)

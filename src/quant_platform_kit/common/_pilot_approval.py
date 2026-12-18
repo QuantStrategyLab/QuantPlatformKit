@@ -1,4 +1,4 @@
-"""Persisted execution limits and same-step renewal of the accepted pilot cap."""
+"""Persisted execution limits and same-step pilot cap transitions."""
 
 from __future__ import annotations
 
@@ -32,15 +32,19 @@ def _execution_limits(limits: PilotExecutionLimits) -> dict[str, Any]:
     return {key: encode(getattr(limits, key)) for key in sorted(_EXECUTION_FIELDS)}
 
 
+def _predecessor(predecessor_json: str) -> PilotCapRecord:
+    try:
+        return parse_pilot_cap_record(predecessor_json)
+    except PilotCapError as exc:
+        raise PilotCapRejected(_APPROVAL) from exc
+
+
 def _renewed_guard(
     guard: str, predecessor_json: str, successor_json: str, successor: PilotCapRecord, now: datetime,
 ) -> str:
     """The stored digest authenticates the old terms even after expiry."""
     stored = _parse_state(guard)
-    try:
-        previous = parse_pilot_cap_record(predecessor_json)
-    except PilotCapError as exc:
-        raise PilotCapRejected(_APPROVAL) from exc
+    previous = _predecessor(predecessor_json)
 
     # Compare the entire signed schedule, including inactive steps and both money limits.
     if not (
@@ -62,3 +66,54 @@ def _renewed_guard(
     if stored.digest == successor.digest:
         return guard
     return replace(stored, digest=successor.digest, signed_at=successor.signed_at).dump()
+
+
+def _steps_within(predecessor_json: str, successor_json: str) -> bool:
+    previous = _record_data(predecessor_json)["steps"]
+    steps = _record_data(successor_json)["steps"]
+    # Both parsed schedules are numbered consecutively from one.
+    return len(steps) <= len(previous) and all(
+        Decimal(step[key]) <= Decimal(old[key])
+        for step, old in zip(steps, previous, strict=False)
+        for key in ("max_capital", "max_loss")
+    )
+
+
+def _limits_within(previous: dict[str, Any], successor: dict[str, Any]) -> bool:
+    # Only ceilings may decrease. Reducing a reserve or a leverage factor
+    # would allow more exposure under the same nominal limits.
+    for key, value in successor.items():
+        old = previous[key]
+        if key in {"max_position_usd_by_symbol", "nominal_caps"}:
+            if value.keys() != old.keys() or any(Decimal(v) > Decimal(old[k]) for k, v in value.items()):
+                return False
+        elif key in {
+            "max_order_notional_usd", "max_daily_turnover_usd", "pnl_tolerance_usd", "max_positions",
+            "total_nominal_exposure_cap", "total_effective_exposure_cap", "max_half_spread_bps",
+            "max_limit_deviation_bps", "max_quote_age_seconds", "max_clock_skew_seconds",
+            "max_clock_rtt_ms", "max_facts_age_seconds", "max_fuse_age_seconds",
+        }:
+            if Decimal(value) > Decimal(old):
+                return False
+        elif value != old:
+            return False
+    return True
+
+
+def _check_reauthorization(state, predecessor_json: str, successor_json: str, limits: PilotExecutionLimits) -> None:
+    stored = _parse_state(state.guard)
+    previous = _predecessor(predecessor_json)
+    successor = limits.cap_record
+    if not (
+        successor.replaces == stored.digest == previous.digest
+        and (stored.step, stored.signed_at, stored.max_loss) == (previous.step, previous.signed_at, previous.max_loss)
+        and stored.latched_at is not None
+        and successor.signed_at > stored.latched_at
+        and successor.binding == previous.binding
+        and successor.step == stored.step
+        and _steps_within(predecessor_json, successor_json)
+        and state.initial_nav_usd <= successor.max_capital
+        and limits.max_daily_loss_usd <= state.max_daily_loss_usd
+        and _limits_within(state.execution_limits, _execution_limits(limits))
+    ):
+        raise PilotCapRejected(_APPROVAL)
