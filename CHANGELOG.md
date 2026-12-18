@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- [Same-step Owner re-authorization after cumulative loss](docs/pilot-cap-renewal.md#owner-re-authorization-after-cumulative-loss)
+  through `PilotReservationGuard.recover` with `PilotRecovery.predecessor_json`.
+  Consumers must expose it only as an explicit Owner operation without order
+  authority. The daily lock and account history carry forward.
 - [Same-step pilot cap renewal](docs/pilot-cap-renewal.md) via
   `PilotReservationGuard.renew_cap` and the optional `replaces` digest.
   IB will opt in after updating its QPK pin. Existing approvals and consumers

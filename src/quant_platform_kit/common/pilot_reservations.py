@@ -26,7 +26,8 @@ from ..risk.pilot_live_cap import (
     open_document, parse_pilot_cap_record, seal_document,
 )
 from . import _pilot_observation_marker as _marker
-from ._pilot_approval import _APPROVAL, _EXECUTION_FIELDS, _execution_limits, _renewed_guard
+from ._pilot_approval import _APPROVAL, _EXECUTION_FIELDS, _check_reauthorization, _execution_limits, _renewed_guard
+from ._pilot_fills import _check_unchanged_fills, _retain_disputed_fills
 from ._pilot_reservation_types import (
     PilotFill, PilotOrderEvidence, PilotOrderReservation, PilotRecovery, PilotRiskFacts, PilotUnknownResolution,
 )
@@ -783,6 +784,8 @@ class PilotReservationGuard:
         limits = self._limits
         _check(recovery.approval_id == limits.approval_id and recovery.previous_trade_date == state.trade_date
                and recovery.previous_watermark == state.watermark)
+        if recovery.predecessor_json is not None:
+            return state
         state = self._abandon(state, facts, recovery, journal)
         _check(not state.pending)
         if state.last_gap_at is not None:
@@ -817,10 +820,15 @@ class PilotReservationGuard:
 
     def _reapprove(self, state, facts, recovery, record, now):
         limits = self._limits
-        if _parse_state(state.guard).digest != limits.cap_record.digest:
+        guard = state.guard
+        if recovery.predecessor_json is not None:
+            _check_reauthorization(state, recovery.predecessor_json, record, limits)
+            # The verified successor must pass the current capital and loss checks on its own.
+            guard = None
+        if guard is None or _parse_state(guard).digest != limits.cap_record.digest:
             _check(recovery.max_loss_reapproval == limits.max_loss_reapproval
                    and state.approval_id != limits.approval_id, _APPROVAL)
-            cap = self._cap(record, state.guard, facts, Decimal(0), now)
+            cap = self._cap(record, guard, facts, Decimal(0), now)
             if not cap.allowed:
                 raise PilotCapRejected(*cap.reasons)
             _check(cap.state is not None, _APPROVAL)
@@ -868,30 +876,8 @@ class PilotReservationGuard:
         reservation = PilotOrderReservation(uuid4().hex, intent, digest, now, item, reasons=decision.reasons)
         return replace(state, pending=(*state.pending, reservation))
 
-    @staticmethod
-    def _retain_disputed_fills(original, fills, amounts, reported):
-        # Keep gross occupancy, never release a reservation or advance
-        # the successful observation watermark on conflicting evidence.
-        retained = {item.execution_id: item for item in original.fills}
-        for key, fill in fills.items():
-            if key not in retained or fill.notional_usd > retained[key].notional_usd:
-                retained[key] = fill
-        by_order = {}
-        for fill in retained.values():
-            by_order[fill.order_key] = by_order.get(fill.order_key, 0) + fill.notional_usd
-        for key, amount in amounts.items():
-            by_order[key] = max(by_order.get(key, 0), amount)
-        # A larger disputed amount increases occupancy without rewriting history.
-        retained.update((item.execution_id, item) for item in original.fills)
-        return replace(original, fills=tuple(retained.values()),
-                       filled_turnover_usd=max(original.filled_turnover_usd, reported,
-                                               sum(by_order.values(), Decimal(0))))
-
-    def _advance(self, state, facts, now, loss, order, reconciliation, recovery, prepared,
-                 reasons, journal, retry, bound_attempt):
-        """Update coverage even if the proposed order fails its limits."""
+    def _validated_snapshot(self, state, facts, now, loss, disputed, recovery, order, bound_attempt):
         observed = facts.loss.observed_at
-        disputed = _EVIDENCE in reasons
         if observed < state.watermark or (not disputed and state.loss_evidence_stopped_at
                                           and observed < state.loss_evidence_stopped_at):
             raise PilotCapRejected("FACTS_STALE")
@@ -905,19 +891,23 @@ class PilotReservationGuard:
                 self.session.require_writer_authority()
             except Exception as exc:
                 raise PilotCapRejected("RECONCILE_ONLY") from exc
+        return fills, record
+
+    def _advance(self, state, facts, now, loss, order, reconciliation, recovery, prepared,
+                 reasons, journal, retry, bound_attempt):
+        """Update coverage even if the proposed order fails its limits."""
+        disputed = _EVIDENCE in reasons
+        fills, record = self._validated_snapshot(state, facts, now, loss, disputed, recovery, order, bound_attempt)
         original = state
         amounts = self._journal_amounts(state, journal)
         reported = exact_decimal(facts.exposure.filled_turnover_usd, "filled")
         try:
             _check_total(fills, reported)
-            if disputed:
-                # Do not settle, grant or advance coverage on disputed loss facts.
-                _check(facts.exposure.reconciled is True and facts.exposure.trade_date == state.trade_date)
-                _check({item.order_key: item for item in facts.exposure.working}
-                       == {p.working.order_key: p.working for p in state.pending if p.working})
-                _check(fills == {item.execution_id: item for item in state.fills}
-                       and reported == state.filled_turnover_usd)
-                return state
+            if disputed or (recovery and recovery.predecessor_json is not None):
+                _check_unchanged_fills(state, facts, fills, reported)
+                if disputed or reasons:
+                    return state
+                return self._reapprove(prepared, facts, recovery, record, now)
             if recovery:
                 if reasons:
                     return state
@@ -929,7 +919,10 @@ class PilotReservationGuard:
             if _REVIEW not in exc.reasons or original.trade_date != facts.exposure.trade_date:
                 raise
             reasons.extend(exc.reasons)
-            return self._retain_disputed_fills(original, fills, amounts, reported)
+            return _retain_disputed_fills(original, fills, amounts, reported)
+        return self._after_coverage(state, facts, now, order, record, reasons, journal, retry)
+
+    def _after_coverage(self, state, facts, now, order, record, reasons, journal, retry):
         if (state.loss_evidence_stopped_at is not None and not retry
                 and set(reasons) <= {"PILOT_DAILY_LOSS_LIMIT", "PILOT_MAX_LOSS_LIMIT"}):
             state = replace(state, loss_evidence_stopped_at=None, loss_evidence_reason=None,
@@ -967,6 +960,7 @@ class PilotReservationGuard:
 
     def _prepare_commit(self, state, facts, now, recovery, bound, hold=False):
         """Keep the original stops until a verified recovery passes the loss checks."""
+        stored = state
         try:
             journal = self.session._owned_grant(bound) if bound else self.session.read_state()
             state = self._journal_stops(state, journal)
@@ -975,6 +969,8 @@ class PilotReservationGuard:
             prepared = None
             if recovery:
                 _check(not self._unsaved)
+                if recovery.predecessor_json is not None:
+                    _check(state == stored)
                 prepared = self._prepare_recovery(state, facts, recovery, journal, now)
             return state, journal, prepared, ("PILOT_OBSERVATION_ONLY",) * hold
         except PilotCapRejected as exc:
@@ -995,8 +991,11 @@ class PilotReservationGuard:
         return to normal evaluation. An admitting request gets one CAS attempt.
         """
         now = self._now()
-        for _ in range(1 if admitting else _CAS_ATTEMPTS):
+        reauthorizing = recovery and recovery.predecessor_json is not None
+        for _ in range(1 if admitting or reauthorizing else _CAS_ATTEMPTS):
             stored, version = self._load_for_commit(stops, now, facts)
+            if reauthorizing:  # Never fold prior markers into a day block during re-authorization.
+                _check(len(stored.pending_observations) < _marker.MAX_MARKERS, _marker.OBSERVATION_UNRECORDED)
             day = _marker.verified_day(stored, facts, recovery)
             if day is None:
                 return self._unmarked(facts, stops, now)
