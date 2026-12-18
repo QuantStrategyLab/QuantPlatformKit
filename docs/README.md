@@ -22,6 +22,7 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Runtime-selectable allowlist v1](runtime-selectable-allowlist-v1.md): platform-selectable profiles without lifecycle or live authority.
 - [Account identity gate](account-identity-gate.md): read-only account metadata verification and `observe`/`enforce` boundaries.
 - [Account new-risk gate](account-new-risk-gate.md): reconciliation health axes, capital envelope, Policy A drift gate and persistent `CIRCUIT_BREAKER_OPEN` log.
+- [Same-step pilot cap renewal](pilot-cap-renewal.md) covers predecessor verification, lock preservation and consumer rollout.
 - [Account owner fence operations](account-owner-fence-ops.md): `claim_account_owner` exclusive fence and manual handoff steps.
 - [Immutable execution outcomes](execution-outcomes.md): create-only `execution_markers/` and `execution_outcomes/` separation.
 - [Execution receipt contract v1](execution-receipt-contract.md): redacted `qsl_execution_receipt.v1` outcomes attached to runtime reports.
