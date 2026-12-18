@@ -26,6 +26,7 @@ from ..risk.pilot_live_cap import (
     open_document, parse_pilot_cap_record, seal_document,
 )
 from . import _pilot_observation_marker as _marker
+from ._pilot_approval import _APPROVAL, _EXECUTION_FIELDS, _execution_limits, _renewed_guard
 from ._pilot_reservation_types import (
     PilotFill, PilotOrderEvidence, PilotOrderReservation, PilotRecovery, PilotRiskFacts, PilotUnknownResolution,
 )
@@ -38,12 +39,8 @@ from ._pilot_cap_shared import (
 )
 
 _SCHEMA = "pilot-live-cap-account.v3"
-_APPROVAL = "PILOT_APPROVAL_INVALID"
 _UNCERTAIN = "PILOT_RESERVATION_UNCERTAIN"
 _OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete")
-_EXECUTION_FIELDS = {field.name for field in fields(PilotExecutionLimits)} - {
-    "cap_record", "approval_id", "initial_nav_usd", "max_daily_loss_usd",
-}
 
 
 @dataclass(frozen=True)
@@ -108,20 +105,6 @@ class PilotRiskDecision:
 def _check(condition: bool, code: str = _REVIEW) -> None:
     if not condition:
         raise PilotCapRejected(code)
-
-
-def _execution_limits(limits: PilotExecutionLimits) -> dict[str, Any]:
-    """Persist the approved values alongside the separately bound cap record."""
-    def encode(value):
-        if isinstance(value, Mapping):
-            return {key: encode(value[key]) for key in sorted(value)}
-        if isinstance(value, frozenset):
-            return sorted(value)
-        if isinstance(value, Decimal):
-            return str(value)
-        return value
-
-    return {key: encode(getattr(limits, key)) for key in sorted(_EXECUTION_FIELDS)}
 
 
 def _fills(items: tuple[PilotFill, ...]) -> dict[str, PilotFill]:
@@ -819,6 +802,18 @@ class PilotReservationGuard:
                             filled_turnover_usd=Decimal(0), day_start_nav_usd=_positive(recovery.previous_close_nav_usd),
                             daily_latched_at=None, daily_latched_on=None)
         return state
+
+    def renew_cap(self, *, predecessor_json: str) -> PilotRiskState:
+        """Apply the pinned same-step successor without releasing any lock or reservation."""
+        with self._lock:
+            self.session.require_writer_authority()
+            state, version = self._load()
+            guard = _renewed_guard(state.guard, predecessor_json, self._record(), self._limits.cap_record, self._now())
+            renewed = replace(state, guard=guard)
+            _check(self._approved(renewed), _APPROVAL)
+            if guard != state.guard:
+                _check(self._save(renewed, version), "STATE_CONFLICT")
+            return renewed
 
     def _reapprove(self, state, facts, recovery, record, now):
         limits = self._limits

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- [Same-step pilot cap renewal](docs/pilot-cap-renewal.md) via
+  `PilotReservationGuard.renew_cap` and the optional `replaces` digest.
+  IB will opt in after updating its QPK pin. Existing approvals and consumers
+  require no migration.
 - Credential-free, immutable `NotificationIntent` and report-safe Telegram
   receipts while retaining existing sender interfaces.
 - Structured, JSON, token-literal, and chained-exception redaction helpers,

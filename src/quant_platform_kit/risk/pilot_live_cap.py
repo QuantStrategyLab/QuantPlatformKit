@@ -7,7 +7,8 @@ input refuses new risk.
   digest, the comparison and the persisted state all see the same number.
 * The record is trusted only when its digest equals the digest pinned in the
   deployment configuration; ``signed_by`` alone proves nothing.
-* A replacement record needs a higher step and a later signature.
+* A replacement here needs a higher step and a later signature. Same-step
+  renewal is a separate operation on PilotReservationGuard.
 * The max-loss latch is judged before record replacement.  Only a replacement
   signed after the latch tripped clears it.
 """
@@ -74,6 +75,7 @@ class PilotCapRecord:
     max_capital: Decimal
     max_loss: Decimal
     digest: str
+    replaces: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,14 +124,13 @@ def _step(value: Any, name: str) -> int:
     return value
 
 
-def _object(text: Any, fields: set[str], name: str) -> dict[str, Any]:
+def _decode(text: Any, name: str) -> Any:
     if not isinstance(text, str):
         raise PilotCapError(f"{name} must be JSON text")
     try:
-        data = strict_json_loads(text)
+        return strict_json_loads(text)
     except (ValueError, RecursionError):
         raise PilotCapError(f"{name} is not strict JSON") from None
-    return _exact_fields(data, fields, name)
 
 
 def _exact_fields(data: Any, fields: set[str], name: str) -> dict[str, Any]:
@@ -138,12 +139,24 @@ def _exact_fields(data: Any, fields: set[str], name: str) -> dict[str, Any]:
     return data
 
 
+def _record_data(record_json: str) -> dict[str, Any]:
+    data = _decode(record_json, "record")
+    if isinstance(data, dict) and "replaces" in data:
+        if not isinstance(data["replaces"], str) or not _HEX64.fullmatch(data["replaces"]):
+            raise PilotCapError("replaces must be a canonical record digest")
+        return _exact_fields(data, _RECORD_FIELDS | {"replaces"}, "record")
+    return _exact_fields(data, _RECORD_FIELDS, "record")
+
+
+def _record_digest(data: dict[str, Any]) -> str:
+    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 def pilot_cap_record_digest(record_json: str) -> str:
     """SHA-256 of the canonical record; pin this value in trusted configuration."""
 
-    data = _object(record_json, _RECORD_FIELDS, "record")
-    canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return _record_digest(_record_data(record_json))
 
 
 def seal_document(data: dict[str, Any]) -> str:
@@ -157,15 +170,15 @@ def seal_document(data: dict[str, Any]) -> str:
 
 
 def open_document(text: Any, fields: set[str]) -> dict[str, Any]:
-    sealed = _object(text, {"body", "sha256"}, "sealed document")
+    sealed = _exact_fields(_decode(text, "sealed document"), {"body", "sha256"}, "sealed document")
     body = sealed["body"]
     if not isinstance(body, str) or hashlib.sha256(body.encode("utf-8", "replace")).hexdigest() != sealed["sha256"]:
         raise PilotCapError("document checksum mismatch")
-    return _object(body, fields, "document")
+    return _exact_fields(_decode(body, "document"), fields, "document")
 
 
 def parse_pilot_cap_record(record_json: str) -> PilotCapRecord:
-    data = _object(record_json, _RECORD_FIELDS, "record")
+    data = _record_data(record_json)
     if data["schema_version"] != PILOT_CAP_RECORD_SCHEMA:
         raise PilotCapError("unsupported record schema")
     for field in _TEXT_FIELDS:
@@ -199,7 +212,8 @@ def parse_pilot_cap_record(record_json: str) -> PilotCapRecord:
         step=step,
         max_capital=limits[step][0],
         max_loss=limits[step][1],
-        digest=pilot_cap_record_digest(record_json),
+        digest=_record_digest(data),
+        replaces=data.get("replaces"),
     )
 
 
