@@ -33,6 +33,7 @@ permissions:
 jobs:
   open-prs:
     runs-on: ubuntu-latest
+    environment: main-credentials
     timeout-minutes: 30
     env:
       QSL_GITHUB_APP_ID: ${{ secrets.QSL_GITHUB_APP_ID }}
