@@ -24,8 +24,3 @@ Before enabling the mode for one producer, its owner must verify fresh private
 candidates, matching target/business day, central receipt, actual delivery, and
 the immediate exception path. Flag changes and deployment require owner
 approval. No new service, bot, database, scheduler or permissions are required.
-
-中文：默认保持原通知方式。完成现有日报的候选、日期、覆盖和真实送达验证后，
-负责人可批准一个平台切换。正常周期和已确认的常规订单进入同一份日报；订单结果
-未知、对账失败及运行异常继续即时通知。待确认订单和预期风控阻断须具备上述策略
-要求的绑定证据。日报使用配置的中文或英文模板。
