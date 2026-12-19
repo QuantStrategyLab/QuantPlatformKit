@@ -7,7 +7,12 @@ Read documents at the library revision used by your consumer. These are source-l
 ## Architecture and implementation
 
 - [Architecture](ARCHITECTURE.md): [layers](ARCHITECTURE.md#2-layer-descriptions), [data flow](ARCHITECTURE.md#3-data-flow), [design patterns](ARCHITECTURE.md#4-design-patterns), [naming](ARCHITECTURE.md#5-naming-conventions), [dependencies](ARCHITECTURE.md#6-dependency-graph) and [cross-cutting concerns](ARCHITECTURE.md#7-cross-cutting-concerns).
-- [Development standard: English overview](design-spec-overview.md) · [complete Chinese v1.0 standard](design-spec.md): platform/strategy development, configuration, monitoring, security and checklists. The v1.0 plugin examples are historical; see the compatibility section below before reading mount examples.
+- [Development standard overview](design-spec-overview.md) · [v1.0 development standard](design-spec.md): platform/strategy development, configuration, monitoring, security and checklists. The v1.0 plugin examples are historical; see the compatibility section below before reading mount examples.
+- [Developer guide](developer-guide.md): local development, testing, and package conventions.
+- [ADRs](adr/0001-record-architecture-decisions.md): [0001 Architecture decisions](adr/0001-record-architecture-decisions.md), [0002 Combo merge](adr/0002-combo-merge-into-strategy-packages.md), [0003 Shared QPK pin mechanism](adr/0003-shared-qpk-pin-mechanism.md), [0004 Strategy loader unification](adr/0004-strategy-loader-unification.md), [0005 Research control plane](adr/0005-research-control-plane.md).
+- [Data dictionary](data-dictionary.md) and [Unified metric catalog](unified-metric-catalog.md): shared schema and metric definitions.
+- [Market data standard](market-data-standard.md), [Market data access layer design](market-data-access-layer-design.md), and [Market data inventory](market-data-inventory.md): shared market-data contracts and sources.
+- [Quant strategy spec contract](quant-strategy-spec-contract.md), [Parameter grammar (N1)](qpk-vnext-n1-param-grammar.md), and [US equity execution translation spec](us-equity-execution-translation-spec.md): strategy spec and translation boundaries.
 - [Strategy-platform configuration](strategy-platform-spec.md): [source of truth](strategy-platform-spec.md#single-source-of-truth), [strategies](strategy-platform-spec.md#adding-a-new-strategy), [platforms](strategy-platform-spec.md#adding-a-new-platform), [validation](strategy-platform-spec.md#configuration-validation) and [scheduler timezones](strategy-platform-spec.md#scheduler-timezone-rules). Legacy plugin/config-sync examples must be read with the historical boundary below.
 - [Lifecycle AI task service migration (V2)](ai-service/task-service-v2.md): `TaskClient` V2 routing, idempotency, pending recovery and drift-review inputs.
 - [QPK downstream pin automation token configuration](qpk-repo-sync-auth.md): GitHub App installation tokens, failover, secret inventory and Binance separation.
@@ -33,7 +38,9 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Actionable attention thresholds v1](operational-attention-v1.md): `AttentionLevel` grading and transition-deduplicated Telegram alerts.
 - [Platform notification outcomes](platform-notification-outcomes.md): credential-free intents, receipts and log redaction.
 - [Unified operator format](unified-operator-format.md): five sections, count semantics and display-only rollout.
-- [Notification routing policy](notification-routing-policy.md): durable daily facts and urgent incidents.
+- [Notification routing policy](notification-routing-policy.md) and [Routine notification delivery](routine-daily-digest.md): durable daily facts, routine deferral, and urgent incidents.
+- [Runtime control](runtime-control.md), [Runtime control checks](runtime-control-checks.md), [Runtime command gate](runtime-command-gate.md), and [Durable execution commands](durable-execution-commands.md): runtime switch, command admission, and fail-closed control contracts.
+- [Capital base contract](capital-base-contract.md), [Interval return coverage](interval-return-coverage.md), [Security drawdown reference](security-drawdown-reference.md), [Strategy risk state contract](strategy-risk-state-contract.md), and [Strategy lifecycle benchmark catalog](strategy-lifecycle-benchmark-catalog.md): accounting, drawdown, and risk-state primitives.
 - [Alpaca public market data collection](alpaca-public-market-data.md): manual, read-only workflow and its secrets.
 - [Platform repository boundaries](platform-repo-boundaries.md).
 - [Lifecycle policy](strategy-lifecycle-policy.md).
@@ -63,14 +70,14 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Cross-asset research driver contract](cross-asset-research-driver.md): P1–P3 `research_driver_terminal.v1` across US, CN, HK and Crypto.
 - [Cross-asset P4/P5 forward-risk observation contract](cross-asset-forward-risk-driver.md): `forward_risk_terminal.v1` pure observation adapter.
 - [Synthetic combo evidence](synthetic-combo-evidence.md): `learning_only` correlated-group haircut evidence.
-- [Unified net return research report (中文)](unified-net-report.md): B3 `build_unified_net_report` specification.
-- [Same-frequency net return path diagnostics (中文)](net-path-diagnostics.md): `qsl.net_path_diagnostics.v1` underwater and loss-run metrics.
-- [B1/B2 continuous volatility and drawdown scaling preregistration proposal (中文)](b1-b2-preregistration-proposal.md): offline study proposal.
-- [Operational shadow and statistical edge dual-gate proposal (中文)](promotion-dual-gate-proposal.md): proposed O/S review gates.
+- [Unified net return research report](unified-net-report.md): B3 `build_unified_net_report` specification.
+- [Same-frequency net return path diagnostics](net-path-diagnostics.md): `qsl.net_path_diagnostics.v1` underwater and loss-run metrics.
+- [B1/B2 continuous volatility and drawdown scaling preregistration proposal](b1-b2-preregistration-proposal.md): offline study proposal.
+- [Operational shadow and statistical edge dual-gate proposal](promotion-dual-gate-proposal.md): proposed O/S review gates.
 
 ## Historical compatibility
 
-- [Cross-asset integration plan (中文)](cross-asset-integration-plan.md): **HISTORICAL / no authority effect**. CN and Crypto repositories were retired in Batch 1; retained for contract and inventory traceability only.
+- [Cross-asset integration plan](cross-asset-integration-plan.md): **HISTORICAL / no authority effect**. CN and Crypto repositories were retired in Batch 1; retained for contract and inventory traceability only.
 - [Legacy plugin runtime contract](strategy-plugin-runtime-contract.md): **HISTORICAL / no authority effect**. Retained for replay and migration troubleshooting; not the current platform-mount specification.
 - Automatic name-based `latest_signal.json` mounts are retired. V2 observation/notification evidence does not enable Paper/Live or establish P4–P6 eligibility. A runnable composite candidate needs its own bound revisions, inputs, portfolio rules and P1–P3/target-channel evidence, as stated in the linked contract.
 
