@@ -60,7 +60,7 @@ def _submission_account(broker: str, account_id: str) -> tuple[str, str]:
     account = _submission_text(account_id)
     if broker == "ibkr":
         account = account.upper()
-        if re.fullmatch(r"(?:DU|U|F|I)[0-9]+", account) is None:
+        if re.fullmatch(r"(?:DU[A-Z]?|U|F|I)[0-9]+", account) is None:
             raise AccountSubmissionError("physical IBKR account identity required")
     return broker, account
 
