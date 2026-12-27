@@ -107,6 +107,35 @@ def test_configured_closed_session_proves_idle_without_inventing_runs(monkeypatc
     assert len(uploads) == 1
 
 
+def test_archive_due_check_merges_target_market_context():
+    import json
+    from quant_platform_kit.notifications.digest_archive import emit
+
+    target = {**TARGET, "platform_id": "firstrade", "account_scope": "US"}
+    base_uri = "gs://" + "synthetic-reports"
+    env = dict(QSL_ROUTINE_NOTIFICATION_MODE="daily_digest", RUNTIME_TARGET_ENABLED="true",
+        RUNTIME_TARGET_JSON=json.dumps(target), DIGEST_STORE_TARGET="synthetic-slot",
+        DIGEST_OPAQUE_ACCOUNT_UID="synthetic-uid", DIGEST_TARGET_ID="synthetic-target",
+        EXECUTION_REPORT_GCS_URI=f"{base_uri}/archive",
+        DIGEST_CANDIDATES_GCS_URI=f"{base_uri}/candidates",
+        DIGEST_NOTIFICATION_SCHEDULE_JSON=json.dumps({"scheduler": {
+            "main_time": "45 15 25-29 * *", "timezone": "America/New_York"}}))
+    uploads = []
+    # 2026-12-25 (Christmas) and 2026-12-26 (Saturday) are non-session days on NYSE.
+    for moment, expected_day in (
+        (datetime(2026, 12, 26, 1, 35, tzinfo=timezone.utc), "2026-12-25"),
+        (datetime(2026, 12, 27, 1, 35, tzinfo=timezone.utc), "2026-12-26"),
+    ):
+        emit(env, now=moment, read=lambda args: [], upload=lambda *args: uploads.append(args))
+        row = json.loads(uploads[-1][1])["runs"][0]
+        assert row["business_day"] == expected_day and row["actually_ran"] is False and row["scheduled_idle"] is True
+    # 2026-12-28 (Monday) is an open NYSE session, so missing reports must still fail.
+    with pytest.raises(ValueError, match="candidate_due_source_absent"):
+        emit(env, now=datetime(2026, 12, 29, 1, 35, tzinfo=timezone.utc),
+            read=lambda args: [], upload=lambda *args: uploads.append(args))
+    assert len(uploads) == 2
+
+
 def test_multi_target_bindings_use_each_explicit_enablement_without_a_global_target():
     import json
     from quant_platform_kit.notifications.digest_archive import emit
