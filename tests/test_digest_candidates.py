@@ -107,9 +107,24 @@ def test_configured_closed_session_proves_idle_without_inventing_runs(monkeypatc
     assert len(uploads) == 1
 
 
-def test_archive_due_check_merges_target_market_context():
+def test_archive_due_check_merges_target_market_context(monkeypatch):
+    import datetime as dt
     import json
+    import quant_platform_kit.common.runtime_heartbeat_policy as policy
     from quant_platform_kit.notifications.digest_archive import emit
+
+    real_filter = policy.filter_due_targets
+    seen_targets = []
+
+    def stub_filter(targets, **kwargs):
+        seen_targets.extend(targets)
+        return real_filter(
+            targets,
+            **kwargs,
+            session_dates_loader=lambda calendar, **_kw: {dt.date(2026, 12, 28)} if calendar == "NYSE" else set(),
+        )
+
+    monkeypatch.setattr(policy, "filter_due_targets", stub_filter)
 
     target = {**TARGET, "platform_id": "firstrade", "account_scope": "US"}
     base_uri = "gs://" + "synthetic-reports"
@@ -134,6 +149,7 @@ def test_archive_due_check_merges_target_market_context():
         emit(env, now=datetime(2026, 12, 29, 1, 35, tzinfo=timezone.utc),
             read=lambda args: [], upload=lambda *args: uploads.append(args))
     assert len(uploads) == 2
+    assert all(item.get("platform_id") == "firstrade" and item.get("account_scope") == "US" for item in seen_targets)
 
 
 def test_multi_target_bindings_use_each_explicit_enablement_without_a_global_target():
