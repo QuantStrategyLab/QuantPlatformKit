@@ -146,3 +146,29 @@ def test_actual_reservation_after_expiry_sees_only_remaining_shares(tmp_path):
     with pytest.raises(PilotCapRejected):
         risk.reserve_order(replace(SELL, quantity=2), facts=facts)
     assert risk.read_state().pending == (first,)
+
+
+def test_late_loss_counts_at_observation_even_after_rebound(tmp_path):
+    now = NOW
+    risk = guard(tmp_path, config=approval(), initialize=True, now=lambda: now)
+    now += timedelta(seconds=31)
+    decision = risk.observe_pilot_risk(facts=snapshot(nav=900))
+    assert decision.reasons and decision.state.history["ended"]
+    assert decision.state.max_loss_latched_at == decision.state.daily_latched_at == NOW
+    assert risk.observe_pilot_risk(facts=snapshot(now)).state.history["ended"]
+
+
+def test_lower_daily_loss_latched_atomically_even_after_opening_rebound(tmp_path):
+    now = NOW
+    risk = guard(tmp_path, config=approval(), initialize=True, now=lambda: now)
+    risk._gap = timedelta(days=40)
+    risk.observe_pilot_risk(facts=snapshot(nav=950))
+    now = NOW.replace(year=2027, month=1, day=4)
+    opened = now - timedelta(minutes=20)
+    proof = recovery(previous_close_nav_usd=D(950), day_opened_on=now.date(), day_opened_at=opened,
+                     daily_loss_recovery=risk._limits.daily_loss_recovery)
+    risk.recover(facts=snapshot(now, nav=950, start=950), recovery=proof)
+    risk.observe_pilot_risk(facts=snapshot(now, nav=934, start=950))
+    risk.observe_pilot_risk(facts=snapshot(now, nav=950, start=950))
+    risk.monthly_open(day=now.date(), prior_session=NOW.date(), opened=opened, cutoff=now + timedelta(hours=1))
+    assert risk.read_state().daily_latched_at == now

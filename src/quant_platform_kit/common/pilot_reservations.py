@@ -41,7 +41,7 @@ from ._pilot_cap_shared import (
 
 _SCHEMA = "pilot-live-cap-account.v3"
 _UNCERTAIN = "PILOT_RESERVATION_UNCERTAIN"
-_OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete", "history")
+_OPTIONAL = ("provisional_fills", "pending_observations", "blocked_days", "init_incomplete", "history", "sleeve")
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,7 @@ class PilotRiskState:
     blocked_days: tuple[date, ...] = ()
     init_incomplete: bool = False
     history: dict[str, Any] | None = None
+    sleeve: dict[str, Any] | None = None
 
     @property
     def max_loss_latched_at(self) -> datetime | None:
@@ -369,7 +370,7 @@ class PilotReservationGuard:
         if loss.reconciled is not True:
             reasons.append(_EVIDENCE)
         try:
-            _age(now, loss.observed_at, limits.max_facts_age_seconds, _FACTS)
+            _age(schedule.loss_time(loss.observed_at, now, limits), loss.observed_at, limits.max_facts_age_seconds, _FACTS)
         except (ValueError, ArithmeticError):
             return replace(decision, reasons=tuple(dict.fromkeys(reasons))), None, None
 
@@ -406,6 +407,7 @@ class PilotReservationGuard:
         reasons = [r for r in loss.reasons if not disputed or r in (_DAILY, MAX_LOSS_REACHED, _EVIDENCE)]
         stamp = facts.exposure.observed_at if disputed else now
         state = schedule.observe(state, self._limits, _LossBasis.from_facts(facts)[0], facts.exposure.trade_date, now)
+        state = schedule.trend(state, facts, self._limits)
         return self._journal_stops(self._latch(state, reasons, stamp, facts.exposure.trade_date), journal)
 
     def _init_refused(self, facts, now, exc) -> None:
@@ -477,7 +479,7 @@ class PilotReservationGuard:
                     self._limits.initial_nav_usd, self._limits.max_daily_loss_usd, cap.state, trade_date, True,
                     self._limits.initial_nav_usd, facts.loss.observed_at, Decimal(0), (), (), None, None, False, 0,
                     _execution_limits(self._limits), 0, None, init_incomplete=disputed,
-                    history=schedule.initial(self._limits),
+                    history=schedule.initial(self._limits), sleeve=schedule.initial_sleeve(self._limits),
                 )
                 state = self._initial_latch(state, loss, disputed, facts, now, journal)
                 if journal.get("pilot_evidence_only"):
@@ -857,9 +859,7 @@ class PilotReservationGuard:
             _check(opened <= now < cutoff and permits(self._limits, now, reduction=False))
             _check("breach" in h and h["step"] == 1 and not h["ended"] and h["breach"]["day"] < day.isoformat())
             self._record()
-            updated = replace(state, history=dict(h, step=2),
-                              guard=replace(_parse_state(state.guard), latched_at=None).dump(),
-                              max_daily_loss_usd=self._limits.lower_limits.max_daily_loss_usd)
+            updated = schedule.activate(state, self._limits.lower_limits)
             _check(self._save(updated, version, confirm=True), "STATE_CONFLICT")
             return updated
 
@@ -915,12 +915,12 @@ class PilotReservationGuard:
                 and _parse_state(state.guard).digest == self._limits.cap_record.digest)
 
     def _action(self, state, item):
+        _check(schedule.allowed(state, item), "PILOT_TARGET_LIMIT")
         if not state.history:
             return
         _check(permits(self._limits, self._now(), reduction=item.side == "sell"), _APPROVAL)
         _check(not state.history.get("disputed"), _EVIDENCE)
         if item.side == "buy":
-            _check((item.symbol, state.history.get("trend_ended")) != ("DBMF", True), "PILOT_TARGET_LIMIT")
             _check(state.initial_nav_usd + Decimal(state.history["flow"]) > 0, "CAPITAL_EXCEEDED")
 
     def _reserve(self, state, facts, order, journal, record, now):
@@ -948,9 +948,9 @@ class PilotReservationGuard:
         )
         added = sum((p.notional_bound for p in (*uncovered, item) if p.side == "buy"), Decimal(0))
         cap = self._cap(record, state.guard, facts, added, now)
+        self._action(state, item)
         if state.history:
             limits = schedule.active(self._limits, state)
-            self._action(state, item)
             if item.side == "buy":
                 _check(facts.account.deployed_capital + added <= limits.cap_record.max_capital, "CAPITAL_EXCEEDED")
         elif not cap.allowed and blocking(cap.reasons, reducing_sell(order, facts, state.pending)):
@@ -1170,9 +1170,9 @@ class PilotReservationGuard:
                 reasons = [*loss.reasons, *self._accepted_breaches(state, losses)]
                 # Loss-source errors alone must not create a separate observation gap.
                 stops.update(set(reasons) - {_REVIEW, _FACTS} if _EVIDENCE in reasons else reasons)
-                state = schedule.observe(state, self._limits, basis, trade_date, now)
-                state = schedule.trend(state, facts, self._limits)
-                state = self._latch(state, stops, now, trade_date)
+                stamp = schedule.loss_time(facts.loss.observed_at, now, self._limits)
+                state = schedule.observe(state, self._limits, basis, trade_date, stamp)
+                state = self._latch(schedule.trend(state, facts, self._limits), stops, stamp, trade_date)
                 unknown, errors = settlement_gate(
                     state, journal, errors, strict, reasons, reconciliation, resolution, attempt)
                 if unknown:
