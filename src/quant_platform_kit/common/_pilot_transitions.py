@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..risk.pilot_execution_limits import permits
 from ..risk.pilot_live_cap import _parse_state, exact_decimal
@@ -15,9 +15,6 @@ from ._pilot_cap_shared import PilotCapRejected
 from ._pilot_loss_basis import _EVIDENCE, _LossBasis
 from ._pilot_loss_lock import _REVIEW
 from ._pilot_reservation_types import PilotRecovery, PilotRiskFacts
-
-if TYPE_CHECKING:
-    from .pilot_reservations import PilotRiskState
 
 
 def _check(condition: bool, code: str = _REVIEW) -> None:
@@ -115,7 +112,7 @@ class _PilotTransitions:
             updated = replace(state, last_gap_at=None, review_required=state.loss_evidence_stopped_at is not None)
             _check(self._save(updated, version), "STATE_CONFLICT")
 
-    def renew_cap(self, *, predecessor_json: str) -> PilotRiskState:
+    def renew_cap(self, *, predecessor_json: str) -> Any:
         """Apply the pinned same-step successor without releasing any lock or reservation."""
         with self._lock:
             self.session.require_writer_authority()
