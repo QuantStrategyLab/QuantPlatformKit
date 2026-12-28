@@ -112,6 +112,9 @@ class PilotExecutionLimits:
     books: frozenset[str] | None = None
     lower_limits: PilotExecutionLimits | None = None
 
+    def _loss_floor(self, floor):
+        return floor if self.books and floor is not None else -self.cap_record.max_loss
+
 
 def _valid_trend(value: object) -> bool:
     terms = {"symbol": "DBMF", "base_bps": 1000, "max_bps": 1000, "shy_floor_bps": 1500}
@@ -577,7 +580,7 @@ def evaluate_pilot_losses(
             if daily_loss >= limits.max_daily_loss_usd:
                 reasons.append("PILOT_DAILY_LOSS_LATCHED")
             worst_pnl = min(pilot_pnl, components)
-            threshold = floor if limits.books and floor is not None else -limits.cap_record.max_loss
+            threshold = limits._loss_floor(floor)
             if worst_pnl <= threshold:
                 reasons.append(MAX_LOSS_REACHED)
             if not reasons and (nav <= 0 or start <= 0):
