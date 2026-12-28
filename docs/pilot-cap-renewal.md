@@ -22,12 +22,10 @@ time and expiry. Keep the approval ID, initial NAV, daily loss limit and every
 other approved execution setting, including the risk tier, identical to the
 stored values.
 
-## Renewal rollout
+## Renewing an approval
 
-IB will update its QPK pin and call the transition explicitly before the
-day preparation approval check. Consumers that do not opt in need no state
-migration or change to their approval flow. Ordinary cap evaluation still
-requires a higher step for replacement.
+Use the explicit renewal path for a same-step replacement. Ordinary cap
+evaluation requires a higher step for replacement.
 
 1. Keep the same account and state location. Verify the Owner-pinned cap and
    execution limits together. Deployment pins cover the original file bytes.

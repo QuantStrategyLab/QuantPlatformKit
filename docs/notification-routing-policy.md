@@ -43,6 +43,15 @@ per-run input: QRS requires a source run identity and one cycle per run. A
 consumer that combines archive and event candidates must use a validated
 per-run projection and bind observation counts to that same run identity.
 
-This source-level policy requires coordinated producer and digest consumer
-adoption, compatible pinned revisions, and runtime validation. Its presence in
-this repository does not establish production deployment or delivery.
+## Account facts and delivery
+
+Read-only broker services supply daily balances and positions even when
+their strategy schedules are paused. The [account facts publisher](../src/quant_platform_kit/common/account_facts_publisher.py)
+validates [version 2 envelopes](../schemas/account-facts-envelope.v2.schema.json)
+and requires HTTPS. Keep account bindings and delivery credentials private.
+
+The [routing helper](../src/quant_platform_kit/notifications/digest_routing.py)
+defaults to `immediate` for `QSL_ROUTINE_NOTIFICATION_MODE`. The
+`daily_digest` setting enables routine deferral. A stored report, a deferred
+message and a successful delivery are distinct facts. Never record a
+successful delivery marker for a failed or skipped send.

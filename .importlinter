@@ -13,7 +13,6 @@ forbidden_modules =
     quant_platform_kit.ibkr
     quant_platform_kit.schwab
     quant_platform_kit.longbridge
-    quant_platform_kit.quantconnect
     quant_platform_kit.cloud
     quant_platform_kit.notifications
 ignore_imports =

@@ -2,8 +2,7 @@
 
 `quant_platform_kit.ibkr.order_outcome.resolve_order_outcome` observes one
 submitted order using `reqAllOpenOrders`, `reqCompletedOrders(apiOnly=False)`
-and `reqExecutions`. It does not submit, modify, cancel or retry an order. The
-existing `submit_order_intent` wait and return contract are unchanged.
+and `reqExecutions`. It does not submit, modify, cancel or retry an order.
 
 The caller supplies the original broker order ID, account, client ID, symbol,
 side, requested quantity and aware submission timestamp. An available permanent
@@ -50,7 +49,5 @@ Execution IDs are deduplicated; conflicting duplicates remain unknown.
 Consumers own bounded request timeouts and exclusive reads on their private
 connection, and durable observation storage. They must keep financial records in protected storage and
 mask identifiers in notices. Observations do not clear UNKNOWN execution claims,
-release cash or risk reservations, or authorize another order. Adoption requires
-a separately reviewed consumer revision; library tests do not prove deployment
-or real broker behavior. Commission evidence that arrives after the consumer
+release cash or risk reservations, or authorize another order. Commission evidence that arrives after the consumer
 freezes a terminal observation can remain unknown in that observation.

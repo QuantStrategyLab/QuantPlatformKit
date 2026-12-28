@@ -48,5 +48,4 @@ check does not establish that the source truly covers those events, that the
 fees or exposure are economically complete, or that the account's total pending
 orders are represented by the list. Those are producer obligations requiring
 independent native evidence. Reject malformed or mismatched evidence; omit it
-when facts are unavailable. Real broker evidence and end-to-end operation remain
-unverified until independently tested on an authorized source.
+when facts are unavailable.

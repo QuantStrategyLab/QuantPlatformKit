@@ -1,48 +1,33 @@
-# Runtime control contract (`qsl.runtime_control.v1`)
+# Runtime control
 
-Status: library + schema only. No platform reads it yet; existing variables
-(`RUNTIME_TARGET_ENABLED`, `<BROKER>_DRY_RUN_ONLY`, `<BROKER>_CASH_ONLY_EXECUTION`,
-`<BROKER>_RESERVED_CASH_RATIO`, ...) keep their current meaning until each
-platform migrates in its own reviewed PR.
+## Console reads
 
-An optional [offline dry-run consistency check](runtime-control-checks.md)
-is available for migration previews.
-It does not change existing runtime parsers or wire any platform into this contract.
+[The runtime client](../src/quant_platform_kit/common/runtime_control_client.py)
+reads the endpoint, read token and account binding from protected settings
+named `RUNTIME_CONTROL_CONFIG_ENDPOINT`, `RUNTIME_CONTROL_CONFIG_READ_TOKEN`
+and `RUNTIME_CONTROL_ACCOUNT_KEY`.
 
-## Why
+`apply_runtime_control_gate` leaves an explicit dry run alone. For other
+cycles it checks the console. A configured read failure or disabled target
+forces a dry run. An unset endpoint returns `configured=False` on this
+compatibility path and leaves the caller's mode intact. Do not infer a
+confirmed pause from an unavailable response.
 
-The same control is currently spelled differently per broker and can live in a
-repository variable, an environment variable, a secret and a Cloud Run env var
-at the same time. `RuntimeControl` gives every broker one typed shape and one
-resolver.
+## IBKR pilot
 
-## Shape
+`require_pilot_runtime_control` requires an HTTPS endpoint at
+`/api/internal/runtime-control-config` and a matching account key.
+It reads a fresh `qsl.pilot_runtime_control.v1` response for the target,
+profile and risk tier. Sequential checks bind the control, risk and stop
+revisions to the original batch. A confirmed stop or failed check raises
+`PilotControlRejected` and ends the batch. A permit cannot override pilot
+limits or account locks.
 
-See `schemas/runtime-control.v1.schema.json`. Example:
+## Local configuration
 
-```json
-{
-  "schema_version": "qsl.runtime_control.v1",
-  "target_id": "example/live",
-  "platform_id": "example",
-  "strategy_profile": "example_profile",
-  "enabled": false,
-  "mode": "dry_run",
-  "cash_policy": {"cash_only": true, "reserved_cash_ratio": 0.03, "reserved_cash_floor_usd": 0},
-  "risk_limits_ref": "example_profile/2026-01-01",
-  "options_enabled": false
-}
-```
-
-## Precedence
-
-1. Safe defaults: disabled, `dry_run`, cash-only.
-2. The reviewed target document (`RUNTIME_CONTROL_JSON`), which must match the
-   expected target, platform and strategy profile.
-3. Emergency overrides, which may only tighten: `RUNTIME_TARGET_ENABLED=false`
-   disables, `RUNTIME_CONTROL_MODE_OVERRIDE` may move towards `dry_run`.
-   An override that would loosen a control raises `RuntimeControlError`.
-
-Booleans and enums are parsed strictly; empty strings and typos raise instead of
-falling back to live trading. Reserved cash combines with the strategy default
-using `max`, so configuration can raise but never lower it.
+[RuntimeControl](../src/quant_platform_kit/common/runtime_control.py) parses
+a separate [configuration document](../schemas/runtime-control.v1.schema.json).
+Its local resolver reads `RUNTIME_CONTROL_JSON`. Emergency overrides through
+`RUNTIME_TARGET_ENABLED` and `RUNTIME_CONTROL_MODE_OVERRIDE` can only tighten
+the result. `CashPolicy` uses the higher of the configured and strategy
+reserve ratios. Local validation does not replace a fresh pilot read.
