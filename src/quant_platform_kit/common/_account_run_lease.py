@@ -1,10 +1,11 @@
 """Non-expiring exclusion for one physical account across service revisions.
 
 Acquire once before observing the account and pass the returned Lease to every
-submission session in the run. Release only after all work has stopped. An
-Owner must establish that a stale holder has terminated and reconcile the
-account before pinning a release. No storage check can revoke a broker call
-already past its final check.
+submission session in the run. Release only after all work has stopped.
+Callers that prove the old holder cannot submit to the broker may take over
+the exact held lease, then must fence conditional state before resuming work.
+For a stale release, the Owner must verify termination and reconcile the
+account before pinning the release.
 """
 
 from __future__ import annotations
@@ -21,6 +22,13 @@ from ._execution_state_submission_models import AccountSubmissionError, _submiss
 from ._execution_state_writer_identity import _check_pinned
 from .account_domain import _time
 from .jsonio import strict_json_loads, utc_now_iso
+
+
+class LeaseHeldError(AccountSubmissionError):
+    def __init__(self, record: dict[str, Any], version: str) -> None:
+        super().__init__("account run lease already held")
+        self.record = record
+        self.version = version
 
 
 class LeaseJournalAdvancedError(AccountSubmissionError):
@@ -136,10 +144,22 @@ class AccountRunLease:
         if self._objects.exists(self.uri):
             previous, version = self._read()
             if previous["state"] != "released":
-                raise AccountSubmissionError("account run lease already held")
+                raise LeaseHeldError(previous, version)
             reconciled_head = previous.get("reconciled_head_sha256")
             if reconciled_head is not None:
                 _require_reconciled_head(reconciled_head, self._journal_head())
+        run_id, acquired_version = self._write_held(purpose, version)
+        return Lease(self, run_id, acquired_version, reconciled_head)
+
+    def take_over(self, version: str, run_id: str, purpose: str) -> Lease:
+        """Take over only after the caller proves the old holder cannot submit orders."""
+        previous, current_version = self._read()
+        if previous["state"] != "held" or previous["run_id"] != run_id or current_version != version:
+            raise AccountSubmissionError("account run lease changed before takeover")
+        new_run_id, acquired_version = self._write_held(purpose, version)
+        return Lease(self, new_run_id, acquired_version, self._journal_head())
+
+    def _write_held(self, purpose: str, version: str | None) -> tuple[str, str]:
         record = {
             "account": self.journal.account_root, "state": "held", "run_id": secrets.token_hex(16),
             "holder": asdict(self.holder), "purpose": _submission_text(purpose), "acquired_at": utc_now_iso(),
@@ -148,7 +168,7 @@ class AccountRunLease:
         current, acquired_version = self._read()
         if current != record:
             raise AccountSubmissionError("account run lease acquisition unconfirmed")
-        return Lease(self, record["run_id"], acquired_version, reconciled_head)
+        return record["run_id"], acquired_version
 
     def assert_held(self, lease: Lease) -> None:
         record, version = self._read()
