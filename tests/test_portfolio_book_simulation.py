@@ -5,14 +5,13 @@ from dataclasses import replace
 from decimal import Decimal as D
 from random import Random
 
+import pandas_market_calendars
 import pytest
 
 from portfolio_book_market import Job, START, approval, calendar, offline
 from portfolio_book_simulator import Crash
 from quant_platform_kit.portfolio_book.broker import Account, Order
 from quant_platform_kit.portfolio_book.reconciliation import balances
-
-pytest.importorskip("pandas_market_calendars")
 
 
 def check_send(job, order, tag, tags, turnover):
@@ -32,7 +31,8 @@ def check_send(job, order, tag, tags, turnover):
         assert b.now < limits.cap_record.valid_until
         assert state.tested or order.quantity == 1
         cash = b.account().cash["USD"]
-        assert amount + limits.fee_buffer_usd + limits.cash_reserve_usd <= cash.settled - cash.frozen
+        pending = b.capabilities.max_pending_fee * sum(f.fee is None for f in b.fill_log.values())
+        assert amount + limits.fee_buffer_usd + limits.cash_reserve_usd + pending <= cash.settled - cash.frozen
         assert (n + order.quantity) * order.limit <= min(limits.max_position_usd_by_symbol[symbol],
                                                         limits.nominal_caps[symbol] * nav)
     else:
@@ -113,6 +113,57 @@ def rebalance(job, rng, counts, monkeypatch, quiet):
     raise AssertionError((job.b.now, status["reason"], job.j.head().sequence, counts))
 
 
+def delayed_first_order(job):
+    b = job.b
+    b.capabilities = replace(b.capabilities, fee_at="next_day", max_pending_fee=D(".25"))
+    assert job.run()["reason"] == "order_accepted"
+    order = b.order_log.pop("market-0")
+    fill = b.fill_log.pop("fill-0")
+    b.tick()
+    assert job.run()["reason"] == "order_unknown" and len(b.sent) == 1
+    b.order_log[order.id] = order
+    b.tick()
+    assert job.run()["reason"] == "incomplete_evidence" and len(b.sent) == 1
+    b.fill_log[fill.id] = replace(fill, fee=None)
+    b.tick()
+
+
+def midmonth(job, days, index, rng, counts):
+    b = job.b
+    b.tick(days[10])
+    if index == 0:
+        b.fill_log["fill-0"] = replace(b.fill_log["fill-0"], fee=D(".25"))
+        b.cash["USD"] -= D(".25")
+        b.fees["USD"] = D(".25")
+    if index % 3 == 0:
+        counts["quiet"] += 1
+        return
+    if index == 4:
+        old = b.prices.copy()
+        job.closes = lambda day: old if day < days[9] else b.prices
+        b.positions["SHY"] *= 2
+        b.prices["SHY"] /= 2
+        assert job.run()["reason"] == "no_order"
+    symbol = rng.choice(sorted(b.positions))
+    b.fill(b.manual(Order(symbol, "sell", D(1), b.prices[symbol], "limit")))
+    counts["manual"] += 1
+    kind, amount = rng.choice([("deposit", 4), ("withdrawal", -4)])
+    row = b.movement(kind, amount, "USD", visible=False)
+    counts[kind] += 1
+    assert job.run()["broker_reconciliation"] == "mismatch"
+    b.tick()
+    b.cash_log[row.id] = row
+    if index == 22:
+        for s, n in list(b.positions.items()):
+            b.fill(b.manual(Order(s, "sell", n, b.prices[s], "limit")))
+        amount = b.cash["USD"]
+        b.movement("withdrawal", -amount, "USD")
+        b.cash["USD"] = D(0)
+        assert job.run()["reason"] == "no_order"
+        b.tick(days[11])
+        b.movement("deposit", amount, "USD")
+
+
 def test_two_years(monkeypatch):
     offline(monkeypatch)
     rng = Random(1681228)
@@ -128,7 +179,18 @@ def test_two_years(monkeypatch):
             # Runner transport handling must never turn an invariant failure into an outage.
             pytest.fail(str(exc))
 
+    append = job.j.append
+
+    def record(state):
+        # Prices are flat in split-adjusted units. The only expense is a single small fee.
+        risk = state.risk
+        if risk.daily_latched_at or risk.max_loss_latched_at or risk.history["ended"] or risk.history.get("trend_ended"):
+            pytest.fail(f"unjustified loss decision on {b.day.date()}")
+        return append(state)
+
+    monkeypatch.setattr(job.j, "append", record)
     monkeypatch.setattr(b, "submit", send)
+    delayed_first_order(job)
     for index in range(24):
         year, month = divmod(START.month - 1 + index, 12)
         days = [d for d in calendar() if (d.year, d.month) == (START.year + year, month + 1)]
@@ -138,16 +200,7 @@ def test_two_years(monkeypatch):
             job.limits = approval(b.now)
         quiet = index % 3 == 0
         book = rebalance(job, rng, counts, monkeypatch, quiet)
-        b.tick(days[10])
-        if not quiet:
-            symbol = rng.choice(sorted(b.positions))
-            b.fill(b.manual(Order(symbol, "sell", D(1), b.prices[symbol], "limit")))
-            counts["manual"] += 1
-            kind, amount = rng.choice([("deposit", 4), ("withdrawal", -4)])
-            b.movement(kind, amount, "USD")
-            counts[kind] += 1
-        else:
-            counts["quiet"] += 1
+        midmonth(job, days, index, rng, counts)
         assert job.run()["reason"] == "no_order"
         b.tick(days[-1])
         assert job.run()["reason"] == "no_order"
@@ -156,4 +209,10 @@ def test_two_years(monkeypatch):
     assert len(tags) == len(b.sent) > 50 and counts["quiet"] == 8
     assert all(counts[k] for k in ("manual", "quiet", "withdrawal", "deposit", "crash", "stop", "missing",
                                    "unsettled", "outage"))
-    print("Simulation", len(tags), "orders", dict(counts))
+    state = job.j.head()
+    assert balances(state) == (b.cash, b.positions) and state.flows == b.flows
+    assert state.fees == b.fees and not state.gaps and not state.credits and not state.losses
+    nav = b.cash["USD"] + sum(n * b.prices[s] for s, n in b.positions.items())
+    pnl = nav - job.limits.initial_nav_usd - D(state.risk.history["flow"])
+    assert pnl == b.income.get("USD", 0) - b.fees["USD"] == D("-.25")
+    print("Simulation", len(tags), "orders", dict(counts), "PnL", pnl)

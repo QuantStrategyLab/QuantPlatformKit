@@ -34,6 +34,7 @@ class Risk:
     max_daily_loss_usd: Decimal
     guard: str
     history: dict
+    terms: dict
     daily_latched_at: datetime | None = None
     daily_latched_on: date | None = None
 
@@ -64,6 +65,8 @@ class State:
     fees: Amounts = field(default_factory=dict)
     flows: Amounts = field(default_factory=dict)
     gaps: dict[str, Gap] = field(default_factory=dict)
+    share_gap: Amounts = field(default_factory=dict)
+    prices: Amounts = field(default_factory=dict)
     credits: Amounts = field(default_factory=dict)
     losses: Amounts = field(default_factory=dict)
     adjusted: date | None = None

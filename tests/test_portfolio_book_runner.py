@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal as D
 from threading import Barrier
 
+import pandas_market_calendars
 import pytest
 
 from portfolio_book_market import Job, START, approval, offline, runner
@@ -15,7 +16,6 @@ from quant_platform_kit.common.runtime_control_client import RuntimeControlDecis
 from quant_platform_kit.portfolio_book.broker import Answer, Order
 from quant_platform_kit.portfolio_book.reconciliation import balances
 
-pytest.importorskip("pandas_market_calendars")
 NEXT = date(2026, 12, 9)
 JAN = date(2027, 1, 4)
 
@@ -170,8 +170,6 @@ def test_last_check_after_reserving(fault, monkeypatch):
 
     def marker():
         events.append("halt")
-        if fault == "head":
-            assert j.j.append(j.j.head())
         if fault == "late":
             b.instant = b.instant.replace(hour=16)
         return None if fault == "halt_missing" else halt()
@@ -183,6 +181,8 @@ def test_last_check_after_reserving(fault, monkeypatch):
             return data
         attempt, = j.j.head().attempts.values()
         s = attempt.order.symbol
+        if fault == "head":
+            assert j.j.append(j.j.head())
         if fault == "quote_error":
             raise TimeoutError("private detail")
         changes = {"stale": dict(at=b.now - timedelta(seconds=11)), "bad_spread": dict(bid=D(3)),
@@ -481,10 +481,17 @@ def test_late_refusals(failure, monkeypatch):
     j.read_halt = halt
     original = b.quotes
 
+    account = b.account
+
+    def slow():
+        if failure == "facts" and j.j.head().attempts:
+            b.instant += timedelta(seconds=16)
+        return account()
+
+    monkeypatch.setattr(b, "account", slow)
+
     def change(symbols):
         if j.j.head().attempts:
-            if failure == "facts":
-                b.instant += timedelta(seconds=31)
             if failure == "trend":
                 b.prices["DBMF"] = D("4.01")
             if failure == "price":

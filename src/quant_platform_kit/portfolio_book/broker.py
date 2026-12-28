@@ -76,6 +76,7 @@ class Movement:
     currency: str
     amount: Decimal
     kind: Literal["deposit", "withdrawal", "conversion", "dividend", "tax", "interest", "fee", "other"]
+    symbol: str | None = None
 
 
 @dataclass(frozen=True)

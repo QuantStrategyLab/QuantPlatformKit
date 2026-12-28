@@ -202,7 +202,7 @@ def test_unknown_submit_outcome(echoes, arrivals):
     keys = [b.place("buy", 3, "own" if i == 0 else None) for i in range(arrivals)]
     for key in keys:
         b.execute(key, 3)
-    pending = not arrivals or (arrivals == 2 and not echoes)
+    pending = not arrivals or not echoes
     result = read(j, b, "waiting_for_broker" if pending else "exact")
     attempt = result.state.attempts["own"]
     assert attempt.matched == (None if pending else keys[0])
@@ -210,7 +210,7 @@ def test_unknown_submit_outcome(echoes, arrivals):
     if pending:
         assert result.reason == "order_unknown"
     check_truth(result.state, b)
-    b.closed = b.day.date()
+    b.advance()
     state = read(j, b).state
     assert state.attempts["own"].absent == (arrivals == 0)
     assert state.attempts["own"].matched == (keys[0] if keys else None)
@@ -224,9 +224,9 @@ def test_unknown_order_state_and_second_candidate_appears_later():
     reserve(j, b)
     key = b.place("buy", 3)
     b.order_log[key] = replace(b.order_log[key], status="unknown")
-    assert read(j, b, "waiting_for_broker").state.attempts["own"].matched == key
+    assert read(j, b, "waiting_for_broker").state.attempts["own"].matched is None
     b.execute(key, 3)
-    assert read(j, b).state.attempts["own"].matched == key
+    assert read(j, b, "waiting_for_broker").state.attempts["own"].matched is None
     b.place("buy", 3)
     assert not read(j, b, "waiting_for_broker").state.attempts["own"].matched
     b.advance()
@@ -351,8 +351,7 @@ def random_event(b, j, rng, event):
     else:
         side = "sell" if held and event in (8, 9, 10) else "buy"
         size = rng.randint(1, held) if side == "sell" else rng.randint(1, 6)
-        if event == 9 and held:
-            size = held
+        size = held if event == 9 and held else size
         tag = f"order-{b.day.date()}" if event >= 10 else None
         if tag:
             reserve(j, b, size, side, tag)
@@ -363,8 +362,7 @@ def random_event(b, j, rng, event):
             size -= 1
         fee = None if event == 11 else "0.03"
         trade = b.execute(key, size, fee)
-        if fee is None:
-            return trade
+        return trade if fee is None else None
 
 
 def crash_and_recover(j, b, rng, status="exact"):
@@ -400,6 +398,7 @@ def test_random_500_days_with_crashes():
             delayed = b.movement("dividend", "1.13", visible=False)
             crash_and_recover(j, b, rng, "unexplained")
         b.price = D(rng.randrange(10, 50))
+        read(j, b, "unexplained" if delayed else "exact")  # Observe the pre-split price.
         b.advance()
     if deferred:
         b.charge(deferred, "0.12")
@@ -544,8 +543,6 @@ def test_a_fill_listed_late_is_no_transfer():
     b = Kitefin()
     j = seed(b)
     key = b.place("buy", 2)
-    row = b.order_log.pop(key)
-    b.order_log[key] = row
     fill = b.execute(key, 2)
     rows = b.order_log.pop(key), b.fill_log.pop(fill)
     result = read(j, b, "unexplained")
@@ -559,7 +556,7 @@ def test_a_fill_listed_late_is_no_transfer():
     read(j, b, "unexplained")
     b.advance()
     state = read(j, b).state
-    assert state.losses == {UNIT: D(20)} and state.flows == {UNIT: D(20)}
+    assert not state.losses and not state.flows and not state.credits
     assert balances(state) == (b.cash, b.positions)
 
 
