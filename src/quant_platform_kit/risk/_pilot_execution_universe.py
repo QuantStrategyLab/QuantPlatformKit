@@ -15,13 +15,20 @@ def substitution_digest(table: Mapping[str, str]) -> str:
 
 
 def parse_substitution_table(
-    table: object, digest: object, spec: V2PolicySpec,
+    table: object, digest: object, spec: V2PolicySpec, *, trend: bool = False,
 ) -> Mapping[str, str]:
     policy = spec.policy
     signals = {symbol for symbol, _ in policy.core_equity}
     signals.update((*policy.momentum_pool, policy.gold_symbol, policy.cash_proxy, spec.bucket_b_symbol))
+    if trend:
+        signals.add("DBMF")
     if not isinstance(table, dict) or table.keys() != signals:
         raise ValueError("Invalid signal universe")
+    if trend:
+        if table["DBMF"] != "DBMF" or table["SHY"] != "SHY":
+            raise ValueError("Invalid trend substitution")
+    elif "DBMF" in table.values():
+        raise ValueError("Unapproved trend substitution")
     for symbol in table.values():
         _require_symbol(symbol, "execution symbol")
     if len(set(table.values())) != len(table) or substitution_digest(table) != digest:
