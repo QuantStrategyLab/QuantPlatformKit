@@ -128,8 +128,5 @@ The checkpoint interval producer uses the strict seven-field
 `external_cash_flow_interval` form when it has a verified UTC observation
 window and account scope. Its return is for that observed interval under the
 end-flow assumption; it is not exact TWR and does not represent a midnight
-natural-day return. Binance currently emits USDT deposits only; accepting a
-signed negative flow in the consumer and tests does not enable withdrawal
-handling. Monitoring deployments must use a QPK revision with this interval
-consumer; the existing Binance recorder pin may pass the field through
-unchanged.
+natural-day return. Accepting signed negative flows in historical records
+does not enable withdrawal handling.

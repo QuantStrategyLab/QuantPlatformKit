@@ -28,17 +28,13 @@ DUE_REASON_BEFORE_OPEN = "before_open"
 DUE_REASON_CALENDAR_UNRESOLVED = "calendar_unresolved"
 
 _LATEST_DUE_AT_KEY = "_heartbeat_latest_due_at"
-_ALWAYS_OPEN_CALENDARS = frozenset({"24/7", "24X7"})
 _MARKET_DEFAULTS = {
     "US": ("NYSE", "America/New_York"),
-    "HK": ("XHKG", "Asia/Hong_Kong"),
     "CN": ("SSE", "Asia/Shanghai"),
     "SG": ("XSES", "Asia/Singapore"),
-    "CRYPTO": ("24/7", "UTC"),
 }
 _TIMEZONE_MARKETS = {
     "America/New_York": "US",
-    "Asia/Hong_Kong": "HK",
     "Asia/Shanghai": "CN",
     "Asia/Singapore": "SG",
 }
@@ -46,11 +42,10 @@ _PLATFORM_MARKETS = {
     "schwab": "US",
     "firstrade": "US",
     "qmt": "CN",
-    "binance": "CRYPTO",
 }
 
 
-_ACCOUNT_SCOPE_MARKETS = frozenset({"US", "HK", "CN"})
+_ACCOUNT_SCOPE_MARKETS = frozenset({"US", "CN"})
 
 
 def _account_scope_declares_market(account_scope: str, scheduler_timezone: str) -> bool:

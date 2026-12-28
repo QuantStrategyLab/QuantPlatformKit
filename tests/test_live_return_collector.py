@@ -608,35 +608,35 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             monitor = PerformanceMonitor(store=store)
-            stream_id = "binance-interval"
+            stream_id = "offline-interval"
             monitor.record_execution(
-                "crypto_live_pool_rotation",
+                "interval_case",
                 {
-                    "platform": "binance",
+                    "platform": "offline",
                     "status": "ok",
                     "external_cash_flow_interval": LiveEquityTests._interval(
                         "2026-09-07T00:00:00Z", "2026-09-08T00:00:00Z", 200, 100
                     ),
                 },
-                domain="crypto",
+                domain="cn_equity",
                 stream_id=stream_id,
             )
             monitor.record_execution(
-                "crypto_live_pool_rotation",
+                "interval_case",
                 {
-                    "platform": "binance",
+                    "platform": "offline",
                     "status": "ok",
                     "external_cash_flow_interval": LiveEquityTests._interval(
                         "2026-09-08T00:00:00Z", "2026-09-09T00:00:00Z", 202
                     ),
                 },
-                domain="crypto",
+                domain="cn_equity",
                 stream_id=stream_id,
             )
 
             series = ReturnCollector(store=store).collect_from_live_runs(
-                "crypto", stream_id=stream_id
-            )["crypto_live_pool_rotation"]
+                "cn_equity", stream_id=stream_id
+            )["interval_case"]
             self.assertEqual(list(series.index), [pd.Timestamp("2026-09-09")])
             self.assertAlmostEqual(float(series.iloc[0]), 0.01)
 
@@ -822,12 +822,12 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
                 {"as_of": ["2026-09-07"], bridge: [0.01], empty: [0.01]}
             ).to_csv(root / "portfolio_and_tracker_returns.csv", index=False)
             collector = ReturnCollector(
-                artifact_roots={"crypto": root},
+                artifact_roots={"cn_equity": root},
                 projects_root=root,
                 store=Store(),
             )
-            outcome = collector.collect_from_live_runs_result("crypto", stream_id=stream)
-            collected = collector.collect("crypto", live_stream_id=stream)
+            outcome = collector.collect_from_live_runs_result("cn_equity", stream_id=stream)
+            collected = collector.collect("cn_equity", live_stream_id=stream)
 
         self.assertIn("truncated_after_invalid_cash_flow", outcome.incomplete_by_profile[bridge])
         self.assertEqual(list(outcome.series_by_profile[bridge].index), [pd.Timestamp("2026-09-10")])
@@ -869,12 +869,12 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
 
         class SplitStore:
             def list_live_run_records(self, domain: str) -> list[dict[str, object]]:
-                profile = gap_profile if domain == "crypto" else calendar_profile
+                profile = gap_profile if domain == "cn_equity" else calendar_profile
                 return [row for row in rows if row["strategy_profile"] == profile]
 
         gap_result = live_run_records_to_return_series_result(
             [row for row in rows if row["strategy_profile"] == gap_profile],
-            domain="crypto",
+            domain="cn_equity",
         )
         self.assertEqual(gap_result.status, "incomplete_observation_gap")
         self.assertIn("no_contiguous_session_pair", gap_result.detail)
@@ -892,30 +892,30 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            crypto_root = root / "crypto"
+            cn_root = root / "cn_equity"
             us_root = root / "us"
-            crypto_root.mkdir()
+            cn_root.mkdir()
             us_root.mkdir()
             pd.DataFrame({"as_of": ["2026-09-06"], gap_profile: [0.01]}).to_csv(
-                crypto_root / "portfolio_and_tracker_returns.csv", index=False
+                cn_root / "portfolio_and_tracker_returns.csv", index=False
             )
             pd.DataFrame({"as_of": ["2025-12-28"], calendar_profile: [0.01]}).to_csv(
                 us_root / "portfolio_and_tracker_returns.csv", index=False
             )
             collector = ReturnCollector(
-                artifact_roots={"crypto": crypto_root, "us_equity": us_root},
+                artifact_roots={"cn_equity": cn_root, "us_equity": us_root},
                 projects_root=root,
                 store=SplitStore(),
             )
-            crypto_outcome = collector.collect_from_live_runs_result("crypto", stream_id=stream)
+            cn_outcome = collector.collect_from_live_runs_result("cn_equity", stream_id=stream)
             us_outcome = collector.collect_from_live_runs_result("us_equity", stream_id=stream)
-            crypto_collected = collector.collect("crypto", live_stream_id=stream)
+            cn_collected = collector.collect("cn_equity", live_stream_id=stream)
             us_collected = collector.collect("us_equity", live_stream_id=stream)
 
-        self.assertIn("no_contiguous_session_pair", crypto_outcome.incomplete_by_profile[gap_profile])
-        self.assertIn("invalid_cash_flow", crypto_outcome.incomplete_by_profile[gap_profile])
-        self.assertNotIn(gap_profile, crypto_outcome.series_by_profile)
-        self.assertNotIn(gap_profile, crypto_collected)
+        self.assertIn("no_contiguous_session_pair", cn_outcome.incomplete_by_profile[gap_profile])
+        self.assertIn("invalid_cash_flow", cn_outcome.incomplete_by_profile[gap_profile])
+        self.assertNotIn(gap_profile, cn_outcome.series_by_profile)
+        self.assertNotIn(gap_profile, cn_collected)
 
         self.assertIn("coverage_exceeded", us_outcome.incomplete_by_profile[calendar_profile])
         self.assertIn("invalid_cash_flow", us_outcome.incomplete_by_profile[calendar_profile])
@@ -977,16 +977,6 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         )
         self.assertEqual(half_day_ok.status, "ok")
 
-        # HKEX Lunar New Year full closures; 2026-02-16 half-day still required.
-        hk_holiday = live_run_records_to_return_series_result(
-            [
-                {"recorded_at": "2026-02-16T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
-                {"recorded_at": "2026-02-20T20:00:00Z", "total_equity": 101.0, "external_cash_flow": 0.0},
-            ],
-            domain="hk_equity",
-        )
-        self.assertEqual(hk_holiday.status, "ok")
-
         out_of_range = live_run_records_to_return_series_result(
             [
                 {"recorded_at": "2025-12-30T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},
@@ -1022,17 +1012,6 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
             ),
         )
         self.assertEqual(synthetic.status, "incomplete_calendar")
-
-    def test_crypto_weekend_gap_does_not_bridge_natural_days(self) -> None:
-        result = live_run_records_to_return_series_result(
-            [
-                {"recorded_at": "2026-09-12T20:00:00Z", "total_equity": 100.0, "external_cash_flow": 0.0},  # Sat
-                {"recorded_at": "2026-09-14T20:00:00Z", "total_equity": 102.0, "external_cash_flow": 0.0},  # Mon, missing Sun
-            ],
-            domain="crypto",
-        )
-        self.assertEqual(result.status, "incomplete_observation_gap")
-        self.assertTrue(result.series.empty)
 
     def test_gap_keeps_only_latest_contiguous_segment(self) -> None:
         result = live_run_records_to_return_series_result(

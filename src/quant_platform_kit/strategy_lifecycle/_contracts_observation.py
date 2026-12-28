@@ -9,9 +9,6 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal, Mapping, TypedDict
 
 from quant_platform_kit.common.exchange_full_day_closures_2026 import (
-    XHKG_FULL_DAY_CLOSURES_2026,
-    XHKG_HOLIDAY_COVERAGE_2026,
-    XHKG_HOLIDAY_SOURCE_2026,
     XNYS_FULL_DAY_CLOSURES,
     XNYS_HOLIDAY_COVERAGE,
     XNYS_HOLIDAY_SOURCE_2026,
@@ -22,20 +19,18 @@ from quant_platform_kit.common.exchange_full_day_closures_2026 import (
 
 
 # Limited valid annualization bases. Equity session metrics use 252;
-# crypto natural-day metrics use 365.25. Other values are rejected.
+# natural-day metrics use 365.25. Other values are rejected.
 VALID_PERIODS_PER_YEAR: frozenset[float] = frozenset({252.0, 365.25})
 
 _EQUITY_PERIODS_PER_YEAR: float = 252.0
-_CRYPTO_PERIODS_PER_YEAR: float = 365.25
 
 
 @dataclass(frozen=True)
 class ReturnObservationContract:
     """Explicit calendar + annualization basis for daily return evidence.
 
-    ``calendar_id`` names the intended session calendar. Domain defaults for
-    ``XNYS`` / ``XHKG`` attach the published 2026 full-day closure tables with
-    explicit source URLs and coverage ``[2026-01-01, 2026-12-31]``. Spans
+    ``calendar_id`` names the intended session calendar. The ``XNYS`` default
+    includes published full-day closures for 2026 and 2027. Spans
     outside that coverage remain ``incomplete_calendar``. Synthetic sources are
     never treated as real exchange evidence. Caller-supplied contracts and
     coverage overlays are not replaced by defaults when explicitly provided.
@@ -87,7 +82,6 @@ _PUBLISHED_EXCHANGE_HOLIDAY_SOURCES: frozenset[str] = frozenset(
     {
         XNYS_HOLIDAY_SOURCE_2026,
         XNYS_HOLIDAY_SOURCE_2027,
-        XHKG_HOLIDAY_SOURCE_2026,
     }
 )
 
@@ -128,7 +122,7 @@ def exchange_holiday_calendar_readiness(
         if source and source != "quant_platform_kit.common.cn_equity_calendar":
             return False, "unsupported_cn_holiday_source"
         return True, "cn_equity_calendar"
-    if calendar_id in {"XNYS", "XHKG"}:
+    if calendar_id == "XNYS":
         if is_synthetic_holiday_source(contract.holiday_source):
             return False, "exchange_holiday_source_missing_or_synthetic"
         if contract.holiday_coverage_start is None or contract.holiday_coverage_end is None:
@@ -327,27 +321,13 @@ _DOMAIN_RETURN_OBSERVATION_CONTRACTS: Mapping[str, ReturnObservationContract] = 
         holiday_coverage_start=date(2023, 1, 1),
         holiday_coverage_end=date(2026, 12, 31),
     ),
-    "hk_equity": ReturnObservationContract(
-        calendar_id="XHKG",
-        periods_per_year=_EQUITY_PERIODS_PER_YEAR,
-        domain="hk_equity",
-        session_holidays=XHKG_FULL_DAY_CLOSURES_2026,
-        holiday_source=XHKG_HOLIDAY_SOURCE_2026,
-        holiday_coverage_start=XHKG_HOLIDAY_COVERAGE_2026[0],
-        holiday_coverage_end=XHKG_HOLIDAY_COVERAGE_2026[1],
-    ),
-    "crypto": ReturnObservationContract(
-        calendar_id="CRYPTO_NATURAL_DAY",
-        periods_per_year=_CRYPTO_PERIODS_PER_YEAR,
-        domain="crypto",
-    ),
 }
 
 
 def resolve_return_observation_contract(domain: str) -> ReturnObservationContract:
     """Resolve the frozen return-frequency contract for a lifecycle domain.
 
-    US/HK defaults include published 2026 full-day closures only. Spans outside
+    US defaults include published 2026 and 2027 full-day closures. Spans outside
     that coverage stay incomplete until a non-synthetic overlay covers them.
     """
     key = str(domain or "").strip()

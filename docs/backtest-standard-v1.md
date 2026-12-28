@@ -54,7 +54,7 @@ Ranking and veto items may only be selected from registered report items and pre
 - Leveraged ETF expense ratios and volatility decay are already embedded in prices and must not be double-counted; list margin or borrow costs separately if applicable.
 - Never deduct the same cost twice; gross return inputs must document which costs are included or excluded.
 - Candidates preregister whether cost stress acts as a veto and at which multiplier.
-- Backtests lacking a cost model (such as un-costed crypto studies) must be labeled uncosted and excluded from same-window comparisons.
+- Backtests lacking a cost model must be labeled uncosted and excluded from same-window comparisons.
 
 ## 4. Data hygiene and timing
 
@@ -69,7 +69,7 @@ Ranking and veto items may only be selected from registered report items and pre
 5. Book corporate actions by effective date; disclose limitations when announcement timestamps cannot be verified.
 6. Universe strategies must use point-in-time constituents including delistings; otherwise mark `SURVIVORSHIP_UNVERIFIED` and forbid promotion.
 7. Never zero-fill missing prices or forward-fill returns; mark uncomputable rather than silently intersecting mismatched strategy and benchmark dates.
-8. Explicitly state calendar (`XNYS`, `XHKG`, `24x7`) and annualization base.
+8. Explicitly state calendar (`XNYS`, `XSHG`) and annualization base.
 
 ## 5. Out-of-sample and walk-forward rules
 
@@ -128,4 +128,3 @@ Max compounding (fractional Kelly / drawdown-constrained growth optimization) an
 
 - Shared metric semantics mismatch: silent benchmark date intersection, `win_rate` measuring positive return days, `profit_factor` based on daily returns ([#659](https://github.com/QuantStrategyLab/QuantPlatformKit/issues/659)). Explicit diagnostics (`qpk.window_metrics.v2`: alignment counts, `daily_win_rate_ex_zero`, `zero_return_days`, `volatility_ddof`) preserve legacy values (see [Window Metrics Semantics](window-metrics-semantics.md)); per-trade win rate remains absent.
 - Simulator execution timing differences (`same_close` / `next_close` / `next_open`) — [UES #575](https://github.com/QuantStrategyLab/UsEquityStrategies/issues/575).
-- Un-costed Binance research backtests — [BinancePlatform #366](https://github.com/QuantStrategyLab/BinancePlatform/issues/366).

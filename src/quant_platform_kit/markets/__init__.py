@@ -3,7 +3,6 @@
 from .instruments import AssetClass, InstrumentSpec, MarginMode
 from .sessions import (
     CME_FUTURES_TIMEZONE,
-    HK_EQUITY_TIMEZONE,
     MarketPhase,
     MarketProfileId,
     MarketSessionDecision,
@@ -15,7 +14,6 @@ from .sessions import (
 __all__ = [
     "AssetClass",
     "CME_FUTURES_TIMEZONE",
-    "HK_EQUITY_TIMEZONE",
     "InstrumentSpec",
     "MarginMode",
     "MarketPhase",

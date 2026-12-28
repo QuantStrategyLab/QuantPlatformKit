@@ -69,7 +69,6 @@ class RepoSpec:
 
 
 STRATEGY_REPOS = (
-    RepoSpec("HkEquityStrategies"),
     RepoSpec("UsEquityStrategies"),
 )
 
@@ -84,7 +83,6 @@ EXECUTION_CONSUMER_REPOS = (
 )
 
 PIPELINE_CONSUMER_REPOS = (
-    RepoSpec("HkEquitySnapshotPipelines"),
     RepoSpec("UsEquitySnapshotPipelines"),
 )
 
@@ -92,9 +90,7 @@ CONSUMER_REPOS = (*EXECUTION_CONSUMER_REPOS, *PIPELINE_CONSUMER_REPOS)
 
 STRATEGY_QSL_KEYS = {
     "CnEquityStrategies": "cn_equity_strategies",
-    "HkEquityStrategies": "hk_equity_strategies",
     "UsEquityStrategies": "us_equity_strategies",
-    "CryptoStrategies": "crypto_strategies",
 }
 
 def run(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:

@@ -1,7 +1,7 @@
 """Data version management — artifact versioning, manifest building, and release tracking.
 
-Consolidates logic previously duplicated across UsEquitySnapshotPipelines,
-HkEquitySnapshotPipelines, CnEquitySnapshotPipelines, and CryptoLivePoolPipelines.
+Consolidates logic previously duplicated across UsEquitySnapshotPipelines
+and CnEquitySnapshotPipelines.
 """
 
 from quant_platform_kit.data.manifest import (

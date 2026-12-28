@@ -1,7 +1,7 @@
 """Backtest runner protocol and result types.
 
 BacktestRunner is the single protocol that every strategy domain
-(UsEquity, HkEquity, CnEquity, Crypto) implements to plug into the
+(UsEquity, CnEquity) implements to plug into the
 backtest orchestration system.
 """
 
@@ -66,7 +66,7 @@ class BacktestResult:
 class BacktestRunner(Protocol):
     """Protocol that every strategy domain must implement.
 
-    Pipeline repos (UsEquitySnapshotPipelines, HkEquitySnapshotPipelines, etc.)
+    Pipeline repos (such as UsEquitySnapshotPipelines)
     implement this protocol via their ``strategy_lifecycle/backtest_wrapper.py``
     modules.
     """

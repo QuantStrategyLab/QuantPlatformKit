@@ -42,9 +42,7 @@ class StrategyWatchRegistration:
 
 STRATEGY_WATCH_REGISTRY: Final[tuple[StrategyWatchRegistration, ...]] = (
     StrategyWatchRegistration("cn_equity", "QuantStrategyLab/CnEquityStrategies"),
-    StrategyWatchRegistration("hk_equity", "QuantStrategyLab/HkEquityStrategies"),
     StrategyWatchRegistration("us_equity", "QuantStrategyLab/UsEquityStrategies"),
-    StrategyWatchRegistration("crypto", "QuantStrategyLab/CryptoStrategies"),
 )
 # Compatibility view for callers that used the old mapping.  The tuple above
 # remains the single source of truth.

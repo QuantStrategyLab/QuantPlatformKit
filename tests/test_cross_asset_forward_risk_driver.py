@@ -151,10 +151,21 @@ def test_stale_or_wrong_candidate_observation_is_parked():
     assert artifact["stages"]["p4_forward"]["status"] == "PARKED"
 
 
+@pytest.mark.parametrize("domain", ["hk_equity", "crypto"])
+def test_retired_forward_domains_are_read_only(domain):
+    artifact = dict(_build(), domain=domain)
+    assert validate_forward_risk_terminal_artifact(artifact) == artifact
+    with pytest.raises(InvalidForwardRiskArtifact, match="unsupported"):
+        build_forward_risk_terminal_artifact(
+            research_terminal=dict(_research_terminal(), domain=domain),
+            generated_at=artifact["generated_at"],
+        )
+
+
 def test_python_output_matches_closed_json_schema():
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    assert list(validator.iter_errors(_build("crypto"))) == []
+    assert list(validator.iter_errors(_build("cn_equity"))) == []
 
 
 @pytest.mark.parametrize(
@@ -189,7 +200,7 @@ def test_validator_rejects_tampered_status_and_dependency_chain():
 
 
 def test_canonical_digest_and_copy_isolation_are_deterministic():
-    artifact = _build("hk_equity")
+    artifact = _build()
     reordered = json.loads(json.dumps(artifact))
     assert canonical_forward_risk_terminal_bytes(reordered) == (
         canonical_forward_risk_terminal_bytes(artifact)

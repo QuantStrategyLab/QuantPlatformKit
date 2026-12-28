@@ -75,8 +75,8 @@ class StrategyCatalogE2ETest(unittest.TestCase):
             ),
             "e2e_dca": StrategyDefinition(
                 profile="e2e_dca",
-                domain="crypto",
-                supported_platforms=frozenset({"binance"}),
+                domain="cn_equity",
+                supported_platforms=frozenset({"qmt"}),
                 target_mode="value",
             ),
         }

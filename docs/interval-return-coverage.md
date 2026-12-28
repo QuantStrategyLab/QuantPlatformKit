@@ -7,8 +7,7 @@ Its end-flow calculation and latest-contiguous-segment selection remain the
 existing contract. It does not enumerate a native archive or establish source
 identity, retention, authorization, fees, cash-flow completeness or runtime
 adoption. A qualified local segment is not proof of a complete account history.
-The current Binance producer supports deposits; signed negative-flow fixtures
-do not enable production withdrawal support.
+Signed negative-flow fixtures do not enable production withdrawal support.
 
 Returns use the final checkpoint equity on each represented UTC date and the
 sum of declared external flows on the destination observation date. They are

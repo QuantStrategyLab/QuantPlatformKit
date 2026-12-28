@@ -1,20 +1,15 @@
 # Market-data source inventory (summary)
 
-A static source scan of 25 repositories read 1783 source files and identified 393 consumer/contract/acquisition boundaries and 30 findings. No runtime, account or market data was read. The full per-file inventory is kept outside the repository and is available from the maintainers on request.
+A static source scan of 25 repositories read 1783 source files and identified 393 consumer/contract/acquisition boundaries and 30 findings. The repository and finding tables below omit retired market entries. Role totals describe the original scan. No runtime, account or market data was read. The full per-file inventory is kept outside the repository and is available from the maintainers on request.
 
 ## Per-repository consumer counts by migration wave
 
 | Repository | Rows | W0 | W1 | W2 | W3 | W4 | W5 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| BinancePlatform | 12 |  |  | 2 |  |  | 10 |
 | CharlesSchwabPlatform | 10 |  |  | 2 |  |  | 8 |
 | CnEquitySnapshotPipelines | 7 |  | 2 | 5 |  |  |  |
 | CnEquityStrategies | 32 |  |  | 32 |  |  |  |
-| CryptoLivePoolPipelines | 10 |  | 1 | 9 |  |  |  |
-| CryptoStrategies | 13 |  |  | 13 |  |  |  |
 | FirstradePlatform | 4 |  |  |  |  |  | 4 |
-| HkEquitySnapshotPipelines | 5 |  | 2 | 3 |  |  |  |
-| HkEquityStrategies | 16 |  | 1 | 15 |  |  |  |
 | InteractiveBrokersPlatform | 11 |  |  | 2 |  |  | 9 |
 | LongBridgePlatform | 8 |  |  |  |  |  | 8 |
 | MarketSignalSources | 12 |  | 1 | 11 |  |  |  |
@@ -68,7 +63,6 @@ Waves:
 | DS-08 | basis conflict | QAR prefers `adjclose` but takes `quote.close` when a value is absent, changing dividend treatment without a per-row basis marker. | QuantAdvisorResearch/src/quant_advisor_research/market_confirmation.py |
 | DS-09 | basis conflict | The context downloader falls back from `adjclose` to `close` and does not bind a canonical `price_basis`. | ResearchSignalContextPipelines/src/research_signal_context_pipelines/context_bundle.py |
 | DS-10 | basis conflict | AkShare `qfq`, Tencent `qfq` and Yahoo `adjclose` are summarized as `adjusted_close_equivalent` without proven factor equivalence. | CnEquitySnapshotPipelines/src/cn_equity_snapshot_pipelines/akshare_market_history.py |
-| DS-11 | basis conflict | LongBridge `ForwardAdjust`/Intraday and yfinance `auto_adjust=True` differ in dividend reinvestment, factor anchors and session semantics. | HkEquitySnapshotPipelines/src/hk_equity_snapshot_pipelines/low_vol_dividend_longbridge_snapshot.py |
 | DS-12 | provenance | `PricePoint`/`PriceSeries` do not require provider, feed, basis, calendar or digests, unlike the newer decision-data contracts. | QuantPlatformKit/src/quant_platform_kit/common/models.py |
 | DS-13 | calendar | The parser uses `America/New_York` but the read model returns `Asia/Shanghai`, which can mislead joins and display. | QuantRuntimeSettings/web/strategy-switch-console/infrastructure/market_benchmark/market_benchmark.js |
 | DS-14 | calendar | The website publisher drops all current New York dates while research checks the actual session close. | QuantRuntimeSettings/scripts/sync_market_benchmark_closes.mjs |
@@ -76,11 +70,7 @@ Waves:
 | DS-16 | calendar | Universe audit and a LongBridge fallback use weekday ranges, which include holidays and cannot prove actual sessions. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/universe_audit_engine.py |
 | DS-17 | calendar | The CN calendar is a finite hand-maintained holiday set with a stated date range, distinct from the exchange-calendar profiles. | QuantPlatformKit/src/quant_platform_kit/common/cn_equity_calendar.py |
 | DS-18 | calendar | Some consumers strip timezones or derive dates in UTC rather than market-local time. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/yfinance_prices.py |
-| DS-19 | calendar (retired) | Binance helpers took the last returned daily row without proving bar close; `quant_platform_kit.binance` has since been removed. | QuantPlatformKit/src/quant_platform_kit/binance/market_data.py (retired) |
-| DS-20 | provenance | A per-symbol CSV cache is updated in place with no provider/basis/calendar identity in the filename. | CryptoLivePoolPipelines/src/binance_client.py |
 | DS-21 | provenance | Schwab `QuoteSnapshot` stamps `as_of` from the client clock, conflating fetch time with quote time. | QuantPlatformKit/src/quant_platform_kit/schwab/market_data.py |
-| DS-22 | basis conflict | HK staging chooses volume or turnover or 0, while QAR uses 0 when volume is absent; these are different units and missing is not zero. | HkEquitySnapshotPipelines/src/hk_equity_snapshot_pipelines/low_vol_dividend_longbridge_snapshot.py |
-| DS-23 | calendar | The HK strategy downloader drops dates missing any instrument, hiding inception, suspension or missing-data periods. | HkEquityStrategies/src/hk_equity_strategies/backtest/yfinance_market_data.py |
 | DS-24 | basis conflict | `total_return_adjusted` and `SPLIT_ADJUSTED_PRICE_RETURN` contracts coexist; adjusted prices alone do not specify a reinvested index. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/lifecycle/soxl_core_only_p1_binding.py |
 | DS-25 | provenance | Website price indices and dividend-aware ETF research are different series and must state that difference in comparisons. | QuantRuntimeSettings/web/strategy-switch-console/infrastructure/market_benchmark/market_benchmark.js |
 | DS-26 | synthetic | The legacy TECL mode applies 3x daily return minus fixed annual expense/252 with a -99% loss clamp, lacking the financing and real/synthetic/bridge contract. | UsEquitySnapshotPipelines/src/us_equity_snapshot_pipelines/tecl_xlk_trend_income_research_inputs.py |

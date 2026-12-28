@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from quant_platform_kit.common.strategies import (
-    CRYPTO_DOMAIN,
+    CN_EQUITY_DOMAIN,
     PlatformCapabilityMatrix,
     PlatformStrategyPolicy,
     US_EQUITY_DOMAIN,
@@ -46,10 +46,10 @@ class StrategyContractsTests(unittest.TestCase):
                     ),
                 ),
             ),
-            "crypto_leader_rotation": StrategyDefinition(
-                profile="crypto_leader_rotation",
-                domain=CRYPTO_DOMAIN,
-                supported_platforms=frozenset({"binance"}),
+            "cn_industry_etf_rotation": StrategyDefinition(
+                profile="cn_industry_etf_rotation",
+                domain=CN_EQUITY_DOMAIN,
+                supported_platforms=frozenset({"qmt"}),
                 target_mode="weight",
                 components=(
                     StrategyComponentDefinition(
@@ -61,7 +61,7 @@ class StrategyContractsTests(unittest.TestCase):
         }
         self.platform_supported_domains = {
             "ibkr": frozenset({US_EQUITY_DOMAIN}),
-            "binance": frozenset({CRYPTO_DOMAIN}),
+            "qmt": frozenset({CN_EQUITY_DOMAIN}),
         }
         self.strategy_catalog = build_strategy_catalog(
             strategy_definitions=self.strategy_definitions,
@@ -74,12 +74,12 @@ class StrategyContractsTests(unittest.TestCase):
             rollback_profile="global_etf_rotation",
             require_explicit_profile=True,
         )
-        self.binance_policy = PlatformStrategyPolicy(
-            platform_id="binance",
-            supported_domains=self.platform_supported_domains["binance"],
-            enabled_profiles=frozenset({"crypto_leader_rotation"}),
-            default_profile="crypto_leader_rotation",
-            rollback_profile="crypto_leader_rotation",
+        self.qmt_policy = PlatformStrategyPolicy(
+            platform_id="qmt",
+            supported_domains=self.platform_supported_domains["qmt"],
+            enabled_profiles=frozenset({"cn_industry_etf_rotation"}),
+            default_profile="cn_industry_etf_rotation",
+            rollback_profile="cn_industry_etf_rotation",
         )
 
     def test_get_enabled_profiles_for_platform_reads_platform_policy(self) -> None:
@@ -93,13 +93,13 @@ class StrategyContractsTests(unittest.TestCase):
     def test_resolve_platform_strategy_definition_uses_default_profile_when_allowed(self) -> None:
         definition = resolve_platform_strategy_definition(
             None,
-            platform_id="binance",
+            platform_id="qmt",
             strategy_catalog=self.strategy_catalog,
-            policy=self.binance_policy,
+            policy=self.qmt_policy,
         )
 
-        self.assertEqual(definition.profile, "crypto_leader_rotation")
-        self.assertEqual(definition.domain, CRYPTO_DOMAIN)
+        self.assertEqual(definition.profile, "cn_industry_etf_rotation")
+        self.assertEqual(definition.domain, CN_EQUITY_DOMAIN)
 
     def test_resolve_platform_strategy_definition_requires_explicit_when_requested(self) -> None:
         with self.assertRaisesRegex(EnvironmentError, "STRATEGY_PROFILE is required"):
@@ -113,7 +113,7 @@ class StrategyContractsTests(unittest.TestCase):
     def test_resolve_platform_strategy_definition_rejects_profile_outside_platform_domain(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unsupported STRATEGY_PROFILE"):
             resolve_platform_strategy_definition(
-                "crypto_leader_rotation",
+                "cn_industry_etf_rotation",
                 platform_id="ibkr",
                 strategy_catalog=self.strategy_catalog,
                 policy=self.ibkr_policy,

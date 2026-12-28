@@ -109,11 +109,11 @@ class RuntimeReportsTests(unittest.TestCase):
 
     def test_finalize_and_write_runtime_report(self) -> None:
         report = build_runtime_report_base(
-            platform="binance",
+            platform="schwab",
             deploy_target="vps",
-            service_name="binance-runtime",
-            strategy_profile="crypto_leader_rotation",
-            strategy_domain="crypto",
+            service_name="schwab-runtime",
+            strategy_profile="global_etf_rotation",
+            strategy_domain="us_equity",
             run_id="run-002",
             run_source="github_actions",
         )

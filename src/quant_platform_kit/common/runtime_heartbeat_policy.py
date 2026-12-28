@@ -37,7 +37,6 @@ from ._runtime_heartbeat_policy_helpers import (
     TargetDueEvaluation as TargetDueEvaluation,
     WarningLogger as WarningLogger,
     _ACCOUNT_SCOPE_MARKETS as _ACCOUNT_SCOPE_MARKETS,
-    _ALWAYS_OPEN_CALENDARS as _ALWAYS_OPEN_CALENDARS,
     _LATEST_DUE_AT_KEY as _LATEST_DUE_AT_KEY,
     _MARKET_DEFAULTS as _MARKET_DEFAULTS,
     _PLATFORM_MARKETS as _PLATFORM_MARKETS,
@@ -536,67 +535,64 @@ def _target_due_evaluation(
     )
     close_grace = _target_session_close_grace(view, session_close_grace)
     if market_aware and market_calendar:
-        if market_calendar.upper() in _ALWAYS_OPEN_CALENDARS:
-            market_calendar = ""
-        else:
-            try:
-                market_timezone = ZoneInfo(market_timezone_name)
-                start_day = since_utc.astimezone(market_timezone).date()
-                end_day = now_utc.astimezone(market_timezone).date()
-                resolved_schedule_loader: SessionScheduleLoader | None = (
-                    session_schedule_loader
-                )
-                if (
-                    resolved_schedule_loader is None
-                    and session_dates_loader is _market_session_dates
-                ):
-                    resolved_schedule_loader = _market_session_schedule
-                if resolved_schedule_loader is not None:
-                    session_windows_available = True
-                    for session_day, raw_window in resolved_schedule_loader(
-                        market_calendar,
-                        start_date=start_day,
-                        end_date=end_day,
-                    ).items():
-                        session_windows[session_day] = _coerce_session_window(
-                            raw_window
-                        )
-                    session_dates = set(session_windows)
-                    early_close_cutoffs = {
-                        session_day: window.close_at
-                        for session_day, window in session_windows.items()
-                        if window.early_close
-                    }
-                else:
-                    session_dates = session_dates_loader(
-                        market_calendar,
-                        start_date=start_day,
-                        end_date=end_day,
+        try:
+            market_timezone = ZoneInfo(market_timezone_name)
+            start_day = since_utc.astimezone(market_timezone).date()
+            end_day = now_utc.astimezone(market_timezone).date()
+            resolved_schedule_loader: SessionScheduleLoader | None = (
+                session_schedule_loader
+            )
+            if (
+                resolved_schedule_loader is None
+                and session_dates_loader is _market_session_dates
+            ):
+                resolved_schedule_loader = _market_session_schedule
+            if resolved_schedule_loader is not None:
+                session_windows_available = True
+                for session_day, raw_window in resolved_schedule_loader(
+                    market_calendar,
+                    start_date=start_day,
+                    end_date=end_day,
+                ).items():
+                    session_windows[session_day] = _coerce_session_window(
+                        raw_window
                     )
-                if early_closes_loader is not None:
-                    for session_day, cutoff in early_closes_loader(
-                        market_calendar,
-                        start_date=start_day,
-                        end_date=end_day,
-                    ).items():
-                        cutoff_utc = _as_utc(cutoff)
-                        early_close_cutoffs[session_day] = cutoff_utc
-                        window = session_windows.get(session_day)
-                        if window is not None:
-                            session_windows[session_day] = MarketSessionWindow(
-                                open_at=window.open_at,
-                                close_at=min(window.close_at, cutoff_utc),
-                                early_close=True,
-                            )
-            except Exception:  # noqa: BLE001
-                warning_logger(_calendar_unresolved_warning(market_calendar))
-                return TargetDueEvaluation(
-                    target=target,
-                    due=True,
-                    evaluated=False,
-                    reason=DUE_REASON_CALENDAR_UNRESOLVED,
-                    latest_due_at=latest_cron_due_at,
+                session_dates = set(session_windows)
+                early_close_cutoffs = {
+                    session_day: window.close_at
+                    for session_day, window in session_windows.items()
+                    if window.early_close
+                }
+            else:
+                session_dates = session_dates_loader(
+                    market_calendar,
+                    start_date=start_day,
+                    end_date=end_day,
                 )
+            if early_closes_loader is not None:
+                for session_day, cutoff in early_closes_loader(
+                    market_calendar,
+                    start_date=start_day,
+                    end_date=end_day,
+                ).items():
+                    cutoff_utc = _as_utc(cutoff)
+                    early_close_cutoffs[session_day] = cutoff_utc
+                    window = session_windows.get(session_day)
+                    if window is not None:
+                        session_windows[session_day] = MarketSessionWindow(
+                            open_at=window.open_at,
+                            close_at=min(window.close_at, cutoff_utc),
+                            early_close=True,
+                        )
+        except Exception:  # noqa: BLE001
+            warning_logger(_calendar_unresolved_warning(market_calendar))
+            return TargetDueEvaluation(
+                target=target,
+                due=True,
+                evaluated=False,
+                reason=DUE_REASON_CALENDAR_UNRESOLVED,
+                latest_due_at=latest_cron_due_at,
+            )
     elif market_aware and (market_declared or require_open_session):
         warning_logger(_calendar_unresolved_warning(market_calendar))
         return TargetDueEvaluation(

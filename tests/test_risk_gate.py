@@ -995,7 +995,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
     @staticmethod
     def _candidate(**overrides: object) -> CandidateRiskIdentity:
         values: dict[str, object] = {
-            "strategy_profile": "crypto_live_pool_rotation",
+            "strategy_profile": "synthetic_rotation",
             "account_mode": "single_strategy_account_v1",
             "strategy_revision": "b" * 40,
             "runner_revision": "c" * 40,
@@ -1014,7 +1014,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
     ) -> dict[str, object]:
         candidate = candidate or cls._candidate()
         mandate: dict[str, object] = {
-            "mandate_id": "binance_crypto_research_only_v1",
+            "mandate_id": "synthetic_research_only_v1",
             "mandate_version": "2026-08-04.1",
             "authority_receipt_sha256": "a" * 64,
             "authority_scope": "RESEARCH_ONLY",
@@ -1032,8 +1032,8 @@ class AssessWithEvidenceTests(unittest.TestCase):
             "loss_budget": 0.0,
             "product_caps": 1.0,
             "nominal_caps": 1.0,
-            "product_leverage_factors": {"BTCUSDT": 1},
-            "allowed_nonzero_assets": ["BTCUSDT"],
+            "product_leverage_factors": {"TESTA": 1},
+            "allowed_nonzero_assets": ["TESTA"],
             "source_revision": "14b27d98bda18455439cbd6470c52a069befd002",
         }
         mandate.update(overrides)
@@ -1046,14 +1046,14 @@ class AssessWithEvidenceTests(unittest.TestCase):
             "observed_effective_exposure": 0.10,
             "total_equity": 100_000.0,
             "account_id": "private-account-id",
-            "positions": [{"symbol": "BTCUSDT", "quantity": 123.0}],
+            "positions": [{"symbol": "TESTA", "quantity": 123.0}],
         }
         snapshot.update(overrides)
         return snapshot
 
     def test_approved_receipt_is_immutable_and_redacts_digest_inputs(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.20),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.20),),
         )
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             first = assess_with_evidence(
@@ -1068,7 +1068,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
                 decision,
                 self._snapshot(
                     account_id="another-private-account",
-                    positions=[{"symbol": "BTCUSDT", "quantity": 999.0}],
+                    positions=[{"symbol": "TESTA", "quantity": 999.0}],
                 ),
                 scope="MEMBER",
                 mandate_provenance=self._mandate(),
@@ -1179,7 +1179,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_mandate_requires_typed_candidate_and_still_assesses_once(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
         )
         engine = Mock()
         engine.assess.return_value = RiskAction(action="approve", reason="passed")
@@ -1205,7 +1205,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_mandate_is_bound_to_exact_candidate_fields_and_digest(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
         )
         base_candidate = self._candidate()
         cases = (
@@ -1359,7 +1359,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_zero_cap_research_mandate_never_produces_order_authority(self) -> None:
         decision = StrategyDecision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
             budgets=(BudgetIntent(name="risk_budget", amount=1.0),),
         )
         engine = Mock()
@@ -1394,7 +1394,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
             patch("quant_platform_kit.risk.gate.build_risk_engine", return_value=engine),
         ):
             result = assess_with_evidence(
-                _decision(positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),)),
+                _decision(positions=(PositionTarget(symbol="TESTA", target_weight=0.10),)),
                 self._snapshot(),
                 scope="STRATEGY",
                 mandate_provenance=self._mandate(),
@@ -1409,7 +1409,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_invalid_snapshot_still_assesses_once_and_keeps_static_reason(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
         )
         engine = Mock()
         engine.assess.return_value = RiskAction(
@@ -1440,12 +1440,12 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_unmapped_or_empty_product_caps_reject_fail_closed(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.20),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.20),),
         )
         for cap_overrides in (
-            {"product_caps": {"ETHUSDT": 0.10}},
+            {"product_caps": {"TESTB": 0.10}},
             {"product_caps": {}},
-            {"nominal_caps": {"ETHUSDT": 0.10}},
+            {"nominal_caps": {"TESTB": 0.10}},
             {"nominal_caps": {}},
         ):
             with (
@@ -1468,20 +1468,20 @@ class AssessWithEvidenceTests(unittest.TestCase):
     def test_decision_digest_binds_position_and_budget_execution_fields(self) -> None:
         mandate = self._mandate(
             loss_budget=10.0,
-            product_leverage_factors={"BTCUSDT": 1, "ETHUSDT": 1},
-            allowed_nonzero_assets=["BTCUSDT", "ETHUSDT"],
+            product_leverage_factors={"TESTA": 1, "TESTB": 1},
+            allowed_nonzero_assets=["TESTA", "TESTB"],
         )
         decisions = (
             StrategyDecision(
-                positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+                positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
                 budgets=(BudgetIntent(name="risk_budget", amount=1.0),),
             ),
             StrategyDecision(
-                positions=(PositionTarget(symbol="ETHUSDT", target_weight=0.10),),
+                positions=(PositionTarget(symbol="TESTB", target_weight=0.10),),
                 budgets=(BudgetIntent(name="risk_budget", amount=1.0),),
             ),
             StrategyDecision(
-                positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+                positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
                 budgets=(BudgetIntent(name="loss_budget", amount=2.0),),
             ),
         )
@@ -1501,7 +1501,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
         digests = {result.assessment.decision_digest_sha256 for result in results}
         self.assertEqual(len(digests), len(decisions))
         self.assertTrue(all(result.assessment.outcome == "APPROVE" for result in results))
-        self.assertNotIn("BTCUSDT", repr(results[0].assessment))
+        self.assertNotIn("TESTA", repr(results[0].assessment))
         self.assertNotIn("risk_budget", repr(results[0].assessment))
 
     def test_unmandated_fallback_rejects_stale_snapshot(self) -> None:
@@ -1521,7 +1521,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
     def test_evidence_assessment_requires_mandate(self) -> None:
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             result = assess_with_evidence(
-                _decision(positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),)),
+                _decision(positions=(PositionTarget(symbol="TESTA", target_weight=0.10),)),
                 self._snapshot(),
                 scope="MEMBER",
                 mandate_provenance=None,
@@ -1538,7 +1538,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
         cases = (
             (
                 "10x_target",
-                _decision(positions=(PositionTarget(symbol="BTCUSDT", target_weight=10.0),)),
+                _decision(positions=(PositionTarget(symbol="TESTA", target_weight=10.0),)),
                 "effective_exposure_cap",
             ),
             (
@@ -1569,7 +1569,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
     def test_evidence_assessment_rejects_expired_mandate(self) -> None:
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             result = assess_with_evidence(
-                _decision(positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),)),
+                _decision(positions=(PositionTarget(symbol="TESTA", target_weight=0.10),)),
                 self._snapshot(),
                 scope="MEMBER",
                 mandate_provenance={
@@ -1587,7 +1587,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
     def test_evidence_assessment_rejects_stale_capital_snapshot(self) -> None:
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             result = assess_with_evidence(
-                _decision(positions=(PositionTarget(symbol="BTCUSDT", target_value=10_000.0),)),
+                _decision(positions=(PositionTarget(symbol="TESTA", target_value=10_000.0),)),
                 self._snapshot(),
                 scope="MEMBER",
                 mandate_provenance=self._mandate(),
@@ -1595,10 +1595,10 @@ class AssessWithEvidenceTests(unittest.TestCase):
                 candidate_identity=self._candidate(),
                 capital_base=_capital_base(
                     as_of=self._NOW - timedelta(seconds=301),
-                    strategy_scope="crypto_live_pool_rotation",
+                    strategy_scope="synthetic_rotation",
                 ),
                 capital_base_binding=_capital_base_binding(
-                    strategy_scope="crypto_live_pool_rotation",
+                    strategy_scope="synthetic_rotation",
                 ),
             )
 
@@ -1617,7 +1617,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
         engine = RiskEngine(plugins=(CrashingPlugin(),))
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.10),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.10),),
         )
         self.assertEqual(engine.assess(decision, self._snapshot()).action, "reject")
 
@@ -1645,7 +1645,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
             metadata={"observed_effective_exposure": 0.10},
         )
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.20),),
+            positions=(PositionTarget(symbol="TESTA", target_weight=0.20),),
         )
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             canonical_result = assess_with_evidence(
@@ -1673,7 +1673,7 @@ class AssessWithEvidenceTests(unittest.TestCase):
 
     def test_value_target_uses_positive_finite_snapshot_equity(self) -> None:
         decision = _decision(
-            positions=(PositionTarget(symbol="BTCUSDT", target_value=20_000.0),),
+            positions=(PositionTarget(symbol="TESTA", target_value=20_000.0),),
         )
         with patch("quant_platform_kit.risk.gate._utc_now", return_value=self._NOW):
             approved = assess_with_evidence(
@@ -1685,10 +1685,10 @@ class AssessWithEvidenceTests(unittest.TestCase):
                 candidate_identity=self._candidate(),
                 capital_base=_capital_base(
                     as_of=self._NOW.replace(minute=27, second=55),
-                    strategy_scope="crypto_live_pool_rotation",
+                    strategy_scope="synthetic_rotation",
                 ),
                 capital_base_binding=_capital_base_binding(
-                    strategy_scope="crypto_live_pool_rotation",
+                    strategy_scope="synthetic_rotation",
                 ),
             )
 
@@ -1713,10 +1713,10 @@ class AssessWithEvidenceTests(unittest.TestCase):
                     candidate_identity=self._candidate(),
                     capital_base=_capital_base(
                         as_of=self._NOW.replace(minute=27, second=55),
-                        strategy_scope="crypto_live_pool_rotation",
+                        strategy_scope="synthetic_rotation",
                     ),
                     capital_base_binding=_capital_base_binding(
-                        strategy_scope="crypto_live_pool_rotation",
+                        strategy_scope="synthetic_rotation",
                     ),
                 )
             self.assertEqual(rejected.assessment.outcome, "REJECT")

@@ -20,17 +20,9 @@ STRATEGY_REFS = {
         "UsEquityStrategies",
         "702f9989940187e28102e132887f6216edd4ef66",
     ),
-    "hk-equity-strategies": (
-        "HkEquityStrategies",
-        "1a2155e3a48a212e062f0584f6982f2f2b40d955",
-    ),
     "cn-equity-strategies": (
         "CnEquityStrategies",
         "bbff0fcea74231b521c990d5c87d4611ab2d8c53",
-    ),
-    "crypto-strategies": (
-        "CryptoStrategies",
-        "2083cc03cf4af075d3518d4d6372be027f3f8eab",
     ),
 }
 

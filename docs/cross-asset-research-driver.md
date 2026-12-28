@@ -2,7 +2,7 @@
 
 ## Goals and boundaries
 
-`research_driver_terminal.v1` provides a uniform P1-P3 research terminal format across US, CN, HK, and Crypto domains. It aggregates identities of previously generated and validated artifacts without fetching data, running backtests, reading strategy catalogs, or connecting to brokers.
+`research_driver_terminal.v1` provides a uniform P1-P3 research terminal format across equity domains. It aggregates identities of previously generated and validated artifacts without fetching data, running backtests, reading strategy catalogs, or connecting to brokers.
 
 Fixed pipeline boundary:
 
@@ -61,6 +61,6 @@ Production workflows should emit this JSON in a `finally`/`always` step across s
 ## Migration guardrails
 
 - Legacy strategies may emit `DEFERRED` initially rather than fabricating P1/P2/P3 completion.
-- Allowed `domain` values are strictly `us_equity`, `cn_equity`, `hk_equity`, and `crypto`.
+- Use `us_equity` or `cn_equity` for new artifacts. The v1 schema also accepts historical domain identifiers.
 - This module binds validated immutable identities only and does not replace P1/P3 validators.
 - Never populate `READY` from catalog/inventory state or infer trading authority from this artifact.

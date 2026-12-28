@@ -47,7 +47,6 @@ class QpkPinConsistencyTests(unittest.TestCase):
     def test_rollout_tiers_cover_every_direct_execution_and_p1_consumer(self) -> None:
         self.assertEqual(
             {
-                "HkEquityStrategies",
                 "UsEquityStrategies",
             },
             {repo.name for repo in STRATEGY_REPOS},
@@ -63,7 +62,6 @@ class QpkPinConsistencyTests(unittest.TestCase):
         )
         self.assertEqual(
             {
-                "HkEquitySnapshotPipelines",
                 "UsEquitySnapshotPipelines",
             },
             {repo.name for repo in PIPELINE_CONSUMER_REPOS},
@@ -253,7 +251,7 @@ override-dependencies = [
                 "[qsl.requires]\n"
                 f'quant_platform_kit = "{STALE}"\n'
                 f'quant-platform-kit = "{STALE}"\n'
-                f'crypto_strategies = "{STALE}"\n'
+                f'us_equity_strategies = "{STALE}"\n'
                 "\n[runtime]\n"
                 f'quant_platform_kit = "{STALE}"\n',
                 encoding="utf-8",
@@ -264,7 +262,7 @@ override-dependencies = [
 
         self.assertIn(f'quant_platform_kit = "{TARGET}"', updated)
         self.assertIn(f'quant-platform-kit = "{TARGET}"', updated)
-        self.assertIn(f'crypto_strategies = "{STALE}"', updated)
+        self.assertIn(f'us_equity_strategies = "{STALE}"', updated)
         self.assertIn(f'[runtime]\nquant_platform_kit = "{STALE}"', updated)
 
     def test_update_qsl_compat_qpk_pin_rewrites_single_quoted_qsl_requires_map(self) -> None:
@@ -371,8 +369,6 @@ override-dependencies = [
                     {
                         "UsEquityStrategies": TARGET,
                         "CnEquityStrategies": TARGET,
-                        "HkEquityStrategies": TARGET,
-                        "CryptoStrategies": TARGET,
                     },
                 )
             )
@@ -384,9 +380,7 @@ override-dependencies = [
     def test_qsl_strategy_map_and_test_contract_update_together(self) -> None:
         heads = {
             "CnEquityStrategies": "1" * 40,
-            "HkEquityStrategies": "2" * 40,
             "UsEquityStrategies": "3" * 40,
-            "CryptoStrategies": "4" * 40,
         }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -422,18 +416,14 @@ override-dependencies = [
     def test_aggregate_bundle_updates_qpk_and_all_strategy_heads(self) -> None:
         strategy_heads = {
             "CnEquityStrategies": "1" * 40,
-            "HkEquityStrategies": "2" * 40,
             "UsEquityStrategies": "3" * 40,
-            "CryptoStrategies": "4" * 40,
         }
         manifest = "\n".join(
             [
                 "# source of truth",
                 f"quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@{STALE}",
                 f"cn-equity-strategies @ git+https://github.com/QuantStrategyLab/CnEquityStrategies.git@{STALE}",
-                f"hk-equity-strategies @ git+https://github.com/QuantStrategyLab/HkEquityStrategies.git@{STALE}",
                 f"us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{STALE}",
-                f"crypto-strategies @ git+https://github.com/QuantStrategyLab/CryptoStrategies.git@{STALE}",
                 "",
             ]
         )

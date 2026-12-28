@@ -25,8 +25,6 @@ from quant_platform_kit.strategy_lifecycle.performance_store import PerformanceS
 # Per-market default artifact directories — override via env vars.
 _DEFAULT_ARTIFACT_ROOTS: Mapping[str, str] = {
     "us_equity": "UsEquitySnapshotPipelines/data/output",
-    "crypto": "CryptoLivePoolPipelines/data/output",
-    "hk_equity": "HkEquitySnapshotPipelines/data/output",
     "cn_equity": "CnEquitySnapshotPipelines/data/output",
 }
 
@@ -133,7 +131,7 @@ class ReturnCollector:
     ) -> LiveReturnCollectionResult:
         """Collect live returns and report incomplete calendars/gaps explicitly.
 
-        Callers that need XNYS/XHKG holiday semantics must supply a non-synthetic
+        Callers that need XNYS holiday semantics must supply a non-synthetic
         ``holiday_source`` plus inclusive coverage bounds (and the holiday dates).
         Synthetic sources are never treated as real exchange evidence.
         """
@@ -473,8 +471,6 @@ def resolve_strategy_benchmark(
     # Domain defaults
     defaults = {
         "us_equity": "buy_hold_SPY",
-        "crypto": "buy_hold_BTC",
-        "hk_equity": "buy_hold_2800",
         "cn_equity": "buy_hold_510300",
     }
     return defaults.get(domain, "buy_hold_SPY")

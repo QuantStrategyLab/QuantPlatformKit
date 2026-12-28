@@ -109,10 +109,18 @@ def test_catalog_metadata_cannot_be_smuggled_in_as_stage_evidence():
     assert artifact["stages"]["p1_input"]["artifact"] is None
 
 
+@pytest.mark.parametrize("domain", ["hk_equity", "crypto"])
+def test_retired_research_domains_are_read_only(domain):
+    artifact = dict(_build(), domain=domain)
+    assert validate_research_driver_terminal_artifact(artifact) == artifact
+    with pytest.raises(InvalidResearchDriverArtifact, match="unsupported"):
+        _build(domain)
+
+
 def test_python_output_matches_closed_json_schema():
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    assert list(validator.iter_errors(_build("hk_equity"))) == []
+    assert list(validator.iter_errors(_build("cn_equity"))) == []
 
 
 @pytest.mark.parametrize(
@@ -147,7 +155,7 @@ def test_validator_rejects_tampered_terminal_status_and_dependency_chain():
 
 
 def test_canonical_bytes_digest_and_copy_isolation_are_deterministic():
-    artifact = _build("crypto")
+    artifact = _build()
     reordered = json.loads(json.dumps(artifact))
     assert canonical_research_driver_terminal_bytes(reordered) == (
         canonical_research_driver_terminal_bytes(artifact)
@@ -172,6 +180,6 @@ def test_unknown_domain_and_invalid_generated_at_are_rejected():
             generated_at="2026-08-24T22:00:00",
             strategy_id="strategy",
             candidate_id="candidate",
-            domain="crypto",
+            domain="us_equity",
             **stages,
         )

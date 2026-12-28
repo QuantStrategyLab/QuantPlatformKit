@@ -5,7 +5,7 @@ See [Specification index](README.md) and [Strategy-platform configuration](strat
 ## 1. Repository responsibilities
 
 - **Platform repositories** (`InteractiveBrokersPlatform`, `CharlesSchwabPlatform`, `FirstradePlatform`, `LongBridgePlatform`): broker connectivity, runtime settings, order execution, portfolio reconciliation, notifications, and HTTP entry points (`/run`, `/dry-run`, `/probe`, `/health`, `/monitor-dispatch`).
-- **Strategy repositories** (`UsEquityStrategies`, `HkEquityStrategies`): pure strategy rules, catalog metadata (`StrategyCatalog`), compatibility declarations, and runtime adapters.
+- **Strategy repositories** (`UsEquityStrategies`): pure strategy rules, catalog metadata (`StrategyCatalog`), compatibility declarations, and runtime adapters.
 - **Shared library** (`QuantPlatformKit`): broker-neutral models, risk gates, execution state/lease primitives, notification formatting, and research/backtest helpers.
 
 ## 2. Interface and configuration rules
@@ -21,7 +21,6 @@ See [Specification index](README.md) and [Strategy-platform configuration](strat
 Bind Cloud Scheduler timezones to the traded market rather than the Cloud Run region:
 
 - US equities: `America/New_York` (NYSE / XNYS)
-- HK equities: `Asia/Hong_Kong` (SEHK / XHKG)
 - UTC-scheduled tasks: `UTC`
 
 ## 4. Security and deployment checklists

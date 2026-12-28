@@ -15,7 +15,7 @@
     monitor = HealthMonitor(file_path="/tmp/qsl.heartbeat")
     monitor.beat(status="ok")
 
-    # Binance — Firestore (auto-detected if GOOGLE_APPLICATION_CREDENTIALS set)
+    # Firestore (auto-detected if GOOGLE_APPLICATION_CREDENTIALS set)
     monitor = HealthMonitor()  # auto: Firestore > file fallback
     monitor.beat(status="ok", error="", cycle_count=1)
 

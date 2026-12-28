@@ -1,10 +1,10 @@
-"""Calendar-aware multi-market session policy (US 23x5, HK equities, CME futures, crypto)."""
+"""Calendar-aware multi-market session policy (US 23x5 and CME futures)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from enum import Enum
 from zoneinfo import ZoneInfo
 
@@ -14,7 +14,6 @@ from quant_platform_kit.common.us_equity_sessions import (
     resolve_us_equity_23x5_session,
 )
 
-HK_EQUITY_TIMEZONE = "Asia/Hong_Kong"
 CME_FUTURES_TIMEZONE = "America/New_York"
 
 
@@ -22,9 +21,7 @@ class MarketProfileId(str, Enum):
     """Supported market session policy profiles."""
 
     US_EQUITY_23X5 = "us_equity_23x5"
-    HK_EQUITY = "hk_equity"
     CME_FUTURES_23X5 = "cme_futures_23x5"
-    CRYPTO_24X7 = "crypto_24x7"
 
 
 class MarketPhase(str, Enum):
@@ -32,13 +29,7 @@ class MarketPhase(str, Enum):
 
     OVERNIGHT = "overnight"
     PRE_MARKET = "pre_market"
-    PRE_OPEN_AUCTION = "pre_open_auction"
-    PRE_OPEN_BLOCKING = "pre_open_blocking"
     REGULAR = "regular"
-    MORNING_CONTINUOUS = "morning_continuous"
-    LUNCH_BREAK = "lunch_break"
-    AFTERNOON_CONTINUOUS = "afternoon_continuous"
-    CLOSING_AUCTION = "closing_auction"
     POST_MARKET = "post_market"
     MAINTENANCE_HALT = "maintenance_halt"
     CLOSED = "closed"
@@ -64,7 +55,7 @@ class MarketSessionWindow:
     """Resolved regular-session window for one exchange trading day.
 
     ``break_start``/``break_end`` mirror the optional schedule columns that
-    ``pandas_market_calendars`` exposes for venues such as HKEX.  When both are
+    ``pandas_market_calendars`` exposes.  When both are
     present the exchange is closed for ``[break_start, break_end)``.
     """
 
@@ -124,122 +115,6 @@ def _evaluate_us_equity_23x5(
         timezone=US_EQUITY_TIMEZONE,
         reason=res.reason,
     )
-
-
-def _evaluate_hk_equity(
-    now: datetime,
-    is_trading_day: Callable[[date], bool],
-    early_close_by_date: Callable[[date], time | None] | None,
-) -> MarketSessionDecision:
-    local_dt = now.astimezone(ZoneInfo(HK_EQUITY_TIMEZONE))
-    local_date = local_dt.date()
-    local_time = local_dt.time()
-
-    def make_decision(
-        phase: MarketPhase,
-        *,
-        is_open: bool,
-        trade_date: date | None,
-        allow_market: bool = False,
-        require_limit: bool = False,
-        allow_cancel_only: bool = False,
-        reason: str | None = None,
-    ) -> MarketSessionDecision:
-        return MarketSessionDecision(
-            profile=MarketProfileId.HK_EQUITY,
-            phase=phase,
-            is_open=is_open,
-            effective_trade_date=trade_date,
-            allow_market_orders=allow_market,
-            require_limit_orders=require_limit,
-            allow_cancel_only=allow_cancel_only,
-            timezone=HK_EQUITY_TIMEZONE,
-            reason=reason,
-        )
-
-    if local_date.weekday() >= 5:
-        return make_decision(MarketPhase.CLOSED, is_open=False, trade_date=None, reason="weekend_closed")
-    if not is_trading_day(local_date):
-        return make_decision(MarketPhase.CLOSED, is_open=False, trade_date=None, reason="holiday_closed")
-
-    if local_time < time(9, 0):
-        return make_decision(MarketPhase.CLOSED, is_open=False, trade_date=None, reason="outside_hours")
-    if local_time < time(9, 20):
-        return make_decision(
-            MarketPhase.PRE_OPEN_AUCTION,
-            is_open=True,
-            trade_date=local_date,
-            allow_market=False,
-            require_limit=True,
-        )
-    if local_time < time(9, 30):
-        return make_decision(
-            MarketPhase.PRE_OPEN_BLOCKING,
-            is_open=False,
-            trade_date=local_date,
-            allow_market=False,
-            require_limit=False,
-            allow_cancel_only=False,
-            reason="hkex_pre_open_blocking",
-        )
-    if local_time < time(12, 0):
-        return make_decision(
-            MarketPhase.MORNING_CONTINUOUS,
-            is_open=True,
-            trade_date=local_date,
-            allow_market=False,
-            require_limit=True,
-        )
-
-    def closing_auction_decision(fixing_end: time) -> MarketSessionDecision:
-        if local_time < fixing_end:
-            return make_decision(
-                MarketPhase.CLOSING_AUCTION,
-                is_open=False,
-                trade_date=local_date,
-                allow_market=False,
-                require_limit=False,
-                allow_cancel_only=False,
-                reason="hkex_closing_reference_price_fixing",
-            )
-        return make_decision(
-            MarketPhase.CLOSING_AUCTION,
-            is_open=True,
-            trade_date=local_date,
-            allow_market=False,
-            require_limit=True,
-        )
-
-    early_close = early_close_by_date(local_date) if early_close_by_date is not None else None
-    if early_close == time(12, 0):
-        if local_time < time(12, 10):
-            return closing_auction_decision(time(12, 1))
-        return make_decision(
-            MarketPhase.CLOSED,
-            is_open=False,
-            trade_date=None,
-            reason="early_close_ended",
-        )
-
-    if local_time < time(13, 0):
-        return make_decision(
-            MarketPhase.LUNCH_BREAK,
-            is_open=False,
-            trade_date=local_date,
-            allow_cancel_only=(local_time >= time(12, 30)),
-            reason="hkex_lunch_break",
-        )
-    if local_time < time(16, 0):
-        return make_decision(
-            MarketPhase.AFTERNOON_CONTINUOUS,
-            is_open=True,
-            trade_date=local_date,
-            allow_market=False,
-            require_limit=True,
-        )
-    if local_time < time(16, 10):
-        return closing_auction_decision(time(16, 1))
-    return make_decision(MarketPhase.CLOSED, is_open=False, trade_date=None, reason="outside_hours")
 
 
 def _evaluate_cme_futures_23x5(
@@ -348,24 +223,10 @@ def evaluate_market_session(
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now must be a timezone-aware datetime")
 
-    if profile == MarketProfileId.CRYPTO_24X7:
-        return MarketSessionDecision(
-            profile=MarketProfileId.CRYPTO_24X7,
-            phase=MarketPhase.REGULAR,
-            is_open=True,
-            effective_trade_date=now.astimezone(timezone.utc).date(),
-            allow_market_orders=True,
-            require_limit_orders=False,
-            allow_cancel_only=False,
-            timezone="UTC",
-            reason=None,
-        )
     if is_trading_day is None:
         raise ValueError(f"is_trading_day calendar is required for {profile.value}")
     if profile == MarketProfileId.US_EQUITY_23X5:
         return _evaluate_us_equity_23x5(now, is_trading_day, early_close_by_date)
-    if profile == MarketProfileId.HK_EQUITY:
-        return _evaluate_hk_equity(now, is_trading_day, early_close_by_date)
     if profile == MarketProfileId.CME_FUTURES_23X5:
         return _evaluate_cme_futures_23x5(now, is_trading_day, early_close_by_date)
     raise ValueError(f"Unsupported market profile: {profile!r}")

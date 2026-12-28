@@ -93,11 +93,11 @@ def test_due_targets_use_each_strategy_market_calendar() -> None:
                             calendar="NYSE",
                         ),
                         _target(
-                            service="svc-hk",
-                            strategy="hk-strategy",
-                            scope="HK",
-                            timezone="Asia/Hong_Kong",
-                            calendar="XHKG",
+                            service="svc-sg",
+                            strategy="sg-strategy",
+                            scope="SG",
+                            timezone="Asia/Singapore",
+                            calendar="XSES",
                         ),
                     ]
                 }
@@ -110,14 +110,14 @@ def test_due_targets_use_each_strategy_market_calendar() -> None:
         since=dt.datetime(2026, 7, 3, 0, 0, tzinfo=dt.timezone.utc),
         now=dt.datetime(2026, 7, 3, 22, 0, tzinfo=dt.timezone.utc),
         session_dates_loader=lambda calendar, **_kwargs: (
-            {dt.date(2026, 7, 3)} if calendar == "XHKG" else set()
+            {dt.date(2026, 7, 3)} if calendar == "XSES" else set()
         ),
     )
 
     assert evaluated is True
-    assert [target["strategy_profile"] for target in due] == ["hk-strategy"]
+    assert [target["strategy_profile"] for target in due] == ["sg-strategy"]
 
-def test_real_exchange_calendars_distinguish_us_holiday_from_hk_session() -> None:
+def test_real_exchange_calendars_distinguish_us_holiday_from_sg_session() -> None:
     pytest.importorskip("pandas_market_calendars")
     targets = load_runtime_targets(
         {
@@ -132,11 +132,11 @@ def test_real_exchange_calendars_distinguish_us_holiday_from_hk_session() -> Non
                             calendar="NYSE",
                         ),
                         _target(
-                            service="svc-hk",
-                            strategy="hk-strategy",
-                            scope="HK",
-                            timezone="Asia/Hong_Kong",
-                            calendar="XHKG",
+                            service="svc-sg",
+                            strategy="sg-strategy",
+                            scope="SG",
+                            timezone="Asia/Singapore",
+                            calendar="XSES",
                         ),
                     ]
                 }
@@ -151,7 +151,7 @@ def test_real_exchange_calendars_distinguish_us_holiday_from_hk_session() -> Non
     )
 
     assert evaluated is True
-    assert [target["strategy_profile"] for target in due] == ["hk-strategy"]
+    assert [target["strategy_profile"] for target in due] == ["sg-strategy"]
 
 def test_july_29_us_month_end_target_is_due_at_1545_eastern() -> None:
     raw_target = _target(
@@ -202,11 +202,11 @@ def test_neutral_daily_heartbeat_tracks_latest_due_time_per_market() -> None:
                             calendar="NYSE",
                         ),
                         _target(
-                            service="svc-hk",
-                            strategy="hk-strategy",
-                            scope="HK",
-                            timezone="Asia/Hong_Kong",
-                            calendar="XHKG",
+                            service="svc-sg",
+                            strategy="sg-strategy",
+                            scope="SG",
+                            timezone="Asia/Singapore",
+                            calendar="XSES",
                         ),
                     ]
                 }
@@ -237,7 +237,7 @@ def test_neutral_daily_heartbeat_tracks_latest_due_time_per_market() -> None:
             45,
             tzinfo=dt.timezone.utc,
         ),
-        "hk-strategy": dt.datetime(
+        "sg-strategy": dt.datetime(
             2026,
             7,
             29,

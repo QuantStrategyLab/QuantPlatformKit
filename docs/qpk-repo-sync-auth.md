@@ -10,7 +10,7 @@ Read-only self-checks run via the `qpk-github-app-health` workflow (scheduled an
 - GitHub Actions secret names use uppercase snake case. `QSL_REPO_SYNC_TOKEN` is retired and no longer referenced by any workflow.
 - Future token migrations follow the same pattern (e.g., `qsl-platform-maintenance-annual`) after verifying actual consumers and end-to-end checks.
 
-**Strict boundary: Broker or trading secrets (including retired historical Binance authority credentials) are completely separate from this App and repo-sync credentials.** Never place broker/trading credentials into `QSL_GITHUB_APP_*` or `QSL_REPO_SYNC_TOKEN`, and never use this App's private key for live broker execution or authority maintenance.
+**Strict boundary: Broker or trading secrets are completely separate from this App and repo-sync credentials.** Never place broker/trading credentials into `QSL_GITHUB_APP_*` or `QSL_REPO_SYNC_TOKEN`, and never use this App's private key for live broker execution or authority maintenance.
 
 ## Secret inventory (`QuantPlatformKit` repository secrets)
 
@@ -74,8 +74,8 @@ gh workflow run advance-staged-qpk-pin.yml -R QuantStrategyLab/QuantPlatformKit 
 
 ## Required repository permissions
 
-The organization GitHub App (`<github-app-name>`) requires **Contents: Read and write** + **Pull requests: Read and write** across active downstream repositories (health checks use read-only installation tokens; archived/retired repos such as `BinancePlatform`, `CnEquity*`, and `Crypto*` are excluded from active sync):
+The organization GitHub App (`<github-app-name>`) requires **Contents: Read and write** + **Pull requests: Read and write** across active downstream repositories (health checks use read-only installation tokens; retired repositories are excluded from active sync):
 
-- `QuantPlatformKit`, `UsEquityStrategies`, `HkEquityStrategies`
+- `QuantPlatformKit`, `UsEquityStrategies`
 - `InteractiveBrokersPlatform`, `LongBridgePlatform`, `CharlesSchwabPlatform`, `FirstradePlatform`
-- `UsEquitySnapshotPipelines`, `HkEquitySnapshotPipelines`
+- `UsEquitySnapshotPipelines`

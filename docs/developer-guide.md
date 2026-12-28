@@ -16,17 +16,13 @@ QuantStrategyLab is a multi-market quantitative trading platform spanning 28 rep
 | Repo | Market | Strategies |
 |------|--------|-----------|
 | **UsEquityStrategies** | US Equity | ETF rotation, Smart DCA, leader rotation, leveraged combos |
-| **HkEquityStrategies** | HK Equity | Global ETF rotation, dividend quality, combo |
 | **CnEquityStrategies** | CN A-shares | Industry ETF rotation, dividend quality, combo |
-| **CryptoStrategies** | Crypto | BTC DCA, trend rotation, live pool rotation, combo |
 
 ### Layer 3: Data Pipelines
 | Repo | Produces |
 |------|----------|
 | **UsEquitySnapshotPipelines** | Feature snapshots, rankings, backtest summaries for US equity strategies |
-| **HkEquitySnapshotPipelines** | Factor snapshots, live-enablement evidence for HK strategies |
 | **CnEquitySnapshotPipelines** | A-share factor snapshots via AkShare |
-| **CryptoLivePoolPipelines** | Monthly live pool selection with ML ranking |
 | **MarketSignalSources** | BTC cycle indicators, daily technicals, US equity context |
 | **ResearchSignalContextPipelines** | Research-grade market context artifacts |
 

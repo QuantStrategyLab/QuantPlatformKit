@@ -26,14 +26,13 @@ QuantStrategyLab is a multi-broker, multi-market quantitative trading system. It
 │  │ Platform           │  │                        │  (Flask +    │
 │  │ LongPort OpenAPI   │  │ Firstrade SDK          │   Gunicorn)  │
 │  └────────┬───────────┘  └────────┬───────────────┘              │
-│           │  (BinancePlatform retired & archived)                │
 ├───────────┼───────────────────────┼──────────────────────────────┤
 │           │                       │                              │
 │  ┌────────▼───────────────────────▼───────────┐                  │
 │  │         STRATEGY LAYER                     │                  │
 │  │                                            │                  │
-│  │  UsEquityStrategies     HkEquityStrategies │  pip wheel       │
-│  │  CnEquityStrategies     CryptoStrategies   │  packages        │
+│  │  UsEquityStrategies                        │  pip wheel       │
+│  │  CnEquityStrategies                        │  packages        │
 │  │  Combo profiles in domain packages        │  (pure logic)    │
 │  │                                            │                  │
 │  │  ┌─ Catalog & Manifest ──┐                 │                  │
@@ -46,8 +45,6 @@ QuantStrategyLab is a multi-broker, multi-market quantitative trading system. It
 │  │         SNAPSHOT LAYER                     │                  │
 │  │                                            │  GCS artifacts   │
 │  │  UsEquitySnapshotPipelines                 │  (CSV/JSON)      │
-│  │  HkEquitySnapshotPipelines                 │                  │
-│  │  CryptoLivePoolPipelines                   │                  │
 │  │                                            │                  │
 │  │  feature_snapshots → rankings → manifests  │                  │
 │  └────────────────────────────────────────────┘                  │
@@ -116,7 +113,7 @@ QSL_CLOUD_PROVIDER=env       # Environment variables only
 
 ### 2.2 Strategy Layer
 
-**Owner:** UsEquityStrategies, HkEquityStrategies, CnEquityStrategies, CryptoStrategies
+**Owner:** UsEquityStrategies, CnEquityStrategies
 
 Combo profiles live in the corresponding domain strategy package. The former standalone combo repositories were merged as recorded in [ADR 0002](adr/0002-combo-merge-into-strategy-packages.md).
 
@@ -145,7 +142,7 @@ Strategy profiles expose a common contract:
 | Field | Type | Description |
 |---|---|---|
 | `name` | str | Profile name (snake_case) |
-| `domain` | str | Market domain (`us_equity`, `hk_equity`, `crypto`, `quant_combo`) |
+| `domain` | str | Market domain (`us_equity`, `cn_equity`, `quant_combo`) |
 | `compatible_platforms` | list[str] | Allowed platform IDs |
 | `status` | str | lifecycle stage, for example `research_backtest_only`, `shadow_candidate`, `live_candidate`, or `runtime_enabled` |
 | `evaluate()` | function | The pure decision function: `(ctx: StrategyContext) -> StrategyDecision` |
@@ -155,16 +152,14 @@ Strategy packages and their coverage:
 | Package | Domain | Profiles | Downstream Platforms |
 |---|---|---|---|
 | `us-equity-strategies` | US Equity | ETF rotation, growth/income, smart DCA, trend income (SOXL/SOXX, TECL/XLK, TQQQ) | Schwab, IBKR, LongBridge, Firstrade |
-| `hk-equity-strategies` | HK Equity | Global ETF tactical rotation, low-vol dividend quality | IBKR, LongBridge |
 | `cn-equity-strategies` | A-Share | ETF rotation, dividend-quality composite | QmtPlatform (planned) |
-| `crypto-strategies` | Crypto | Live pool rotation, BTC DCA, trend rotation, equity combo | BinancePlatform |
 | `quant-us-combo-strategies` | US Combo | Russell Top50 + IBIT (50/50), leveraged combo (TQQQ/SOXL/BOXX + SPY MA200) | Schwab, IBKR, LongBridge, Firstrade |
 
 Catalog metadata is published through lifecycle-aware profile helpers which platforms call to discover available strategies. Status promotion gates (`research_backtest_only` -> `shadow_candidate` -> `live_candidate` -> `runtime_enabled`) require passing evidence checks (backtest performance, drawdown limits, slippage tolerance).
 
 ### 2.3 Snapshot Layer
 
-**Owner:** UsEquitySnapshotPipelines, HkEquitySnapshotPipelines, CryptoLivePoolPipelines, (CnEquitySnapshotPipelines)
+**Owner:** UsEquitySnapshotPipelines, CnEquitySnapshotPipelines
 
 **Purpose:** Artifact-producing repositories that build feature snapshots, backtest summaries, rankings, and promotion evidence. They do NOT place trades and are NOT execution platforms.
 
@@ -187,9 +182,9 @@ Pipeline outputs include:
 
 ### 2.4 Execution Layer
 
-**Owner:** CharlesSchwabPlatform, InteractiveBrokersPlatform, LongBridgePlatform, BinancePlatform, FirstradePlatform
+**Owner:** CharlesSchwabPlatform, InteractiveBrokersPlatform, LongBridgePlatform, FirstradePlatform
 
-**Purpose:** Broker-facing execution services. Each platform repository connects a specific broker API to the shared strategy contracts. They are deployed as stateless HTTP services on Google Cloud Run (Flask + Gunicorn) or on VPS (BinancePlatform via GitHub Actions self-hosted runner).
+**Purpose:** Broker-facing execution services. Each platform repository connects a specific broker API to the shared strategy contracts. They are deployed as stateless HTTP services on Google Cloud Run (Flask + Gunicorn).
 
 #### Common Platform Structure
 
@@ -226,10 +221,9 @@ Every platform exposes these HTTP endpoints:
 | Platform | Markets | Broker SDK | Deploy Target | Execution Modes |
 |---|---|---|---|---|
 | CharlesSchwabPlatform | US Equity | schwab-py (REST) | GCP Cloud Run | live, dry-run |
-| InteractiveBrokersPlatform | US Equity, HK Equity | ib_insync (TWS/IBGW) | GCP Cloud Run | live, dry-run, paper |
-| LongBridgePlatform | US Equity, HK Equity | longport (LongPort OpenAPI) | GCP Cloud Run (3 services) | live, dry-run, paper |
+| InteractiveBrokersPlatform | US Equity | ib_insync (TWS/IBGW) | GCP Cloud Run | live, dry-run, paper |
+| LongBridgePlatform | US Equity | longport (LongPort OpenAPI) | GCP Cloud Run | live, dry-run, paper |
 | FirstradePlatform | US Equity | firstrade (SDK) | GCP Cloud Run | live, dry-run |
-| BinancePlatform *(retired & archived)* | Crypto *(retired)* | — | Retired (decommissioned) | — |
 
 #### Shared Cross-Platform Modules in `QuantPlatformKit`
 
@@ -237,7 +231,7 @@ To avoid cross-repository drift, shared runtime control, digest, notification, h
 
 - `runtime_control_client` (3-mode fail-closed console switch: `snapshot_only` / `paused` / `active`)
 - `digest_candidates` & `attention_notify` (canonical daily digest projections and bilingual alerting)
-- `OrderedMarkerStore` (pure-stdlib ordered marker storage; retired `binance/` and unused `aws`/`azure` providers removed)
+- `OrderedMarkerStore` (pure-stdlib ordered marker storage)
 - `execution_report_heartbeat` & `cloud_run_env_sync` (shared execution-report heartbeat orchestration and Cloud Run environment sync planner)
 
 ## 3. Data Flow
@@ -523,20 +517,18 @@ this import fix.
 | Type | Convention | Examples |
 |---|---|---|
 | **Infrastructure** | PascalCase + no suffix | `QuantPlatformKit`, `QuantRuntimeSettings`, `QuantStrategyPlugins` |
-| **Execution Platform** | `<BrokerName>Platform` | `CharlesSchwabPlatform`, `InteractiveBrokersPlatform`, `LongBridgePlatform`, `BinancePlatform`, `FirstradePlatform` |
-| **Strategy Package** | `<Market>Strategies` | `UsEquityStrategies`, `HkEquityStrategies`, `CnEquityStrategies`, `CryptoStrategies` |
-| **Combo Strategy** | Profile in `<Market>Strategies` | `UsEquityStrategies`, `HkEquityStrategies` |
-| **Snapshot Pipeline** | `<Market>SnapshotPipelines` | `UsEquitySnapshotPipelines`, `HkEquitySnapshotPipelines` |
-| **Crypto Pipeline** | `<Domain>LivePoolPipelines` | `CryptoLivePoolPipelines` |
+| **Execution Platform** | `<BrokerName>Platform` | `CharlesSchwabPlatform`, `InteractiveBrokersPlatform`, `LongBridgePlatform`, `FirstradePlatform` |
+| **Strategy Package** | `<Market>Strategies` | `UsEquityStrategies`, `CnEquityStrategies` |
+| **Combo Strategy** | Profile in `<Market>Strategies` | `UsEquityStrategies` |
+| **Snapshot Pipeline** | `<Market>SnapshotPipelines` | `UsEquitySnapshotPipelines` |
 | **Strategy Signals** | PascalCase | `MarketSignalSources` |
-| **Market Data Pipeline** | `<Market>SnapshotPipelines` | `HkEquitySnapshotPipelines` |
 
 ### 5.2 Package Names (`pip install ...`)
 
 | Type | Convention | Example |
 |---|---|---|
 | Shared infra | `quant-platform-kit` | `quant-platform-kit` |
-| Strategy | `<domain>-strategies` | `us-equity-strategies`, `hk-equity-strategies` |
+| Strategy | `<domain>-strategies` | `us-equity-strategies` |
 | Combo | `quant-<domain>-combo-strategies` | `quant-us-combo-strategies` |
 
 ### 5.3 Python Import Names
@@ -556,22 +548,19 @@ Used in `RUNTIME_TARGET_JSON.platform_id`, capability matrices, and logs:
 | InteractiveBrokersPlatform | `interactive_brokers` |
 | LongBridgePlatform | `longbridge` |
 | FirstradePlatform | `firstrade` |
-| BinancePlatform *(retired & archived)* | `binance` *(historical)* |
 
 ### 5.5 Strategy Profile Names
 
 | Convention | Example |
 |---|---|
-| Smallcase + underscore, from asset/strategy semantics | `soxl_soxx_trend_income`, `hk_global_etf_tactical_rotation`, `us_equity_combo_leveraged`, `crypto_btc_dca` |
+| Smallcase + underscore, from asset/strategy semantics | `soxl_soxx_trend_income`, `us_equity_combo_leveraged` |
 
 ### 5.6 Domain Names
 
 | Domain | Usage |
 |---|---|
 | `us_equity` | US equity strategies & platforms |
-| `hk_equity` | Hong Kong equity strategies & platforms |
 | `cn_equity` | China A-share strategies (QMT) |
-| `crypto` | Cryptocurrency strategies (Binance) |
 | `quant_combo` | Cross-market combo strategies |
 
 ### 5.7 GCP Resource Names
@@ -602,22 +591,21 @@ MarketSignalSources ─────┘                                          
                                                                         │
                          ┌──────────────────────────────────────────────┤
                          │                                              │
-                    ┌────▼────┐   ┌──────────────┐   ┌───────────────┐ │
-                    │UsEquity │   │HkEquity      │   │CnEquity       │ │
-                    │Strategies│  │Strategies    │   │Strategies     │ │
-                    └────┬────┘   └──────┬───────┘   └───────┬───────┘ │
-                         │               │                    │         │
-                    ┌────▼───────────────▼────────────────────▼───────┐ │
+                    ┌────▼──────────────┐   ┌─────────────────────┐     │
+                    │ UsEquityStrategies│   │ CnEquityStrategies  │     │
+                    └────┬──────────────┘   └──────┬──────────────┘     │
+                         │                         │                    │
+                    ┌────▼─────────────────────────▼──────────────────┐ │
                     │        Combo profiles in domain packages        │ │
                     └────┬────────────────────────────────────────────┘ │
                          │                                              │
-              ┌──────────┼──────────┬─────────────┬──────────┐          │
-              ▼          ▼          ▼             ▼          ▼          │
-     CharlesSchwab  Interactive  LongBridge   Binance    Firstrade     │
-     Platform       Brokers       Platform    Platform   Platform      │
-                     Platform                                          │
-              │          │          │             │          │          │
-              └──────────┴──────────┴─────────────┴──────────┘          │
+              ┌──────────┼──────────┬─────────────┐                     │
+              ▼          ▼          ▼             ▼                     │
+     CharlesSchwab  Interactive  LongBridge   Firstrade                 │
+     Platform       Brokers      Platform     Platform                  │
+                    Platform                                            │
+              │          │          │             │                     │
+              └──────────┴──────┬───┴─────────────┘                     │
                                 │                                       │
                          ┌──────▼───────┐                               │
                          │ QuantRuntime │───────────────────────────────┘
@@ -656,7 +644,6 @@ Every change follows the mandated PR workflow:
 | Market | Calendar | Timezone | Example Cron |
 |---|---|---|---|
 | US Equity | NASDAQ | `America/New_York` | `45 15 * * *` (3:45 PM ET) |
-| HK Equity | XHKG | `Asia/Hong_Kong` | `45 15 * * *` (3:45 PM HKT) |
 
 **Rule:** Scheduler timezone must match the market timezone, not the Cloud Run deployment region.
 
@@ -705,16 +692,11 @@ Each platform service is a single-process Flask app behind Gunicorn WSGI:
 | **QuantRuntimeSettings** | Infrastructure | Runtime target configuration (single source of truth for which strategy runs where) | Active |
 | **QuantStrategyPlugins** | Infrastructure | Plugin signal definitions and pipeline orchestration | Active |
 | **UsEquityStrategies** | Strategy | US equity and combo strategy catalog, implementations, runtime adapters | Active |
-| **HkEquityStrategies** | Strategy | HK equity strategy catalog and runtime adapters | Active |
 | **CnEquityStrategies** | Strategy | A-share strategy catalog, adapters (targeting QMT) | Active |
-| **CryptoStrategies** | Strategy | Crypto strategy catalog (rotation, DCA, trend) | Active |
 | **UsEquitySnapshotPipelines** | Snapshot | US equity feature snapshots, rankings, promotion evidence | Active |
-| **HkEquitySnapshotPipelines** | Snapshot | HK equity feature snapshots and manifests | Active |
-| **CryptoLivePoolPipelines** | Snapshot | Crypto live pool artifacts for rotation strategies | Active |
 | **CharlesSchwabPlatform** | Execution | Schwab execution via schwab-py REST API on Cloud Run | Active |
 | **InteractiveBrokersPlatform** | Execution | IBKR execution via ib_insync on Cloud Run | Active |
 | **LongBridgePlatform** | Execution | LongBridge via LongPort OpenAPI on Cloud Run | Active |
-| **BinancePlatform** | Execution | Binance execution on GH Actions VPS | Active |
 | **FirstradePlatform** | Execution | Firstrade execution (emerging) | Active |
 
 ---

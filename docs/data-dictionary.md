@@ -15,17 +15,6 @@ Produced by SnapshotPipelines. Columns vary by strategy profile.
 | quality_score | float | Quality factor score |
 | dividend_yield | float | Dividend yield percentage |
 
-### Live Pool (JSON)
-Produced by CryptoLivePoolPipelines.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| symbols | string[] | Ordered list of selected symbols |
-| symbol_map | object | Symbol → metadata mapping |
-| as_of_date | date | Pool selection date |
-| ranking | object[] | Full ranking with scores |
-| btc_cycle_indicators | object | BTC cycle metrics |
-
 ### Signal Bundle (JSON)
 Produced by MarketSignalSources. Schema version: `market_signal_bundle.v1`.
 

@@ -35,7 +35,7 @@ def build_dashboard(
         Dict with dashboard summary including strategy_count and output paths.
     """
     store = store or PerformanceStore.from_env()
-    domains = list(domains) if domains else ["us_equity", "crypto", "hk_equity", "cn_equity"]
+    domains = list(domains) if domains else ["us_equity", "cn_equity"]
 
     # 1. Collect health scores
     all_scores: list[StrategyHealthScore] = []

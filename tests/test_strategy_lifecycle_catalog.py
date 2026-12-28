@@ -12,8 +12,8 @@ def test_catalog_covers_supported_domains_and_reuses_p0_to_p6_template():
     assert catalog["lifecycle_template"] == [f"p{i}" for i in range(7)]
     entries = catalog["entries"]
     assert len({entry["id"] for entry in entries}) == len(entries)
-    assert {entry["domain"] for entry in entries} >= {
-        "us_equity", "hk_equity", "cn_equity", "crypto", "quant_combo", "cross_domain"
+    assert {entry["domain"] for entry in entries} == {
+        "us_equity", "cn_equity", "quant_combo", "cross_domain"
     }
     assert {entry["kind"] for entry in entries} == {"strategy", "portfolio", "plugin"}
 

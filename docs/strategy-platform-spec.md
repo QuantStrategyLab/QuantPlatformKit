@@ -41,7 +41,7 @@ Before requesting live enablement, attach an evidence package that covers:
 - platform compatibility evidence
 - plugin gate status, if applicable
 
-1. Add strategy definition to the shared catalog (`us_equity_strategies` or `hk_equity_strategies`)
+1. Add strategy definition to the shared catalog (`us_equity_strategies`)
 2. Set `compatible_platforms` to list which platforms support it
 3. Add to `runtime_enabled_profiles` for the rollout
 4. Each platform repo picks it up via `derive_enabled_profiles_for_platform()` — no per-platform code change needed unless the strategy requires special exclusions
@@ -152,7 +152,6 @@ The auto-sync layer handles everything else (plugin mounts, monitor targets).
 | Market | Calendar | Timezone | Example Scheduler |
 |---|---|---|---|
 | US Equity | NASDAQ | `America/New_York` | `45 15 * * *` = 3:45 PM ET (15 min before 4 PM close) |
-| HK Equity | XHKG | `Asia/Hong_Kong` | `45 15 * * *` = 3:45 PM HKT (15 min before 4 PM close) |
 
 **Rule**: The Scheduler timezone MUST match the **market's** timezone, NOT the Cloud Run service region.
 

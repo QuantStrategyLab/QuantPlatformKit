@@ -15,7 +15,7 @@ SPEC.loader.exec_module(MODULE)
 def _review(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "schema_version": "strategy_review.v1",
-        "profile": "crypto_live_pool_rotation",
+        "profile": "global_etf_rotation",
         "decision": "insufficient_evidence",
         "promotion_allowed": False,
         "score": 0,

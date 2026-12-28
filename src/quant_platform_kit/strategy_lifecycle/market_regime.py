@@ -298,8 +298,7 @@ def detect_market_regime(
 
     # Domain-specific benchmark
     if benchmark_symbol is None:
-        defaults = {"us_equity": "buy_hold_SPY", "crypto": "buy_hold_BTC",
-                     "hk_equity": "buy_hold_2800", "cn_equity": "buy_hold_510300"}
+        defaults = {"us_equity": "buy_hold_SPY", "cn_equity": "buy_hold_510300"}
         benchmark_symbol = defaults.get(domain, "buy_hold_SPY")
 
     benchmark = collector.collect_benchmark(domain, benchmark_symbol)

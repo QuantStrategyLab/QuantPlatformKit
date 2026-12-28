@@ -14,7 +14,7 @@ Pure strategy logic stays in its strategy package. Catalog metadata declares com
 
 `RUNTIME_TARGET_JSON` is the documented strategy/settings source; do not independently set deprecated `STRATEGY_PROFILE`. Maintain required/optional environment templates. Preserve the complete standard's field definitions and the [configuration specification](strategy-platform-spec.md), subject to the historical plugin boundary above.
 
-Scheduler timezones follow the market, not the service region: US `America/New_York`, HK `Asia/Hong_Kong`, crypto `UTC`. The v1.0 standard describes main/precheck/backup/monitor tasks, artifact persistence and deduplication. Its cron examples and versioned integration examples are not proof of a configured or deployed schedule.
+US equity schedules use the market timezone `America/New_York` regardless of service region. The v1.0 standard describes main/precheck/backup/monitor tasks, artifact persistence and deduplication. Its cron examples and versioned integration examples are not proof of a configured or deployed schedule.
 
 ## Security and verification
 

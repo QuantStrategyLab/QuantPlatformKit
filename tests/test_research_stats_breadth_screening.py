@@ -173,7 +173,7 @@ def test_breadth_screening_fails_closed_on_manifest_invariants() -> None:
         bench,
         trial_sharpes=trials,
         seed=7,
-        manifest=_manifest(asset_class="leveraged_crypto"),
+        manifest=_manifest(asset_class="unsupported_class"),
         n_resamples=200,
     )
     assert bad_class.passes_gate is False
