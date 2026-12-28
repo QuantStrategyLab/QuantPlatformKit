@@ -21,6 +21,8 @@ _EXECUTION_FIELDS = {field.name for field in fields(PilotExecutionLimits)} - {
 def _execution_limits(limits: PilotExecutionLimits) -> dict[str, Any]:
     """Persist the approved values alongside the separately bound cap record."""
     def encode(value):
+        if isinstance(value, PilotExecutionLimits):
+            return dict(_execution_limits(value), max_daily_loss_usd=str(value.max_daily_loss_usd))
         if isinstance(value, Mapping):
             return {key: encode(value[key]) for key in sorted(value)}
         if isinstance(value, frozenset):
@@ -29,7 +31,8 @@ def _execution_limits(limits: PilotExecutionLimits) -> dict[str, Any]:
             return str(value)
         return value
 
-    return {key: encode(getattr(limits, key)) for key in sorted(_EXECUTION_FIELDS)}
+    return {key: encode(getattr(limits, key)) for key in sorted(_EXECUTION_FIELDS)
+            if getattr(limits, key) is not None}
 
 
 def _predecessor(predecessor_json: str) -> PilotCapRecord:
@@ -50,7 +53,7 @@ def _renewed_guard(
     if not (
         successor.replaces == previous.digest
         and successor.binding == previous.binding
-        and successor.step == previous.step
+        and successor.step == previous.step and successor.lower == previous.lower
         and _record_data(successor_json)["steps"] == _record_data(predecessor_json)["steps"]
         and successor.signed_at > previous.signed_at
         and successor.valid_until > previous.valid_until
@@ -82,6 +85,8 @@ def _steps_within(predecessor_json: str, successor_json: str) -> bool:
 def _limits_within(previous: dict[str, Any], successor: dict[str, Any]) -> bool:
     # Only ceilings may decrease. Reducing a reserve or a leverage factor
     # would allow more exposure under the same nominal limits.
+    if previous.keys() != successor.keys():
+        return False
     for key, value in successor.items():
         old = previous[key]
         if key in {"max_position_usd_by_symbol", "nominal_caps"}:
@@ -105,7 +110,8 @@ def _check_reauthorization(state, predecessor_json: str, successor_json: str, li
     previous = _predecessor(predecessor_json)
     successor = limits.cap_record
     if not (
-        successor.replaces == stored.digest == previous.digest
+        successor.lower is None and previous.lower is None
+        and successor.replaces == stored.digest == previous.digest
         and (stored.step, stored.signed_at, stored.max_loss) == (previous.step, previous.signed_at, previous.max_loss)
         and stored.latched_at is not None
         and successor.signed_at > stored.latched_at

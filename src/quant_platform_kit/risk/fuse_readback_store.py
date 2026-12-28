@@ -251,7 +251,7 @@ class PilotFuseSource:
     session_state: str
     max_fuse_age_seconds: int
     latest_generated_at: datetime | None = None
-    _verified: tuple[str, PilotCapBinding, datetime, FuseReadbackRecord] | None = field(
+    _verified: tuple[str, PilotCapBinding, datetime, FuseReadbackRecord, bool] | None = field(
         default=None, init=False, repr=False,
     )
 
@@ -269,6 +269,7 @@ class PilotFuseEvidence:
     enforcement_mode: str
     loss_breakers_armed: bool
     readback: FuseReadbackRecord
+    reductions_only: bool = False
 
 
 def _pilot_fuse_payload(source: PilotFuseSource) -> dict[str, Any]:
@@ -296,12 +297,19 @@ def _pilot_fuse_payload(source: PilotFuseSource) -> dict[str, Any]:
     return strict_json_loads(raw.decode("utf-8"))
 
 
+def _loss_only(allowed, record, data):
+    return bool(allowed and record.fuse_level == "L1" and record.fuse_latched
+                and record.session_allowed and record.blocks_orders and record.blocks_eligibility
+                and data.get("reason") == "LOSS_LOCK_REDUCE_ONLY")
+
+
 def load_pilot_fuse_readback(
     *,
     source: PilotFuseSource,
     expected_binding: PilotCapBinding,
     trade_date: date,
     now: datetime,
+    allow_reductions: bool = False,
 ) -> PilotFuseEvidence:
     """Read the pinned object directly. No file, process registry or env fallback."""
     if not isinstance(source, PilotFuseSource):
@@ -337,9 +345,10 @@ def load_pilot_fuse_readback(
             enforcement_mode=data["enforcement_mode"],
             loss_breakers_armed=data["loss_breakers_armed"],
             readback=record,
+            reductions_only=_loss_only(allow_reductions, record, data),
         )
         _check_pilot_observation(evidence, trade_date, now)
-        observation = (source_uri, binding, evidence.valid_until, record)
+        observation = (source_uri, binding, evidence.valid_until, record, evidence.reductions_only)
         latest = source.latest_generated_at
         if latest is not None and (
             latest.utcoffset() is None or evidence.generated_at < latest
@@ -348,7 +357,7 @@ def load_pilot_fuse_readback(
             raise PilotFuseRejected("FUSE_READBACK_STALE_FAIL_CLOSED")
         # Even expired or blocking observations supersede older healthy snapshots.
         source.latest_generated_at = evidence.generated_at
-        _evaluate_pilot_fuse(evidence, trade_date, now)
+        _evaluate_pilot_fuse(evidence, trade_date, now, reduction=allow_reductions)
         source._verified = observation
         return evidence
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
@@ -371,7 +380,7 @@ def _check_pilot_observation(evidence: PilotFuseEvidence, trade_date: date, now:
         raise PilotFuseRejected("FUSE_READBACK_STALE_FAIL_CLOSED")
 
 
-def _evaluate_pilot_fuse(evidence: PilotFuseEvidence, trade_date: date, now: datetime) -> FuseReadbackDecision:
+def _evaluate_pilot_fuse(evidence: PilotFuseEvidence, trade_date: date, now: datetime, *, reduction=False) -> FuseReadbackDecision:
     source, record = evidence.source, evidence.readback
     if (
         evidence.valid_until.utcoffset() is None or now >= evidence.valid_until
@@ -381,11 +390,12 @@ def _evaluate_pilot_fuse(evidence: PilotFuseEvidence, trade_date: date, now: dat
     decision = evaluate_fuse_readback(
         record, current_trade_date=trade_date.isoformat(), mode="enforce", legacy_switch_enabled=True,
     )
-    if decision.stale_or_invalid or decision.blocks_new_risk:
+    exempt = reduction and evidence.reductions_only and record.fuse_level == "L1"
+    if decision.stale_or_invalid or (decision.blocks_new_risk and not exempt):
         raise PilotFuseRejected(decision.reason_codes[0])
     if record.session_state != source.session_state:
         raise PilotFuseRejected("FUSE_SESSION_BLOCKED")
-    if record.fuse_level != "L0":
+    if record.fuse_level != "L0" and not exempt:
         raise PilotFuseRejected("FUSE_LEVEL_BLOCKED")
     return decision
 
@@ -395,6 +405,7 @@ def require_pilot_fuse(
     evidence: PilotFuseEvidence,
     trade_date: date,
     now: datetime,
+    reduction: bool = False,
 ) -> FuseReadbackDecision:
     """Recheck the last verified observation at the final trusted clock reading."""
     if not isinstance(evidence, PilotFuseEvidence):
@@ -403,7 +414,7 @@ def require_pilot_fuse(
     if (
         not isinstance(source, PilotFuseSource)
         or source.latest_generated_at != evidence.generated_at
-        or source._verified != (evidence.source_uri, evidence.binding, evidence.valid_until, evidence.readback)
+        or source._verified != (evidence.source_uri, evidence.binding, evidence.valid_until, evidence.readback, evidence.reductions_only)
     ):
         raise PilotFuseRejected("FUSE_READBACK_STALE_FAIL_CLOSED")
     if (
@@ -414,7 +425,7 @@ def require_pilot_fuse(
         source._verified = None
         raise PilotFuseRejected("FUSE_STATE_SOURCE_INVALID")
     _check_pilot_observation(evidence, trade_date, now)
-    return _evaluate_pilot_fuse(evidence, trade_date, now)
+    return _evaluate_pilot_fuse(evidence, trade_date, now, reduction=reduction)
 
 
 def inject_pilot_fuse(

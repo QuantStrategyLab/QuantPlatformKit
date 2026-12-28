@@ -255,3 +255,15 @@ def test_incomplete_duplicate_invalid_or_oversize_evidence(source, data):
         source.gcs_reader = lambda *_, raw=raw: raw
         with pytest.raises(PilotFuseRejected):
             load(source)
+
+
+def test_signed_loss_reduction_requires_live_l1(source, data):
+    data["reason"] = "LOSS_LOCK_REDUCE_ONLY"
+    data["readback"].update(fuse_latched=True, fuse_level="L1", blocks_orders=True, blocks_eligibility=True)
+    evidence = load_pilot_fuse_readback(source=source, expected_binding=BINDING, trade_date=DAY, now=NOW,
+                                        allow_reductions=True)
+    assert evidence.reductions_only
+    require_pilot_fuse(evidence=evidence, trade_date=DAY, now=NOW, reduction=True)
+    for now, reduction in [(NOW, False), (NOW + timedelta(minutes=1), True)]:
+        with pytest.raises(PilotFuseRejected):
+            require_pilot_fuse(evidence=evidence, trade_date=DAY, now=now, reduction=reduction)

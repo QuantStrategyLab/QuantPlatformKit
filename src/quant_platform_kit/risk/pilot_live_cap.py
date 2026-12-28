@@ -76,6 +76,7 @@ class PilotCapRecord:
     max_loss: Decimal
     digest: str
     replaces: str | None = None
+    lower: tuple[Decimal, Decimal] | None = None
 
 
 @dataclass(frozen=True)
@@ -141,11 +142,14 @@ def _exact_fields(data: Any, fields: set[str], name: str) -> dict[str, Any]:
 
 def _record_data(record_json: str) -> dict[str, Any]:
     data = _decode(record_json, "record")
+    fields = _RECORD_FIELDS
+    if isinstance(data, dict) and "automatic" in data:
+        fields = fields | {"automatic", "combined_max_loss"}
     if isinstance(data, dict) and "replaces" in data:
         if not isinstance(data["replaces"], str) or not _HEX64.fullmatch(data["replaces"]):
             raise PilotCapError("replaces must be a canonical record digest")
-        return _exact_fields(data, _RECORD_FIELDS | {"replaces"}, "record")
-    return _exact_fields(data, _RECORD_FIELDS, "record")
+        return _exact_fields(data, fields | {"replaces"}, "record")
+    return _exact_fields(data, fields, "record")
 
 
 def _record_digest(data: dict[str, Any]) -> str:
@@ -175,6 +179,21 @@ def open_document(text: Any, fields: set[str]) -> dict[str, Any]:
     if not isinstance(body, str) or hashlib.sha256(body.encode("utf-8", "replace")).hexdigest() != sealed["sha256"]:
         raise PilotCapError("document checksum mismatch")
     return _exact_fields(_decode(body, "document"), fields, "document")
+
+
+def _automatic(data, limits, signed, expiry):
+    if "automatic" not in data:
+        return None
+    try:
+        anniversary = signed.replace(year=signed.year + 1)
+    except ValueError:
+        anniversary = signed.replace(year=signed.year + 1, day=28)
+    if (data["automatic"] != "monthly-step-down-cash-reduce-after-expiry.v1"
+            or len(limits) != 2 or data["current_step"] != 1 or expiry > anniversary
+            or limits[2][0] > limits[1][0] or limits[2][1] > limits[1][1]
+            or _money(data["combined_max_loss"], "combined") != limits[1][1] + limits[2][1]):
+        raise PilotCapError("invalid automatic schedule")
+    return limits[2]
 
 
 def parse_pilot_cap_record(record_json: str) -> PilotCapRecord:
@@ -214,6 +233,7 @@ def parse_pilot_cap_record(record_json: str) -> PilotCapRecord:
         max_loss=limits[step][1],
         digest=_record_digest(data),
         replaces=data.get("replaces"),
+        lower=_automatic(data, limits, signed_at, valid_until),
     )
 
 
