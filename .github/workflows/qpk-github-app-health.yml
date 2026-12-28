@@ -1,7 +1,7 @@
 name: QPK GitHub App Health
 
 # Read-only control-plane self-check for the QSL GitHub App used by QPK pin sync.
-# Does not open PRs, mutate repos, touch Binance secrets, or grant trading authority.
+# Does not open PRs, mutate repos, touch trading secrets, or grant trading authority.
 
 on:
   schedule:
@@ -50,13 +50,11 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            HkEquityStrategies
             UsEquityStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 
       - name: Mint App token (secondary)
@@ -72,13 +70,11 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            HkEquityStrategies
             UsEquityStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 
       - name: Select App token source
@@ -103,13 +99,11 @@ jobs:
           set -euo pipefail
           repos=(
             QuantPlatformKit
-            HkEquityStrategies
             UsEquityStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
           )
           failed=0
@@ -140,7 +134,7 @@ jobs:
             fi
             echo
             echo "Secrets, installation tokens, and private-key material are never written here."
-            echo "Binance authority PATs are out of scope for this App health check."
+            echo "Trading credentials are out of scope for this App health check."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$failed" -ne 0 ]; then
             exit 1
