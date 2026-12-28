@@ -547,12 +547,6 @@ class PilotLossFacts:
     reconciled: bool
 
 
-def _threshold(limits, floor):
-    if floor is None or not limits.books:
-        return -limits.cap_record.max_loss
-    return floor
-
-
 def evaluate_pilot_losses(
     *, facts: PilotLossFacts, limits: PilotExecutionLimits, now: datetime, floor: Decimal | None = None,
 ) -> LimitDecision:
@@ -583,7 +577,7 @@ def evaluate_pilot_losses(
             if daily_loss >= limits.max_daily_loss_usd:
                 reasons.append("PILOT_DAILY_LOSS_LATCHED")
             worst_pnl = min(pilot_pnl, components)
-            threshold = _threshold(limits, floor)
+            threshold = floor if limits.books and floor is not None else -limits.cap_record.max_loss
             if worst_pnl <= threshold:
                 reasons.append(MAX_LOSS_REACHED)
             if not reasons and (nav <= 0 or start <= 0):
