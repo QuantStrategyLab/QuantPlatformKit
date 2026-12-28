@@ -1,6 +1,6 @@
 """Unified artifact helpers: hashing, JSON I/O, manifest building.
 
-Previously duplicated across UsEquitySnapshotPipelines, HkEquitySnapshotPipelines,
+Previously duplicated across UsEquitySnapshotPipelines,
 CnEquitySnapshotPipelines, and MarketSignalSources.  New code should import
 from here.
 """

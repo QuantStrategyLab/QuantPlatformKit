@@ -303,18 +303,18 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
         class Store:
             def list_live_run_records(self, domain):
                 return [row(value) for value in values]
-        return ReturnCollector(store=Store(), projects_root=root, artifact_roots={"crypto": root})
+        return ReturnCollector(store=Store(), projects_root=root, artifact_roots={"us_equity": root})
 
     def test_collector_preserves_explicit_metadata_and_partial_status(self):
         values = clean_intervals()
         values[1] = dict(values[1], start_at="2026-09-08T21:00:00Z")
         with tempfile.TemporaryDirectory() as tmp:
             collector = self.collector(Path(tmp), values)
-            result = collector.collect_from_live_runs_result("crypto", stream_id="offline-account")
+            result = collector.collect_from_live_runs_result("us_equity", stream_id="offline-account")
             self.assertIn("truncated_after_interval_gap", result.incomplete_by_profile["coverage_case"])
             self.assertEqual(result.coverage_by_profile["coverage_case"],
                              result.series_by_profile["coverage_case"].attrs["interval_coverage"])
-            self.assertEqual(len(collector.collect_from_live_runs("crypto")["coverage_case"]), 1)
+            self.assertEqual(len(collector.collect_from_live_runs("us_equity")["coverage_case"]), 1)
 
     def test_csv_never_extends_an_interval_segment_or_relabels_it(self):
         for gap in [False, True]:
@@ -327,7 +327,7 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
                               "coverage_case": [-0.1, -0.1]}).to_csv(
                                   root / "portfolio_and_tracker_returns.csv", index=False)
                 collector = self.collector(root, values)
-                series = collector.collect("crypto", live_stream_id="offline-account")["coverage_case"]
+                series = collector.collect("us_equity", live_stream_id="offline-account")["coverage_case"]
                 self.assertEqual(len(series), 1 if gap else 2)
                 self.assertNotIn(pd.Timestamp("2026-09-07"), series.index)
                 self.assertEqual(series.attrs["observation_status"],
@@ -342,11 +342,11 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
             collector = self.collector(root, clean_intervals())
             kwargs = dict(required_start_at="2026-09-07T20:00:00Z",
                           required_end_at="2026-09-10T20:00:00Z")
-            result = collector.collect_from_live_runs_result("crypto", **kwargs)
+            result = collector.collect_from_live_runs_result("us_equity", **kwargs)
             self.assertNotIn("coverage_case", result.series_by_profile)
             self.assertIn("incomplete_requested_window", result.incomplete_by_profile["coverage_case"])
             self.assertFalse(result.coverage_by_profile["coverage_case"]["requested_window_complete"])
-            self.assertNotIn("coverage_case", collector.collect("crypto", **kwargs))
+            self.assertNotIn("coverage_case", collector.collect("us_equity", **kwargs))
 
     def test_empty_interval_history_does_not_promote_csv_as_live_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -354,7 +354,7 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
             pd.DataFrame({"as_of": ["2026-09-07"], "coverage_case": [-0.1]}).to_csv(
                 root / "portfolio_and_tracker_returns.csv", index=False)
             collector = self.collector(root, clean_intervals()[:1])
-            self.assertNotIn("coverage_case", collector.collect("crypto"))
+            self.assertNotIn("coverage_case", collector.collect("us_equity"))
 
 
     def test_required_window_with_no_live_records_cannot_use_csv_only(self):
@@ -363,7 +363,7 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
             pd.DataFrame({"as_of": ["2026-09-07"], "coverage_case": [-0.1]}).to_csv(
                 root / "portfolio_and_tracker_returns.csv", index=False)
             collector = self.collector(root, [])
-            self.assertEqual(collector.collect("crypto", required_start_at="2026-09-08T20:00:00Z",
+            self.assertEqual(collector.collect("us_equity", required_start_at="2026-09-08T20:00:00Z",
                                                required_end_at="2026-09-10T20:00:00Z"), {})
 
 
@@ -380,16 +380,16 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
             root = Path(tmp)
             pd.DataFrame({"as_of": ["2026-09-07"], "coverage_case": [-0.1]}).to_csv(
                 root / "portfolio_and_tracker_returns.csv", index=False)
-            collector = ReturnCollector(store=Store(), projects_root=root, artifact_roots={"crypto": root})
+            collector = ReturnCollector(store=Store(), projects_root=root, artifact_roots={"us_equity": root})
             for stream, reason in [(None, "ambiguous_lifecycle_stream"),
                                    ("stream-c", "requested_stream_unavailable")]:
                 with self.subTest(stream=stream):
-                    outcome = collector.collect_from_live_runs_result("crypto", stream_id=stream)
+                    outcome = collector.collect_from_live_runs_result("us_equity", stream_id=stream)
                     self.assertNotIn("coverage_case", outcome.series_by_profile)
                     self.assertEqual(outcome.incomplete_by_profile["coverage_case"],
                                      "incomplete_interval_coverage:" + reason)
-                    self.assertNotIn("coverage_case", collector.collect("crypto", live_stream_id=stream))
-            selected = collector.collect("crypto", live_stream_id="stream-a")["coverage_case"]
+                    self.assertNotIn("coverage_case", collector.collect("us_equity", live_stream_id=stream))
+            selected = collector.collect("us_equity", live_stream_id="stream-a")["coverage_case"]
             self.assertEqual(len(selected), 2)
             self.assertIn("interval_coverage", selected.attrs)
 
@@ -402,20 +402,20 @@ class IntervalCollectorCoverageTests(unittest.TestCase):
             pd.DataFrame({"as_of": ["2026-09-07"], "coverage_case": [-0.1]}).to_csv(
                 root / "portfolio_and_tracker_returns.csv", index=False)
             collector = self.collector(root, values)
-            outcome = collector.collect_from_live_runs_result("crypto", stream_id="offline-account")
+            outcome = collector.collect_from_live_runs_result("us_equity", stream_id="offline-account")
             self.assertNotIn("coverage_case", outcome.series_by_profile)
             coverage = outcome.coverage_by_profile["coverage_case"]
             self.assertEqual(coverage["coverage_status"], "unavailable")
             self.assertIsNone(coverage["account_scope_sha256"])
             self.assertIn("mixed_account_scope", coverage["truncation_reasons"])
-            self.assertNotIn("coverage_case", collector.collect("crypto", live_stream_id="offline-account"))
+            self.assertNotIn("coverage_case", collector.collect("us_equity", live_stream_id="offline-account"))
 
     def test_merge_uses_explicit_coverage_when_series_attrs_are_lost(self):
         values = clean_intervals()
         values[1] = dict(values[1], start_at="2026-09-08T21:00:00Z")
         with tempfile.TemporaryDirectory() as tmp:
             collector = self.collector(Path(tmp), values)
-            result = collector.collect_from_live_runs_result("crypto")
+            result = collector.collect_from_live_runs_result("us_equity")
             series = result.series_by_profile["coverage_case"]
             series.attrs.clear()
             csv = pd.Series([-0.1], index=pd.to_datetime(["2026-09-07"]))

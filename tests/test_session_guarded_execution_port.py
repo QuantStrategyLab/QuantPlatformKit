@@ -17,7 +17,7 @@ from quant_platform_kit.common.session_guarded_execution_port import (
 )
 
 ET = ZoneInfo("America/New_York")
-HK = ZoneInfo("Asia/Hong_Kong")
+BREAK_TZ = ZoneInfo("Asia/Singapore")
 ORDER = OrderIntent(symbol="TEST", side="buy", quantity=1.0)
 
 # Half days still have a regular session; it ends at 13:00 ET.
@@ -106,7 +106,7 @@ class _FakeCalendar:
 
 
 class _BreakCalendar(_FakeCalendar):
-    """Fake HKEX calendar with a 12:00-13:00 lunch break."""
+    """Fake calendar with a 12:00-13:00 lunch break."""
 
     def schedule(self, *, start_date: date, end_date: date) -> _FakeSchedule:
         self.seen_ranges.append((start_date, end_date))
@@ -118,11 +118,11 @@ class _BreakCalendar(_FakeCalendar):
                 rows[current] = (time(9, 30), time(16, 0))
                 breaks[current] = (time(12, 0), time(13, 0))
             current += timedelta(days=1)
-        return _FakeSchedule(rows, breaks=breaks, tz=HK)
+        return _FakeSchedule(rows, breaks=breaks, tz=BREAK_TZ)
 
     def open_at_time(self, schedule: _FakeSchedule, dt: datetime) -> bool:
-        """Mirror the real HKEX calendar, including the lunch break."""
-        local = dt.astimezone(HK)
+        """Mirror the schedule, including the lunch break."""
+        local = dt.astimezone(BREAK_TZ)
         window = schedule.rows.get(local.date())
         if window is None or not (window[0] <= local.time() < window[1]):
             return False
@@ -234,7 +234,7 @@ def _at(
     return datetime(year, month, day, hour, minute, second, microsecond, tzinfo=ET)
 
 
-def _hk_at(
+def _break_at(
     year: int,
     month: int,
     day: int,
@@ -243,7 +243,7 @@ def _hk_at(
     second: int = 0,
     microsecond: int = 0,
 ) -> datetime:
-    return datetime(year, month, day, hour, minute, second, microsecond, tzinfo=HK)
+    return datetime(year, month, day, hour, minute, second, microsecond, tzinfo=BREAK_TZ)
 
 
 def _port(
@@ -296,20 +296,20 @@ def test_submission_allowed_only_inside_todays_regular_session(instant, allowed)
 @pytest.mark.parametrize(
     ("instant", "allowed"),
     [
-        (_hk_at(2026, 11, 20, 12, 30), False),
-        (_hk_at(2026, 11, 20, 13, 30), True),
+        (_break_at(2026, 11, 20, 12, 30), False),
+        (_break_at(2026, 11, 20, 13, 30), True),
     ],
     ids=["lunch-break", "afternoon-session"],
 )
-def test_hk_lunch_break_is_refused_and_afternoon_session_is_allowed(
+def test_lunch_break_is_refused_and_afternoon_session_is_allowed(
     instant, allowed
 ) -> None:
     calendar = _BreakCalendar()
     delegate = _FakeDelegate()
     port = SessionGuardedExecutionPort(
         delegate,
-        calendar_name="HKEX",
-        timezone_name="Asia/Hong_Kong",
+        calendar_name="TEST",
+        timezone_name="Asia/Singapore",
         now=lambda: instant,
         calendar_factory=lambda _name: calendar,
     )
@@ -327,7 +327,7 @@ def test_hk_lunch_break_is_refused_and_afternoon_session_is_allowed(
 
 
 class _HalfBreakCalendar(_BreakCalendar):
-    """HKEX-like calendar whose schedule gives a break start but no break end."""
+    """Synthetic calendar whose schedule gives a break start but no break end."""
 
     def schedule(self, *, start_date: date, end_date: date):
         full = super().schedule(start_date=start_date, end_date=end_date)
@@ -346,9 +346,9 @@ def test_break_with_missing_end_fails_closed() -> None:
     delegate = _FakeDelegate()
     port = SessionGuardedExecutionPort(
         delegate,
-        calendar_name="HKEX",
-        timezone_name="Asia/Hong_Kong",
-        now=lambda: _hk_at(2026, 11, 20, 12, 30),
+        calendar_name="TEST",
+        timezone_name="Asia/Singapore",
+        now=lambda: _break_at(2026, 11, 20, 12, 30),
         calendar_factory=lambda _name: calendar,
     )
 

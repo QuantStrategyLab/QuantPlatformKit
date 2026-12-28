@@ -1,7 +1,7 @@
 """Data manifest building — unified artifact metadata and release packaging.
 
-Replaces duplicated logic in UsEquitySnapshotPipelines/artifacts.py,
-HkEquitySnapshotPipelines/artifacts.py, and CnEquitySnapshotPipelines/artifacts.py.
+Replaces duplicated logic in UsEquitySnapshotPipelines/artifacts.py
+and CnEquitySnapshotPipelines/artifacts.py.
 """
 
 from __future__ import annotations

@@ -23,14 +23,14 @@ from quant_platform_kit.common.account_facts_publisher import (
 
 def _sample_envelope() -> dict:
     return build_account_facts_envelope_v2(
-        platform="binance",
-        target_id="binance:main",
+        platform="longbridge",
+        target_id="longbridge:main",
         source_binding_id="b" * 64,
-        account_scope="spot+flexible_earn",
+        account_scope="hk",
         observed_started_at="2026-12-03T15:00:00Z",
         observed_finished_at="2026-12-03T15:01:00Z",
-        balances=[{"currency": "USDT", "net_assets": "112.70"}],
-        cash=[{"currency": "USDT", "amount": "12.70"}],
+        balances=[{"currency": "HKD", "net_assets": "112.70"}],
+        cash=[{"currency": "HKD", "amount": "12.70"}],
         broker_extensions={"completeness": "complete_for_scope"},
     )
 
@@ -38,8 +38,8 @@ def _sample_envelope() -> dict:
 def test_build_account_facts_envelope_v2_validates_fields_and_defaults():
     env = _sample_envelope()
     assert env["schema_version"] == ENVELOPE_SCHEMA_V2
-    assert env["broker_reported_balances"] == [{"currency": "USDT", "net_assets": "112.70"}]
-    assert env["cash"] == [{"currency": "USDT", "amount": "12.70"}]
+    assert env["broker_reported_balances"] == [{"currency": "HKD", "net_assets": "112.70"}]
+    assert env["cash"] == [{"currency": "HKD", "amount": "12.70"}]
     assert env["broker_extensions"] == {"completeness": "complete_for_scope"}
 
     # cash=None defaults to empty list and omits broker_extensions when None.

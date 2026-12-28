@@ -23,10 +23,9 @@ if TYPE_CHECKING:
 # Standard rolling windows (in trading days)
 DEFAULT_WINDOWS: tuple[int, ...] = (21, 63, 126, 252, 756)
 DEFAULT_RISK_FREE_RATE: float = 0.0
-# Default equity-session annualization basis. Crypto natural-day callers must
+# Default equity-session annualization basis. Natural-day callers must
 # pass periods_per_year=365.25 explicitly (see ReturnObservationContract).
 TRADING_DAYS_PER_YEAR: float = 252.0
-CRYPTO_DAYS_PER_YEAR: float = 365.25
 # Stamped on every ``WindowPerformance`` produced by ``compute_window_metrics``.
 # v2 (QPK #659) only *adds* explicit semantics fields; every v1 field keeps its
 # exact numeric value for the same input and default arguments.

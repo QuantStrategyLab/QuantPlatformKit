@@ -25,20 +25,20 @@ class PerformanceMonitorTests(unittest.TestCase):
             store = PerformanceStore(local_root=Path(tmp))
             monitor = PerformanceMonitor(store=store)
             decision = StrategyDecision(
-                positions=(PositionTarget(symbol="BTCUSDT", target_weight=0.5, role="target"),),
+                positions=(PositionTarget(symbol="SPY", target_weight=0.5, role="target"),),
                 risk_flags=("risk_gate:passed",),
             )
             result = monitor.record(
-                "crypto_live_pool_rotation",
+                "global_etf_rotation",
                 decision,
                 {"filled_orders": 1},
-                domain="crypto",
+                domain="us_equity",
             )
             self.assertTrue(result["ok"])
-            files = list(Path(tmp).rglob("live_runs/crypto/crypto_live_pool_rotation/*.json"))
+            files = list(Path(tmp).rglob("live_runs/us_equity/global_etf_rotation/*.json"))
             self.assertEqual(len(files), 1)
             payload = files[0].read_text(encoding="utf-8")
-            self.assertIn("BTCUSDT", payload)
+            self.assertIn("SPY", payload)
             self.assertIn("filled_orders", payload)
 
     def test_record_execution_persists_execution_only_payload(self) -> None:
@@ -59,8 +59,6 @@ class PerformanceMonitorTests(unittest.TestCase):
 
     def test_infer_strategy_domain_from_profile_prefix(self) -> None:
         self.assertEqual(infer_strategy_domain("cn_index_etf_tactical_rotation"), "cn_equity")
-        self.assertEqual(infer_strategy_domain("hk_global_etf_tactical_rotation"), "hk_equity")
-        self.assertEqual(infer_strategy_domain("crypto_live_pool_rotation"), "crypto")
         self.assertEqual(infer_strategy_domain("global_etf_rotation"), "us_equity")
 
     def test_try_record_platform_execution_swallows_errors(self) -> None:
@@ -200,7 +198,7 @@ class PerformanceMonitorTests(unittest.TestCase):
                     )
                 save.assert_not_called()
 
-    def test_run_monitor_uses_crypto_365_25_and_equity_252(self) -> None:
+    def test_run_monitor_uses_equity_252(self) -> None:
         revision = "e" * 40
         idx = pd.to_datetime([f"2026-01-{d:02d}" for d in range(1, 11)])
         returns = pd.Series([0.01] * 10, index=idx)
@@ -219,15 +217,6 @@ class PerformanceMonitorTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
-            crypto = run_monitor(
-                "crypto",
-                strategy_profile="prof",
-                collector=FixedCollector(returns),
-                store=store,
-                windows=(10,),
-                min_observations=10,
-                source_revision=revision,
-            )
             equity = run_monitor(
                 "us_equity",
                 strategy_profile="prof",
@@ -237,15 +226,8 @@ class PerformanceMonitorTests(unittest.TestCase):
                 min_observations=10,
                 source_revision=revision,
             )
-        self.assertEqual(crypto[0].windows[10].periods_per_year, 365.25)
-        self.assertEqual(crypto[0].windows[10].calendar_id, "CRYPTO_NATURAL_DAY")
         self.assertEqual(equity[0].windows[10].periods_per_year, 252.0)
         self.assertEqual(equity[0].windows[10].calendar_id, "XNYS")
-        # Same raw returns → different annualized Sharpe when basis differs.
-        self.assertNotAlmostEqual(
-            crypto[0].windows[10].sharpe_ratio,
-            equity[0].windows[10].sharpe_ratio,
-        )
 
     def test_run_monitor_preserves_truncated_observation_status(self) -> None:
         revision = "f" * 40
@@ -263,7 +245,7 @@ class PerformanceMonitorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             snapshots = run_monitor(
-                "crypto",
+                "us_equity",
                 strategy_profile="live_prof",
                 collector=TruncCollector(),
                 store=store,
@@ -271,7 +253,7 @@ class PerformanceMonitorTests(unittest.TestCase):
                 min_observations=3,
                 source_revision=revision,
             )
-            loaded = store.load_latest_snapshot("crypto", "live_prof")
+            loaded = store.load_latest_snapshot("us_equity", "live_prof")
         self.assertEqual(snapshots[0].observation_status, "truncated_after_observation_gap")
         self.assertEqual(loaded.observation_status, "truncated_after_observation_gap")
         # Window metrics still compute on the latest contiguous segment.
@@ -285,7 +267,7 @@ class PerformanceMonitorTests(unittest.TestCase):
 
         class FixedCollector:
             def collect(self, _domain: str) -> dict[str, pd.Series]:
-                return {"crypto_live_pool_rotation": series}
+                return {"global_etf_rotation": series}
 
             def collect_benchmark(self, _domain: str, _symbol: str):
                 return None
@@ -297,9 +279,9 @@ class PerformanceMonitorTests(unittest.TestCase):
             # Legacy baseline: no periods_per_year → not comparable.
             store.save_backtest_result(
                 BacktestResult(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
-                    param_set_id="crypto_live_pool_rotation_baseline",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
+                    param_set_id="global_etf_rotation_baseline",
                     params={},
                     sharpe_ratio=1.5,
                     cagr=0.2,
@@ -311,8 +293,8 @@ class PerformanceMonitorTests(unittest.TestCase):
                 )
             )
             missing = run_monitor(
-                "crypto",
-                strategy_profile="crypto_live_pool_rotation",
+                "us_equity",
+                strategy_profile="global_etf_rotation",
                 collector=FixedCollector(),
                 store=store,
                 windows=(20, 126),
@@ -322,12 +304,12 @@ class PerformanceMonitorTests(unittest.TestCase):
             self.assertEqual(missing[0].drift_status, "not_comparable_annualization")
             self.assertIsNone(missing[0].drift_score)
 
-            # Mismatched explicit basis (252 vs crypto 365.25).
+            # Mismatched explicit basis (365.25 vs 252).
             store.save_backtest_result(
                 BacktestResult(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
-                    param_set_id="crypto_live_pool_rotation_baseline",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
+                    param_set_id="global_etf_rotation_baseline",
                     params={},
                     sharpe_ratio=1.5,
                     cagr=0.2,
@@ -335,13 +317,13 @@ class PerformanceMonitorTests(unittest.TestCase):
                     volatility=0.3,
                     win_rate=0.55,
                     computed_at="2026-02-01T00:00:00+00:00",
-                    periods_per_year=252.0,
-                    calendar_id="XNYS",
+                    periods_per_year=365.25,
+                    calendar_id="CRYPTO_NATURAL_DAY",
                 )
             )
             mismatched = run_monitor(
-                "crypto",
-                strategy_profile="crypto_live_pool_rotation",
+                "us_equity",
+                strategy_profile="global_etf_rotation",
                 collector=FixedCollector(),
                 store=store,
                 windows=(20, 126),
@@ -351,12 +333,12 @@ class PerformanceMonitorTests(unittest.TestCase):
             self.assertEqual(mismatched[0].drift_status, "not_comparable_annualization")
             self.assertIsNone(mismatched[0].drift_score)
 
-            # Matching 365.25 allows drift scoring.
+            # Matching 252 allows drift scoring.
             store.save_backtest_result(
                 BacktestResult(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
-                    param_set_id="crypto_live_pool_rotation_baseline",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
+                    param_set_id="global_etf_rotation_baseline",
                     params={},
                     sharpe_ratio=0.0,
                     cagr=0.0,
@@ -364,13 +346,13 @@ class PerformanceMonitorTests(unittest.TestCase):
                     volatility=0.01,
                     win_rate=0.5,
                     computed_at="2026-03-01T00:00:00+00:00",
-                    periods_per_year=365.25,
-                    calendar_id="CRYPTO_NATURAL_DAY",
+                    periods_per_year=252.0,
+                    calendar_id="XNYS",
                 )
             )
             matched = run_monitor(
-                "crypto",
-                strategy_profile="crypto_live_pool_rotation",
+                "us_equity",
+                strategy_profile="global_etf_rotation",
                 collector=FixedCollector(),
                 store=store,
                 windows=(20, 126),
@@ -420,7 +402,7 @@ class PerformanceMonitorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             store = PerformanceStore(local_root=root / "store")
-            # Gap Fri→Mon missing Sat for crypto natural-day calendar truncates
+            # Missing the Tuesday session truncates the series
             # to the latest contiguous segment after the gap.
             for day, equity in (
                 ("2026-09-14T20:00:00Z", 100.0),
@@ -429,11 +411,11 @@ class PerformanceMonitorTests(unittest.TestCase):
                 ("2026-09-18T20:00:00Z", 104.0),
             ):
                 store.save_live_run_record(
-                    "crypto_live_pool_rotation",
-                    "crypto",
+                    "global_etf_rotation",
+                    "us_equity",
                     {
-                        "strategy_profile": "crypto_live_pool_rotation",
-                        "domain": "crypto",
+                        "strategy_profile": "global_etf_rotation",
+                        "domain": "us_equity",
                         "recorded_at": day,
                         "record_kind": "execution",
                         "execution_result": {"total_equity": equity, "external_cash_flow": 0.0},
@@ -442,8 +424,8 @@ class PerformanceMonitorTests(unittest.TestCase):
                 )
             collector = ReturnCollector(projects_root=root, store=store)
             snapshots = run_monitor(
-                "crypto",
-                strategy_profile="crypto_live_pool_rotation",
+                "us_equity",
+                strategy_profile="global_etf_rotation",
                 collector=collector,
                 store=store,
                 live_stream_id="stream-1",
@@ -456,7 +438,7 @@ class PerformanceMonitorTests(unittest.TestCase):
                 snapshots[0].observation_status,
                 "truncated_after_observation_gap",
             )
-            self.assertEqual(snapshots[0].windows[2].periods_per_year, 365.25)
+            self.assertEqual(snapshots[0].windows[2].periods_per_year, 252.0)
             # Only post-gap contiguous points are usable (not the pre-gap day).
             self.assertLessEqual(snapshots[0].windows[2].observation_count, 3)
 
@@ -476,11 +458,11 @@ class PerformanceMonitorTests(unittest.TestCase):
                 if flow is not None:
                     execution_result["external_cash_flow"] = flow
                 store.save_live_run_record(
-                    "crypto_live_pool_rotation",
-                    "crypto",
+                    "global_etf_rotation",
+                    "us_equity",
                     {
-                        "strategy_profile": "crypto_live_pool_rotation",
-                        "domain": "crypto",
+                        "strategy_profile": "global_etf_rotation",
+                        "domain": "us_equity",
                         "recorded_at": day,
                         "record_kind": "execution",
                         "execution_result": execution_result,
@@ -488,8 +470,8 @@ class PerformanceMonitorTests(unittest.TestCase):
                     stream_id="stream-1",
                 )
             snapshots = run_monitor(
-                "crypto",
-                strategy_profile="crypto_live_pool_rotation",
+                "us_equity",
+                strategy_profile="global_etf_rotation",
                 collector=ReturnCollector(projects_root=root, store=store),
                 store=store,
                 live_stream_id="stream-1",
@@ -626,14 +608,14 @@ class ExplicitLiveMonitorIsolationTests(unittest.TestCase):
     def test_explicit_live_interval_keeps_coverage_opt_in_and_required_bounds(self):
         from quant_platform_kit.strategy_lifecycle.contracts import INTERVAL_SNAPSHOT_SCHEMA_VERSION
         from quant_platform_kit.strategy_lifecycle.performance_store import SCHEMA_VERSION
-        profile = "crypto_fixture_native_interval"
+        profile = "fixture_native_interval"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             store = PerformanceStore(local_root=root / "store")
             for day, equity in [(8, 100), (9, 110), (10, 121)]:
                 stamp = f"2026-09-{day:02d}T20:00:00Z"
-                store.save_live_run_record(profile, "crypto", {
-                    "strategy_profile": profile, "domain": "crypto", "recorded_at": stamp,
+                store.save_live_run_record(profile, "us_equity", {
+                    "strategy_profile": profile, "domain": "us_equity", "recorded_at": stamp,
                     "execution_result": {"external_cash_flow_interval": {
                         "account_scope_sha256": "a" * 64,
                         "start_at": f"2026-09-{day - 1:02d}T20:00:00Z", "end_at": stamp,
@@ -645,18 +627,18 @@ class ExplicitLiveMonitorIsolationTests(unittest.TestCase):
             kwargs = dict(strategy_profile=profile, collector=collector, store=store,
                           live_stream_id=self.stream, source_revision=self.revision,
                           windows=(2,), min_observations=1)
-            legacy = run_monitor("crypto", **kwargs)[0]
+            legacy = run_monitor("us_equity", **kwargs)[0]
             self.assertIsNone(legacy.interval_return_coverage)
             daily = store._read(store._snapshot_key(legacy))
             self.assertEqual(daily["schema_version"], SCHEMA_VERSION)
-            qualified = run_monitor("crypto", include_interval_coverage=True, **kwargs)[0]
+            qualified = run_monitor("us_equity", include_interval_coverage=True, **kwargs)[0]
             self.assertEqual(qualified.interval_return_coverage["currency"], "USDT")
             self.assertEqual(qualified.interval_return_coverage["coverage_status"], "complete_segment")
             daily = store._read(store._snapshot_key(qualified))
             self.assertEqual(daily["schema_version"], INTERVAL_SNAPSHOT_SCHEMA_VERSION)
             with patch.object(PerformanceStore, "save_snapshot", autospec=True) as save:
                 with self.assertRaisesRegex(RuntimeError, "incomplete_requested_window"):
-                    run_monitor("crypto", required_start_at="2026-09-07T20:00:00Z",
+                    run_monitor("us_equity", required_start_at="2026-09-07T20:00:00Z",
                                 required_end_at="2026-09-10T20:00:00Z", **kwargs)
             save.assert_not_called()
 

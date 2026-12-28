@@ -6,7 +6,7 @@ import unittest
 
 from quant_platform_kit.common.models import PortfolioSnapshot, Position
 from quant_platform_kit.common.strategies import (
-    CRYPTO_DOMAIN,
+    CN_EQUITY_DOMAIN,
     PlatformStrategyPolicy,
     StrategyComponentDefinition,
     StrategyDefinition,
@@ -184,22 +184,22 @@ class StrategyContractMigrationTests(unittest.TestCase):
 
         def evaluate(_ctx: StrategyContext) -> StrategyDecision:
             return StrategyDecision(
-                positions=(PositionTarget(symbol="BTCUSDT", target_weight=1.0),),
+                positions=(PositionTarget(symbol="EXAMPLE", target_weight=1.0),),
             )
 
         self._install_module(module_name, evaluate=evaluate)
         definition = StrategyDefinition(
-            profile="crypto_leader_rotation",
-            domain=CRYPTO_DOMAIN,
-            supported_platforms=frozenset({"binance"}),
+            profile="cn_industry_etf_rotation",
+            domain=CN_EQUITY_DOMAIN,
+            supported_platforms=frozenset({"qmt"}),
             components=(
                 StrategyComponentDefinition(name="core", module_path=module_name),
             ),
             required_inputs=frozenset({"artifacts"}),
         )
         metadata = StrategyMetadata(
-            canonical_profile="crypto_leader_rotation",
-            display_name="Crypto Leader Rotation",
+            canonical_profile="cn_industry_etf_rotation",
+            display_name="Industry ETF Rotation",
             description="legacy fallback manifest",
         )
 
@@ -207,7 +207,7 @@ class StrategyContractMigrationTests(unittest.TestCase):
             load_strategy_entrypoint(
                 definition,
                 metadata=metadata,
-                platform_id="binance",
+                platform_id="qmt",
                 available_inputs={"market_data"},
             )
 

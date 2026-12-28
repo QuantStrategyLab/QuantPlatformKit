@@ -122,7 +122,7 @@ def test_drift_review_receives_measured_evidence_and_keeps_rejection(monkeypatch
     evidence = {'as_of': '2026-01-01', 'source_revision': 'synthetic-source',
                 'baseline_artifact_id': 'synthetic-baseline',
                 'dimensions': {'volatility': {'actual': 0.4, 'expected': 0.2, 'threshold': 0.3}}}
-    item = SimpleNamespace(strategy_profile='synthetic', domain='crypto', drift_score=0.75,
+    item = SimpleNamespace(strategy_profile='synthetic', domain='us_equity', drift_score=0.75,
                            status=SimpleNamespace(value='critical'), to_dict=lambda: evidence)
     reviewer = mock.Mock(return_value={'ok': False, 'state': 'PARKED', 'count': 1,
                                             'results': [{'status': 'completed', 'outcome': 'requires_human'}]})
@@ -131,7 +131,7 @@ def test_drift_review_receives_measured_evidence_and_keeps_rejection(monkeypatch
                         SimpleNamespace(run_drift_detection=detector))
     monkeypatch.setitem(sys.modules, 'quant_platform_kit.strategy_lifecycle.drift_review',
                         SimpleNamespace(review_critical_drifts=reviewer))
-    monkeypatch.setenv('STRATEGY_DOMAIN', 'crypto')
+    monkeypatch.setenv('STRATEGY_DOMAIN', 'us_equity')
     monkeypatch.setenv('GITHUB_SHA', 'a' * 40)
     monkeypatch.delenv('AI_SERVICE_REQUIRED_ROLES_JSON', raising=False)
     monkeypatch.delenv('AI_SERVICE_VERIFICATION_ONLY', raising=False)

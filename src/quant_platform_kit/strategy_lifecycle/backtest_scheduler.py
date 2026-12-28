@@ -33,7 +33,6 @@ class TriggerReason(str, enum.Enum):
 
 # High-cadence strategies (daily rebalance) → optimize monthly
 HIGH_CADENCE_PROFILES = frozenset({
-    "crypto_live_pool_rotation",
     "cn_industry_etf_rotation",
     "cn_stock_momentum_rotation",
 })

@@ -337,7 +337,7 @@ class PerformanceMetricsTest(unittest.TestCase):
         self.assertAlmostEqual(wp.total_return, 0.10, places=10)
         self.assertAlmostEqual(wp.cagr, 0.21, places=8)
 
-    def test_crypto_natural_day_annualization_basis_365_25(self) -> None:
+    def test_natural_day_annualization_basis_365_25(self) -> None:
         dates = pd.date_range("2026-01-02", periods=126, freq="D")
         values = np.full(126, 0.0008)
         values[::2] = 0.0005
@@ -348,7 +348,7 @@ class PerformanceMetricsTest(unittest.TestCase):
             returns,
             periods_per_year=365.25,
             calendar_id="CRYPTO_NATURAL_DAY",
-            window_label="crypto_direct",
+            window_label="natural_day_direct",
         )
         via_windows = compute_windows(
             returns,
@@ -398,7 +398,7 @@ class PerformanceMetricsTest(unittest.TestCase):
         )
         legacy = BacktestResult(
             strategy_profile="p",
-            domain="crypto",
+            domain="historical",
             param_set_id="baseline",
             params={},
             sharpe_ratio=1.5,
@@ -406,7 +406,7 @@ class PerformanceMetricsTest(unittest.TestCase):
         )
         mismatched = BacktestResult(
             strategy_profile="p",
-            domain="crypto",
+            domain="historical",
             param_set_id="baseline",
             params={},
             sharpe_ratio=1.5,
@@ -414,7 +414,7 @@ class PerformanceMetricsTest(unittest.TestCase):
         )
         matched = BacktestResult(
             strategy_profile="p",
-            domain="crypto",
+            domain="historical",
             param_set_id="baseline",
             params={},
             sharpe_ratio=0.5,

@@ -11,13 +11,11 @@ AUTH_DOC_PATH = ROOT / "docs" / "qpk-repo-sync-auth.md"
 
 EXPECTED_REPOS = (
     "QuantPlatformKit",
-    "HkEquityStrategies",
     "UsEquityStrategies",
     "InteractiveBrokersPlatform",
     "LongBridgePlatform",
     "CharlesSchwabPlatform",
     "FirstradePlatform",
-    "HkEquitySnapshotPipelines",
     "UsEquitySnapshotPipelines",
 )
 
@@ -90,18 +88,18 @@ def test_downstream_pin_workflow_uses_primary_secondary_then_pat_fallback() -> N
     )
     assert workflow.count(token_expr) >= 4
     assert "secrets.QSL_REPO_SYNC_TOKEN" not in workflow
-    assert "Binance authority PATs are separate" in workflow
+    assert "must not be reused here" in workflow
     _assert_repo_list(workflow)
     assert workflow.count(APP_TOKEN_ACTION) == 2
 
 
-def test_repo_sync_auth_doc_covers_secondary_rotation_and_binance_boundary() -> None:
+def test_repo_sync_auth_doc_covers_secondary_rotation_and_trading_boundary() -> None:
     doc = AUTH_DOC_PATH.read_text(encoding="utf-8")
 
     assert "QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY" in doc
     assert "qpk-github-app-health" in doc
     assert "Rotation and failover" in doc
-    assert "Binance authority" in doc
+    assert "Broker or trading secrets" in doc
     assert "completely separate" in doc
     assert "continue-on-error" in doc
     assert "never concatenating keys" in doc

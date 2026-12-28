@@ -10,9 +10,7 @@ This standard defines how market data is named, priced, timed, fingerprinted and
 |---|---|---|
 | US equity/ETF completed historical sessions | Alpaca historical SIP, Basic (free) plan | IBKR historical adapter in an isolated, approved research environment with verified entitlement and the same basis/session contract. Yahoo is an optional, separately configured research source where rights permit. |
 | US recent observations | Alpaca IEX, labelled single-exchange | Delayed SIP only when the consumer explicitly accepts its age. Broker execution quotes keep their current provider. |
-| HK equity/ETF | LongPort/LongBridge with authorized entitlement and a pinned adjustment policy | Yahoo research inputs only under an explicit source profile and rights review. |
 | CN equity/ETF research | AkShare source family with the endpoint and `qfq` policy named | Yahoo adapter only for supported instruments, separately identified. |
-| Crypto spot | Binance spot for Binance instruments; quote currency and venue fixed | No default cross-exchange fallback. A different venue or pair is a different instrument. |
 | Indices, rates, constituents, context | Explicit instrument- or dataset-specific source | An ETF is not an index substitute without a different benchmark ID. Today's constituents and revised values do not reconstruct historical point-in-time inputs. |
 
 ## 2. Alpaca free (Basic) plan
@@ -66,9 +64,7 @@ The defaults below are selectable profile values, not assumptions hard-coded in 
 | Market | Timezone / calendar | Session-close rule |
 |---|---|---|
 | US cash equities | `America/New_York`; XNYS | Regular-session close from the pinned schedule, including DST, holidays and early closes. A scheduled close is not proof of the primary exchange's official auction price. |
-| HK equities | `Asia/Hong_Kong`; XHKG | Include lunch break, applicable closing auction and exceptional notices. Full-day and half-day schedules remain distinct. |
 | CN equities | `Asia/Shanghai`; XSHG/XSHE | Include lunch, holidays, suspension and applicable auction rules. |
-| Crypto spot | UTC; `24x7` profile | Daily interval `[00:00Z, next 00:00Z)`, only after its closing instant plus declared provider finalization latency. No 252-session assumption. |
 
 Required times: `bar_start_at`, `bar_end_at`, `session_close_at`, `provider_timestamp`, `fetched_at`, `available_at`, and `decision_as_of` where applicable. `available_at` must be supported by the source/observation policy; it is not reconstructed by setting it equal to a historical session close.
 

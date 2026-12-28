@@ -36,7 +36,7 @@ Select metrics for the research/trade/portfolio/operations purpose, rather than 
 
 1. Declare observation unit, zero handling, count denominator, window and holdings coverage. `per_period` does not imply daily or annualized.
 2. Align costs, cash flows, corporate actions, currencies, cash/financing and signal/fill timing. A `net_returns` argument does not attest underlying accounting; bind A2 reconciliation and source evidence.
-3. Declare calendars/annualization for equity sessions versus 24/7 crypto. Window Sharpe defaults to ddof=0; research inference uses ddof=1.
+3. Declare calendars/annualization for equity sessions and historical natural-day returns. Window Sharpe defaults to ddof=0; research inference uses ddof=1.
 4. Freeze FIFO/other pairing, partial fills/closes, multi-leg grouping, strategy attribution, fees/FX, holding periods and open positions before trade statistics. Orders, fills and positive days are not automatically winning trades.
 5. Preserve sample size, data identity and computability. No observed losses does not mean no risk. Missing trade records/prices/NAV are not zeros. Some legacy window ratios retain NaN for compatibility; consumers must handle undefined values explicitly.
 6. Bind DSR to the actual cumulative trials under the frozen failed/rejected/interrupted counting rules; preserve PBO/WFA/OOS timing and isolation. Declared ledger counts, implemented formulas and synthetic regression passes do not establish an edge or live adoption.

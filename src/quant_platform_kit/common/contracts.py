@@ -1,7 +1,7 @@
 """Shared snapshot and pipeline contracts used across QuantStrategyLab pipelines.
 
 This module consolidates common data types that were previously duplicated
-across UsEquitySnapshotPipelines, HkEquitySnapshotPipelines, and
+across UsEquitySnapshotPipelines and
 CnEquitySnapshotPipelines.  New pipeline implementations should import
 from here rather than redefining these types.
 """
@@ -17,7 +17,7 @@ from typing import Any, Mapping
 class SnapshotProfileContract:
     """Contract binding a strategy profile to its feature-snapshot artifact names.
 
-    Every feature-snapshot pipeline (US, HK, CN) registers one contract per
+    Every feature-snapshot pipeline (US, CN) registers one contract per
     profile so consumers can discover the canonical artifact file names without
     hard-coding them.
     """

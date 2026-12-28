@@ -1,6 +1,6 @@
 # Cross-Asset Integration Plan (Historical)
 
-> Status: **HISTORICAL / reference only** (marked 2026-12-15). CN equity (`CnEquityStrategies` / `CnEquitySnapshotPipelines`) and Crypto (`Crypto*` / `BinancePlatform`) repositories were retired and archived in Batch 1. This file is retained solely for contract traceability and the `docs/registry/cross_asset_strategy_inventory.json` index.
+> Status: **HISTORICAL / reference only** (marked 2026-12-15). CN equity (`CnEquityStrategies` / `CnEquitySnapshotPipelines`) repositories were retired and archived in Batch 1. This file is retained solely for contract traceability and the `docs/registry/cross_asset_strategy_inventory.json` index.
 
 Historical integration sequence:
 

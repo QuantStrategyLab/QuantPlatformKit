@@ -182,7 +182,7 @@ def run_monitor(
     """Run the performance monitor for the given domain.
 
     Args:
-        domain: Market domain (us_equity, crypto, hk_equity, cn_equity)
+        domain: Market domain (us_equity, cn_equity)
         strategy_profile: Limit to a single strategy. If None, monitors all.
         output_dir: Optional local directory to write snapshot JSON files.
         windows: Trading-day windows to compute (default: 21, 63, 126, 252, 756).
@@ -572,10 +572,6 @@ def infer_strategy_domain(profile_id: str, *, explicit_domain: str = "") -> str:
     profile = str(profile_id or "").strip().lower()
     if profile.startswith("cn_"):
         return "cn_equity"
-    if profile.startswith("hk_"):
-        return "hk_equity"
-    if profile.startswith("crypto_"):
-        return "crypto"
     return "us_equity"
 
 

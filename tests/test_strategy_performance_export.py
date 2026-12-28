@@ -26,7 +26,7 @@ def _window() -> WindowPerformance:
         calmar_ratio=1.1,
         max_drawdown=-0.12,
         win_rate=0.58,
-        benchmark_symbol="buy_hold_BTC",
+        benchmark_symbol="buy_hold_SPY",
         benchmark_return=0.08,
         benchmark_cagr=0.13,
         benchmark_max_drawdown=-0.18,
@@ -77,13 +77,13 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             snapshot = StrategyPerformanceSnapshot(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
-                platform="binance",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
+                platform="schwab",
                 as_of=date(2026, 6, 30),
                 windows={126: _window()},
                 latest_return=0.01,
-                benchmark_symbol="buy_hold_BTC",
+                benchmark_symbol="buy_hold_SPY",
                 drift_score=0.2,
                 data_freshness_days=1,
                 source_artifact_path="data/output/live_returns.csv",
@@ -92,8 +92,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 cost_model="fee_10bps_slippage_5bps",
             )
             backtest = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="baseline",
                 params={"top_n": 10},
                 param_version=3,
@@ -105,7 +105,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 win_rate=0.6,
                 total_return=0.3,
                 observation_count=756,
-                benchmark_symbol="buy_hold_BTC",
+                benchmark_symbol="buy_hold_SPY",
                 benchmark_cagr=0.14,
                 benchmark_max_drawdown=-0.2,
                 excess_cagr=0.08,
@@ -122,7 +122,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store.save_backtest_result(backtest)
             output = Path(tmp) / "strategy_metrics.json"
 
-            payload = export_strategy_performance("crypto", repo="QuantStrategyLab/CryptoLivePoolPipelines", store=store, output_path=output)
+            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store, output_path=output)
 
             self.assertEqual(payload["schema_version"], "strategy_performance.v2")
             self.assertEqual(payload["metrics_kind"], "performance")
@@ -143,30 +143,30 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store = PerformanceStore(local_root=Path(tmp))
             store.save_snapshot(
                 StrategyPerformanceSnapshot(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
-                    platform="binance",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
+                    platform="schwab",
                     as_of=date(2026, 6, 30),
                     windows={126: _window()},
                 )
             )
 
             with self.assertRaisesRegex(ValueError, "Missing latest lifecycle backtest"):
-                export_strategy_performance("crypto", repo="QuantStrategyLab/CryptoLivePoolPipelines", store=store)
+                export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store)
 
     def test_export_preserves_conflicting_provenance_separately(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             store.save_snapshot(StrategyPerformanceSnapshot(
-                strategy_profile="crypto_live_pool_rotation", domain="crypto", platform="binance",
+                strategy_profile="global_etf_rotation", domain="us_equity", platform="schwab",
                 as_of=date(2026, 6, 30), windows={126: _window()}, source_revision="snapshot-rev",
             ))
             store.save_backtest_result(BacktestResult(
-                strategy_profile="crypto_live_pool_rotation", domain="crypto", param_set_id="baseline",
+                strategy_profile="global_etf_rotation", domain="us_equity", param_set_id="baseline",
                 params={}, sharpe_ratio=1.0, calmar_ratio=1.0, max_drawdown=-0.1, cagr=0.2,
                 win_rate=0.55, end_date=date(2026, 6, 30), source_revision="backtest-rev",
             ))
-            payload = export_strategy_performance("crypto", repo="QuantStrategyLab/CryptoLivePoolPipelines", store=store)
+            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store)
             metadata = payload["snapshots"][0]["metadata"]
             self.assertEqual(metadata["snapshot_source_revision"], "snapshot-rev")
             self.assertEqual(metadata["backtest_source_revision"], "backtest-rev")
@@ -175,8 +175,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             result = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="baseline",
                 params={},
                 param_version=2,
@@ -189,7 +189,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             )
             store.save_backtest_result(result)
 
-            loaded = store.load_latest_backtest("crypto", "crypto_live_pool_rotation")
+            loaded = store.load_latest_backtest("us_equity", "global_etf_rotation")
 
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.param_version, 2)
@@ -198,8 +198,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             first = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="wf0",
                 params={},
                 param_version=2,
@@ -212,8 +212,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-28T00:00:00Z",
             )
             second = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="wf1",
                 params={},
                 param_version=2,
@@ -228,8 +228,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store.save_backtest_result(first)
             store.save_backtest_result(second)
 
-            files = list((Path(tmp) / "backtest" / "crypto" / "crypto_live_pool_rotation").glob("*.json"))
-            loaded = store.load_latest_backtest("crypto", "crypto_live_pool_rotation")
+            files = list((Path(tmp) / "backtest" / "us_equity" / "global_etf_rotation").glob("*.json"))
+            loaded = store.load_latest_backtest("us_equity", "global_etf_rotation")
 
             self.assertEqual(len(files), 2)
             self.assertIsNotNone(loaded)
@@ -239,9 +239,9 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             baseline = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
-                param_set_id="crypto_live_pool_rotation_baseline_deadbeef",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
+                param_set_id="global_etf_rotation_baseline_deadbeef",
                 params={},
                 param_version=2,
                 sharpe_ratio=1.0,
@@ -253,9 +253,9 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-28T00:00:00Z",
             )
             wf = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
-                param_set_id="crypto_live_pool_rotation_wf0",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
+                param_set_id="global_etf_rotation_wf0",
                 params={},
                 param_version=2,
                 sharpe_ratio=1.3,
@@ -269,7 +269,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store.save_backtest_result(baseline)
             store.save_backtest_result(wf)
 
-            loaded = store.load_latest_backtest("crypto", "crypto_live_pool_rotation")
+            loaded = store.load_latest_backtest("us_equity", "global_etf_rotation")
 
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.param_set_id, baseline.param_set_id)
@@ -278,8 +278,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             first_metrics = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="candidate_a",
                 params={"top_n": 8},
                 param_version=3,
@@ -292,8 +292,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-28T00:00:00Z",
             )
             second_metrics = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="candidate_b",
                 params={"top_n": 10},
                 param_version=3,
@@ -306,8 +306,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-29T00:00:00Z",
             )
             first = OptimizationProposal(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 current_params={"top_n": 6},
                 proposed_params={"top_n": 8},
                 proposed_metrics=first_metrics,
@@ -315,8 +315,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-28T00:00:00Z",
             )
             second = OptimizationProposal(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 current_params={"top_n": 8},
                 proposed_params={"top_n": 10},
                 proposed_metrics=second_metrics,
@@ -326,8 +326,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store.save_proposal(first)
             store.save_proposal(second)
 
-            files = list((Path(tmp) / "optimization" / "crypto" / "crypto_live_pool_rotation").glob("*.json"))
-            loaded = store.load_proposal("crypto", "crypto_live_pool_rotation", version=3)
+            files = list((Path(tmp) / "optimization" / "us_equity" / "global_etf_rotation").glob("*.json"))
+            loaded = store.load_proposal("us_equity", "global_etf_rotation", version=3)
 
             self.assertEqual(len(files), 2)
             self.assertIsNotNone(loaded)
@@ -337,8 +337,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             v3_metrics = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="candidate_v3",
                 params={"top_n": 8},
                 param_version=3,
@@ -351,8 +351,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 computed_at="2026-06-29T00:00:00Z",
             )
             v30_metrics = BacktestResult(
-                strategy_profile="crypto_live_pool_rotation",
-                domain="crypto",
+                strategy_profile="global_etf_rotation",
+                domain="us_equity",
                 param_set_id="candidate_v30",
                 params={"top_n": 12},
                 param_version=30,
@@ -366,8 +366,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             )
             store.save_proposal(
                 OptimizationProposal(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
                     current_params={"top_n": 6},
                     proposed_params={"top_n": 8},
                     proposed_metrics=v3_metrics,
@@ -377,8 +377,8 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             )
             store.save_proposal(
                 OptimizationProposal(
-                    strategy_profile="crypto_live_pool_rotation",
-                    domain="crypto",
+                    strategy_profile="global_etf_rotation",
+                    domain="us_equity",
                     current_params={"top_n": 8},
                     proposed_params={"top_n": 12},
                     proposed_metrics=v30_metrics,
@@ -387,7 +387,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 )
             )
 
-            loaded = store.load_proposal("crypto", "crypto_live_pool_rotation", version=3)
+            loaded = store.load_proposal("us_equity", "global_etf_rotation", version=3)
 
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.proposed_params["top_n"], 8)

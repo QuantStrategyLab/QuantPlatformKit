@@ -159,8 +159,8 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
 
     def test_monitoring_dispatch_does_not_repeat_existing_issue(self) -> None:
         finding = build_strategy_monitoring_finding(
-            domain="crypto",
-            profile="crypto_live_pool_rotation",
+            domain="us_equity",
+            profile="global_etf_rotation",
             severity="high",
             metrics={"overall_score": 27.7},
             signals=[{"metric": "overall_score", "reason": "overall_score=27.7"}],
@@ -592,7 +592,7 @@ class RunCoverageReaderTest(unittest.TestCase):
             with patch("quant_platform_kit.strategy_lifecycle.watch.runner.dispatch_strategy_watch_findings") as dispatch, \
                  patch.object(watch,"evaluate_strategy_metrics") as evaluator, \
                  patch.object(watch,"build_strategy_diagnosis_task") as builder:
-                result=run_watcher(payload,source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+                result=run_watcher(payload,source_repo=payload["repo"],dry_run=False)
                 dispatch.assert_not_called()
                 evaluator.assert_not_called()
                 builder.assert_not_called()
@@ -610,24 +610,24 @@ class RunCoverageReaderTest(unittest.TestCase):
             payload=coverage_export_fixture()
             payload["snapshots"][0]["payload"][key]=value
             with self.subTest(key=key), self.assertRaisesRegex(ValueError,"repository|domain"):
-                run_watcher(payload,source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+                run_watcher(payload,source_repo=payload["repo"],dry_run=False)
         payload=coverage_export_fixture()
         payload["snapshots"][0]["payload"]["metadata"]["domain"]="us_equity"
         with self.assertRaisesRegex(ValueError,"domain"):
-            run_watcher(payload,source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+            run_watcher(payload,source_repo=payload["repo"],dry_run=False)
 
     def test_trusted_repository_domain_cannot_be_redeclared_through_wrapper(self):
         payload=coverage_export_fixture()
-        payload["domain"]="us_equity"
-        payload["snapshots"][0]["payload"]["metadata"]["domain"]="us_equity"
+        payload["repo"]="QuantStrategyLab/UsEquityStrategies"
+        payload["snapshots"][0]["payload"]["repo"]=payload["repo"]
         with self.assertRaisesRegex(ValueError,"domain"):
-            run_watcher(payload,source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+            run_watcher(payload,source_repo=payload["repo"],dry_run=False)
 
     def test_invalid_coverage_is_unavailable_without_external_interfaces(self):
         payload=coverage_export_fixture()
         payload["snapshots"][0]["payload"]["metadata"]["interval_return_coverage"]["return_count"]=True
         with patch("quant_platform_kit.strategy_lifecycle.watch.runner.dispatch_strategy_watch_findings") as dispatch:
-            result=run_watcher(payload,source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+            result=run_watcher(payload,source_repo=payload["repo"],dry_run=False)
             dispatch.assert_not_called()
         self.assertEqual(result["findings"],0)
         self.assertEqual(result["coverage_status"][0]["read_status"],"invalid")
@@ -635,15 +635,18 @@ class RunCoverageReaderTest(unittest.TestCase):
 
     def test_mixed_runner_preserves_legacy_p3_issue_and_task_exactly(self):
         legacy=_verified_p3_payload()
-        legacy.update(repo="QuantStrategyLab/CryptoStrategies",domain="crypto",profile="crypto_legacy_p3_case")
-        callbacks={"source_repo":"QuantStrategyLab/CryptoStrategies","dry_run":False,
-                   "create_issue":Mock(return_value="https://github.com/QuantStrategyLab/CryptoStrategies/issues/1"),
+        legacy.update(repo="QuantStrategyLab/UsEquityStrategies",profile="legacy_p3_case")
+        callbacks={"source_repo":legacy["repo"],"dry_run":False,
+                   "create_issue":Mock(return_value="https://example.test/issues/1"),
                    "list_issues":Mock(side_effect=lambda _repo:{}),"list_archived_issues":Mock(side_effect=lambda _repo:{}),
                    "read_issue":Mock(side_effect=AssertionError("unexpected issue read")),
                    "comment_issue":Mock(side_effect=AssertionError("unexpected comment"))}
         baseline=run_watcher(legacy,**callbacks)
         self.assertEqual(len(baseline["research_task_source_snapshot"]["tasks"]),1)
         payload=coverage_export_fixture()
+        inner=payload["snapshots"][0]["payload"]
+        payload["repo"]=inner["repo"]=legacy["repo"]
+        payload["domain"]=inner["metadata"]["domain"]=legacy["domain"]
         payload["snapshots"].append({"schema_version":payload["schema_version"],"metrics_kind":"performance","payload":legacy})
         result=run_watcher(payload,**callbacks)
         self.assertEqual(result["issues"],baseline["issues"])
@@ -651,16 +654,13 @@ class RunCoverageReaderTest(unittest.TestCase):
         self.assertEqual(result["research_task_source_snapshot"]["data_status"],"ready")
         self.assertEqual(result["findings"],1)
         self.assertEqual(result["coverage_status"][0]["optimization_status"],"unavailable")
-        self.assertEqual(callbacks["create_issue"].call_count, 2)
-        self.assertEqual(callbacks["list_issues"].call_count, 2)
-        self.assertEqual(callbacks["list_archived_issues"].call_count, 2)
-        callbacks["read_issue"].assert_not_called()
-        callbacks["comment_issue"].assert_not_called()
+        for name, count in {"create_issue":2,"list_issues":2,"list_archived_issues":2,"read_issue":0,"comment_issue":0}.items():
+            self.assertEqual(callbacks[name].call_count, count)
 
     def test_direct_dispatch_cannot_reopen_coverage_issue_lane(self):
         snapshot=watch.StrategyWatchSnapshot.from_dict(coverage_export_fixture()["snapshots"][0]["payload"])
         finding=watch.StrategyWatchFinding(snapshot,"high",[])
-        result=dispatch_strategy_watch_findings([finding],source_repo="QuantStrategyLab/CryptoStrategies",dry_run=False)
+        result=dispatch_strategy_watch_findings([finding],source_repo=snapshot.repo,dry_run=False)
         self.assertEqual(result["findings"],0)
         self.assertEqual(result["issues"],[])
 
@@ -670,7 +670,7 @@ class RunCoverageReaderTest(unittest.TestCase):
             path.write_text(json.dumps(coverage_export_fixture()))
             output=StringIO()
             with patch.dict(os.environ,{"STRATEGY_WATCH_INPUT":str(path),"STRATEGY_WATCH_SOURCE_ROOT":"",
-                    "STRATEGY_WATCH_METRICS_PATH":"","STRATEGY_WATCH_SOURCE_REPO":"QuantStrategyLab/CryptoStrategies",
+                    "STRATEGY_WATCH_METRICS_PATH":"","STRATEGY_WATCH_SOURCE_REPO":coverage_export_fixture()["repo"],
                     "STRATEGY_WATCH_DRY_RUN":"false"}), redirect_stdout(output):
                 self.assertEqual(main(),0)
             result=json.loads(output.getvalue())

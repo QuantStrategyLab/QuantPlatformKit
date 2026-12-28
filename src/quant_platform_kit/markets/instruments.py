@@ -1,4 +1,4 @@
-"""Instrument specifications across equities, ETFs, futures, and crypto."""
+"""Instrument specifications across equities, ETFs, futures, and options."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ class AssetClass(str, Enum):
     EQUITY = "equity"
     ETF = "etf"
     FUTURE = "future"
-    CRYPTO = "crypto"
     OPTION = "option"
 
 

@@ -14,7 +14,7 @@ from quant_platform_kit.notifications.events import NotificationPublisher, Rende
 from quant_platform_kit.notifications.unified_contract import NotificationEvent, route_notification_event
 
 FLAGS = ["IBKR_UNIFIED_NOTIFICATION_ENABLED", "SCHWAB_UNIFIED_NOTIFICATION_ENABLED",
-         "LONGBRIDGE_UNIFIED_NOTIFICATION_ENABLED", "BINANCE_UNIFIED_NOTIFICATION_ENABLED",
+         "LONGBRIDGE_UNIFIED_NOTIFICATION_ENABLED",
          "FIRSTRADE_UNIFIED_NOTIFICATION_ENABLED", "QRS_UNIFIED_NOTIFICATION_ENABLED"]
 GOLDEN = json.loads((Path(__file__).parent / 'fixtures/unified_notification_legacy_main.json').read_text())
 

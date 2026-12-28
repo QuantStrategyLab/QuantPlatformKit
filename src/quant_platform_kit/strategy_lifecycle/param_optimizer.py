@@ -399,14 +399,6 @@ def _auto_register_runner(orchestrator: BacktestOrchestrator, domain: str) -> No
             "us_equity_snapshot_pipelines.lifecycle.backtest_wrapper",
             "strategy_lifecycle.backtest_wrapper",
         ),
-        "crypto": (
-            "crypto_live_pool_pipelines.strategy_lifecycle.backtest_wrapper",
-            "strategy_lifecycle.backtest_wrapper",
-        ),
-        "hk_equity": (
-            "hk_equity_snapshot_pipelines.strategy_lifecycle.backtest_wrapper",
-            "strategy_lifecycle.backtest_wrapper",
-        ),
         "cn_equity": (
             "cn_equity_snapshot_pipelines.strategy_lifecycle.backtest_wrapper",
             "strategy_lifecycle.backtest_wrapper",

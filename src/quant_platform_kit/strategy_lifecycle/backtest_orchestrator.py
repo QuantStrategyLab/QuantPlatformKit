@@ -186,7 +186,7 @@ def _validate_promotion_result(
 class BacktestRunner(Protocol):
     """Protocol that each market adapter must implement.
 
-    Each market (US equity, crypto, HK, CN) provides its own implementation
+    Each market (US equity, CN) provides its own implementation
     that wraps the existing backtest scripts.
     """
 

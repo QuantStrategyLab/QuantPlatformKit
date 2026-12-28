@@ -8,8 +8,8 @@ An example resides at [`registry/strategy_context_coverage_catalog.example.json`
 
 ## Required fields per entry
 
-- `strategy_kind`: e.g., `equity_selection`, `diversified_etf_rotation`, `dca`, `crypto_pool_rotation`, `multi_strategy_combo`, or `risk_overlay`; unknown values fail closed.
-- `instrument_classes`: e.g., `single_equity`, `etf`, `leveraged_etf`, `crypto_asset`, `multi_asset`, or `plugin`.
+- `strategy_kind`: e.g., `equity_selection`, `diversified_etf_rotation`, `dca`, `multi_strategy_combo`, or `risk_overlay`; unknown values fail closed.
+- `instrument_classes`: e.g., `single_equity`, `etf`, `leveraged_etf`, `multi_asset`, or `plugin`.
 - `exposure_buckets`: owner-maintained comparable risk-exposure tags (sector, region, factor, or underlying index) used as inputs to correlation/overlap checks, never guessed from names.
 - `capital_role`: `core`, `satellite`, `defensive`, `reserve`, or `overlay`.
 - `benchmark_ids`: identifiers for research and monitoring lookup only; authoritative passive or unlevered benchmarks remain bound via `strategy-benchmark-catalog.v1`.

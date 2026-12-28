@@ -1,4 +1,4 @@
-"""Unit tests for US Dec 2026 23x5, HK equities, and CME futures session/instrument contracts."""
+"""Unit tests for US Dec 2026 23x5 and CME futures session/instrument contracts."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from quant_platform_kit.common.exchange_full_day_closures_2026 import (
-    XHKG_FULL_DAY_CLOSURES_2026,
     XNYS_FULL_DAY_CLOSURES,
     XNYS_FULL_DAY_CLOSURES_2026,
     XNYS_FULL_DAY_CLOSURES_2027,
@@ -31,7 +30,6 @@ from quant_platform_kit.markets import (
 )
 
 ET = ZoneInfo("America/New_York")
-HKT = ZoneInfo("Asia/Hong_Kong")
 ALL_US_SESSIONS = frozenset(Session)
 
 
@@ -203,121 +201,12 @@ class USEquity23x5Tests(unittest.TestCase):
         self.assertEqual(fall.effective_trade_date, date(2026, 11, 2))
 
 
-class HKEquityAndFuturesTests(unittest.TestCase):
-    def test_hk_equity_intraday_phases_and_half_day(self) -> None:
-        cal = us_calendar({date(2026, 10, 1)})
-        half_days = {date(2026, 12, 24): time(12, 0)}
-
-        pos = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 9, 15, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(pos.phase, MarketPhase.PRE_OPEN_AUCTION)
-        self.assertTrue(pos.is_open)
-        self.assertFalse(pos.allow_market_orders)
-        self.assertTrue(pos.require_limit_orders)
-
-        morning = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 10, 30, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(morning.phase, MarketPhase.MORNING_CONTINUOUS)
-        self.assertFalse(morning.allow_market_orders)
-        self.assertTrue(morning.require_limit_orders)
-
-        pre_open_blocking = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 9, 25, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(pre_open_blocking.phase, MarketPhase.PRE_OPEN_BLOCKING)
-        self.assertFalse(pre_open_blocking.is_open)
-        self.assertFalse(pre_open_blocking.allow_market_orders)
-        self.assertFalse(pre_open_blocking.require_limit_orders)
-        self.assertFalse(pre_open_blocking.allow_cancel_only)
-        self.assertEqual(pre_open_blocking.reason, "hkex_pre_open_blocking")
-
-        lunch_early = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 12, 15, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(lunch_early.phase, MarketPhase.LUNCH_BREAK)
-        self.assertFalse(lunch_early.is_open)
-        self.assertFalse(lunch_early.allow_cancel_only)
-
-        lunch_cancel = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 12, 30, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(lunch_cancel.phase, MarketPhase.LUNCH_BREAK)
-        self.assertFalse(lunch_cancel.is_open)
-        self.assertTrue(lunch_cancel.allow_cancel_only)
-
-        afternoon = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 14, 0, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(afternoon.phase, MarketPhase.AFTERNOON_CONTINUOUS)
-        self.assertTrue(afternoon.is_open)
-        self.assertFalse(afternoon.allow_market_orders)
-        self.assertTrue(afternoon.require_limit_orders)
-
-        cas_fixing = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 16, 0, 30, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(cas_fixing.phase, MarketPhase.CLOSING_AUCTION)
-        self.assertFalse(cas_fixing.is_open)
-        self.assertFalse(cas_fixing.allow_market_orders)
-        self.assertFalse(cas_fixing.require_limit_orders)
-        self.assertFalse(cas_fixing.allow_cancel_only)
-        self.assertEqual(cas_fixing.reason, "hkex_closing_reference_price_fixing")
-
-        cas = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 7, 16, 5, tzinfo=HKT),
-            is_trading_day=cal,
-        )
-        self.assertEqual(cas.phase, MarketPhase.CLOSING_AUCTION)
-        self.assertTrue(cas.is_open)
-        self.assertTrue(cas.require_limit_orders)
-
-        # Half-day Christmas Eve
-        xmas_cas_fixing = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 24, 12, 0, 30, tzinfo=HKT),
-            is_trading_day=cal,
-            early_close_by_date=half_days.get,
-        )
-        self.assertEqual(xmas_cas_fixing.phase, MarketPhase.CLOSING_AUCTION)
-        self.assertFalse(xmas_cas_fixing.is_open)
-        self.assertFalse(xmas_cas_fixing.allow_market_orders)
-        self.assertFalse(xmas_cas_fixing.require_limit_orders)
-        self.assertFalse(xmas_cas_fixing.allow_cancel_only)
-        self.assertEqual(xmas_cas_fixing.reason, "hkex_closing_reference_price_fixing")
-
-        xmas_cas = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 24, 12, 5, tzinfo=HKT),
-            is_trading_day=cal,
-            early_close_by_date=half_days.get,
-        )
-        self.assertEqual(xmas_cas.phase, MarketPhase.CLOSING_AUCTION)
-        self.assertTrue(xmas_cas.is_open)
-        self.assertTrue(xmas_cas.require_limit_orders)
-        xmas_closed = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 24, 13, 30, tzinfo=HKT),
-            is_trading_day=cal,
-            early_close_by_date=half_days.get,
-        )
-        self.assertEqual(xmas_closed.phase, MarketPhase.CLOSED)
+class MarketContractTests(unittest.TestCase):
+    def test_only_supported_exchange_profiles_have_session_policies(self) -> None:
+        self.assertEqual({p.value for p in MarketProfileId}, {"us_equity_23x5", "cme_futures_23x5"})
+        for domain in ("hk_equity", "crypto"):
+            with self.subTest(domain=domain), self.assertRaisesRegex(ValueError, "unsupported"):
+                resolve_return_observation_contract(domain)
 
     def test_cme_futures_23x5_sessions(self) -> None:
         cal = us_calendar({date(2026, 12, 25)})
@@ -374,16 +263,12 @@ class HKEquityAndFuturesTests(unittest.TestCase):
         sample_now = datetime(2026, 12, 25, 10, 0, tzinfo=ET)
         for profile in (
             MarketProfileId.US_EQUITY_23X5,
-            MarketProfileId.HK_EQUITY,
             MarketProfileId.CME_FUTURES_23X5,
         ):
             with self.subTest(profile=profile), self.assertRaisesRegex(
                 ValueError, "is_trading_day calendar is required"
             ):
                 evaluate_market_session(profile, sample_now)
-
-        crypto = evaluate_market_session(MarketProfileId.CRYPTO_24X7, sample_now)
-        self.assertTrue(crypto.is_open)
 
         us_closed = evaluate_market_session(
             MarketProfileId.US_EQUITY_23X5,
@@ -423,27 +308,19 @@ class HKEquityAndFuturesTests(unittest.TestCase):
             (False, "exchange_holiday_coverage_exceeded"),
         )
 
-        hk_closed = evaluate_market_session(
-            MarketProfileId.HK_EQUITY,
-            datetime(2026, 12, 25, 10, 0, tzinfo=HKT),
-            is_trading_day=lambda d: d.weekday() < 5 and d.isoformat() not in XHKG_FULL_DAY_CLOSURES_2026,
-        )
-        self.assertEqual(hk_closed.phase, MarketPhase.CLOSED)
-        self.assertFalse(hk_closed.is_open)
-
-    def test_instrument_spec_hk_board_lots_and_futures_multiplier(self) -> None:
-        hk_stock = InstrumentSpec(
-            symbol="0700.HK",
-            market="HK",
+    def test_instrument_spec_board_lots_and_futures_multiplier(self) -> None:
+        stock = InstrumentSpec(
+            symbol="EXAMPLE",
+            market="TEST",
             asset_class=AssetClass.EQUITY,
-            currency="HKD",
+            currency="USD",
             lot_size=Decimal("100"),
             tick_size=Decimal("0.20"),
         )
-        self.assertEqual(hk_stock.round_quantity_to_lot(350), Decimal("300"))
-        self.assertEqual(hk_stock.validate_order_quantity(400), Decimal("400"))
+        self.assertEqual(stock.round_quantity_to_lot(350), Decimal("300"))
+        self.assertEqual(stock.validate_order_quantity(400), Decimal("400"))
         with self.assertRaisesRegex(ValueError, "multiple of lot_size"):
-            hk_stock.validate_order_quantity(150)
+            stock.validate_order_quantity(150)
 
         es_future = InstrumentSpec(
             symbol="ESZ6",

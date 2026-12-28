@@ -57,13 +57,13 @@ def window():
     values = pd.Series([.1, -.05, .1, -.05],
                        index=pd.date_range("2026-09-09", periods=4))
     return compute_window_metrics(values, window_days=4,
-                                  periods_per_year=365.25, calendar_id="CRYPTO_NATURAL_DAY")
+                                  periods_per_year=252.0, calendar_id="XNYS")
 
 
 def snapshot(cov=None, status="ok"):
     kwargs = {} if cov is None else {"interval_return_coverage": cov}
     return StrategyPerformanceSnapshot(
-        strategy_profile="coverage_case", domain="crypto", platform="offline-account",
+        strategy_profile="coverage_case", domain="us_equity", platform="offline-account",
         as_of=date(2026, 9, 12), windows={4: window()}, source_revision="a" * 40,
         cost_model="fixture_cost_model", observation_status=status, **kwargs)
 
@@ -71,7 +71,7 @@ def snapshot(cov=None, status="ok"):
 def baseline():
     w = window()
     return BacktestResult(
-        strategy_profile="coverage_case", domain="crypto", param_set_id="fixture", params={},
+        strategy_profile="coverage_case", domain="us_equity", param_set_id="fixture", params={},
         start_date=w.start_date, end_date=w.end_date, observation_count=w.observation_count,
         sharpe_ratio=w.sharpe_ratio, calmar_ratio=w.calmar_ratio,
         max_drawdown=w.max_drawdown, cagr=w.cagr, win_rate=w.win_rate,
@@ -88,7 +88,7 @@ def collector(root, values):
             return rows
 
     return ReturnCollector(store=ReceiptStore(), projects_root=root,
-                           artifact_roots={"crypto": root})
+                           artifact_roots={"us_equity": root})
 
 
 class IntervalMonitorAdoptionTests(unittest.TestCase):
@@ -106,7 +106,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             store.save_snapshot(s)
             wire = json.loads(next(Path(tmp).rglob("daily/**/*.json")).read_text())
             self.assertEqual(wire, dict(s.to_dict(), schema_version="strategy_lifecycle.v1"))
-            self.assertIsNone(store.load_latest_snapshot("crypto", "coverage_case").interval_return_coverage)
+            self.assertIsNone(store.load_latest_snapshot("us_equity", "coverage_case").interval_return_coverage)
 
     def test_new_snapshot_is_separate_envelope_and_roundtrips(self):
         cov = coverage(gap=True)
@@ -119,7 +119,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = PerformanceStore(local_root=Path(tmp))
             store.save_snapshot(s)
-            restored = store.load_latest_snapshot("crypto", "coverage_case")
+            restored = store.load_latest_snapshot("us_equity", "coverage_case")
             self.assertEqual(restored.interval_return_coverage, cov)
             self.assertEqual(restored.windows[4], s.windows[4])
             self.assertEqual(restored.observation_status, "truncated_after_interval_gap")
@@ -148,10 +148,10 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             c = collector(root, receipts(gap=True))
-            result = c.collect_result("crypto", live_stream_id="offline-account")
+            result = c.collect_result("us_equity", live_stream_id="offline-account")
             self.assertEqual(result.coverage_by_profile["coverage_case"]["return_count"], 4)
             self.assertIn("coverage_case", result.incomplete_by_profile)
-            pd.testing.assert_series_equal(c.collect("crypto", live_stream_id="offline-account")["coverage_case"],
+            pd.testing.assert_series_equal(c.collect("us_equity", live_stream_id="offline-account")["coverage_case"],
                                            result.series_by_profile["coverage_case"])
 
     def test_monitor_whole_window_after_historical_gap_is_legal_and_persisted(self):
@@ -159,7 +159,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             root = Path(tmp)
             store = PerformanceStore(local_root=root / "store")
             c = collector(root, receipts(gap=True))
-            result = run_monitor("crypto", strategy_profile="coverage_case", collector=c, store=store,
+            result = run_monitor("us_equity", strategy_profile="coverage_case", collector=c, store=store,
                                  windows=(4,), min_observations=2, source_revision="a" * 40,
                                  live_stream_id="offline-account", required_start_at=START, required_end_at=END)
             self.assertEqual(len(result), 1)
@@ -167,13 +167,13 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             self.assertTrue(cov["requested_window_complete"])
             self.assertEqual(cov["return_start_at"], START)
             self.assertIn("missing_interval", cov["truncation_reasons"])
-            self.assertEqual(store.load_latest_snapshot("crypto", "coverage_case").interval_return_coverage, cov)
+            self.assertEqual(store.load_latest_snapshot("us_equity", "coverage_case").interval_return_coverage, cov)
 
     def test_monitor_opt_in_segment_preserves_coverage_without_whole_window_claim(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             store = PerformanceStore(local_root=root / "store")
-            result = run_monitor("crypto", collector=collector(root, receipts(gap=True)), store=store,
+            result = run_monitor("us_equity", collector=collector(root, receipts(gap=True)), store=store,
                                  windows=(4,), min_observations=2, source_revision="a" * 40,
                                  include_interval_coverage=True)
             self.assertEqual(result[0].interval_return_coverage["coverage_status"], "truncated_segment")
@@ -191,7 +191,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                                (START, None), (END, START)]:
                 with self.subTest(start=start, end=end), patch.object(PerformanceStore, "save_snapshot") as save:
                     with self.assertRaises((RuntimeError, ValueError)):
-                        run_monitor("crypto", collector=c, store=store, windows=(4,), min_observations=2,
+                        run_monitor("us_equity", collector=c, store=store, windows=(4,), min_observations=2,
                                     source_revision="a" * 40, required_start_at=start, required_end_at=end)
                     save.assert_not_called()
 
@@ -201,7 +201,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 return {"coverage_case": pd.Series([.1, -.05])}
 
         with self.assertRaisesRegex((ValueError, RuntimeError), "coverage|result"):
-            run_monitor("crypto", collector=PlainCollector(), required_start_at=START, required_end_at=END)
+            run_monitor("us_equity", collector=PlainCollector(), required_start_at=START, required_end_at=END)
 
         series = pd.Series([.1, -.05, .1, -.05], index=pd.date_range("2026-09-09", periods=4))
         series.attrs.update(observation_status="ok", interval_coverage=coverage(requested=True))
@@ -211,7 +211,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 return contracts.LiveReturnCollectionResult({"coverage_case": series}, {})
 
         with self.assertRaisesRegex(RuntimeError, "incomplete_requested_window"):
-            run_monitor("crypto", collector=ForgedAttrsCollector(), required_start_at=START, required_end_at=END)
+            run_monitor("us_equity", collector=ForgedAttrsCollector(), required_start_at=START, required_end_at=END)
 
     def test_requested_all_profiles_preflight_before_first_write(self):
         series = pd.Series([.1, -.05, .1, -.05], index=pd.date_range("2026-09-09", periods=4))
@@ -224,7 +224,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
 
         with patch.object(PerformanceStore, "save_snapshot") as save:
             with self.assertRaisesRegex(RuntimeError, "incomplete_requested_window"):
-                run_monitor("crypto", collector=MixedResultCollector(), required_start_at=START, required_end_at=END)
+                run_monitor("us_equity", collector=MixedResultCollector(), required_start_at=START, required_end_at=END)
             save.assert_not_called()
 
     def test_mixed_scope_and_unavailable_stream_fail_before_write(self):
@@ -234,7 +234,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             for values, stream in [(mixed, "offline-account"), (receipts(), "missing-stream")]:
                 with self.subTest(stream=stream), patch.object(PerformanceStore, "save_snapshot") as save:
                     with self.assertRaisesRegex(RuntimeError, "incomplete_requested_window"):
-                        run_monitor("crypto", collector=collector(root, values), live_stream_id=stream,
+                        run_monitor("us_equity", collector=collector(root, values), live_stream_id=stream,
                                     required_start_at=START, required_end_at=END)
                     save.assert_not_called()
 
@@ -251,7 +251,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 return outcome
 
             c.collect_result = cleared
-            result = run_monitor("crypto", collector=c, store=PerformanceStore(local_root=root / "store"),
+            result = run_monitor("us_equity", collector=c, store=PerformanceStore(local_root=root / "store"),
                                  windows=(4,), min_observations=2, source_revision="a" * 40,
                                  required_start_at=START, required_end_at=END)
             self.assertTrue(result[0].interval_return_coverage["requested_window_complete"])
@@ -269,7 +269,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 c = collector(root, receipts())
-                outcome = c.collect_result("crypto", required_start_at=START, required_end_at=END)
+                outcome = c.collect_result("us_equity", required_start_at=START, required_end_at=END)
                 original = outcome.series_by_profile["coverage_case"].copy()
                 changed = original.copy(); changed.index = index
                 if label == "leading_nan":
@@ -288,7 +288,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
 
                 with patch.object(PerformanceStore, "save_snapshot") as save:
                     with self.assertRaises((ValueError, RuntimeError)):
-                        run_monitor("crypto", collector=FakeCollector(), store=PerformanceStore(local_root=root / "store"),
+                        run_monitor("us_equity", collector=FakeCollector(), store=PerformanceStore(local_root=root / "store"),
                                     windows=(126,), min_observations=2, source_revision="a" * 40,
                                     required_start_at=START, required_end_at=END)
                     save.assert_not_called()
@@ -302,7 +302,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 kwargs = {} if ref is None else {"baseline_coverage_by_profile": {"coverage_case": ref}}
                 with patch("quant_platform_kit.strategy_lifecycle.performance_metrics.compare_with_backtest",
                            return_value={"sharpe_deviation": .6}) as compare:
-                    result = run_monitor("crypto", collector=collector(root, receipts(gap=True)), store=store,
+                    result = run_monitor("us_equity", collector=collector(root, receipts(gap=True)), store=store,
                                          windows=(126,), min_observations=2, source_revision="a" * 40,
                                          required_start_at=START, required_end_at=END, **kwargs)
                 self.assertEqual(result[0].windows[126].observation_count, 4)
@@ -317,7 +317,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 store.save_backtest_result(replace(baseline(), sharpe_ratio=.1, cagr=.01, max_drawdown=-.01))
                 kwargs = ({"include_interval_coverage": True,
                            "baseline_coverage_by_profile": {"coverage_case": coverage()}} if mode == "coverage" else {})
-                result = run_monitor("crypto", collector=collector(root, receipts(gap=True)), store=store,
+                result = run_monitor("us_equity", collector=collector(root, receipts(gap=True)), store=store,
                                      windows=(126,), min_observations=2, source_revision="a" * 40, **kwargs)
                 self.assertIsNotNone(result[0].drift_score)
                 self.assertNotEqual(result[0].drift_status, "not_comparable_interval_coverage")
@@ -343,7 +343,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); store = PerformanceStore(local_root=root / "store")
             store.save_backtest_result(replace(baseline(), sharpe_ratio=.1, cagr=.01, max_drawdown=-.01))
-            s = run_monitor("crypto", collector=collector(root, receipts(gap=True)), store=store,
+            s = run_monitor("us_equity", collector=collector(root, receipts(gap=True)), store=store,
                             windows=(126,), min_observations=2, source_revision="a" * 40,
                             required_start_at=START, required_end_at=END)[0]
             discovered = {"coverage_case": pd.Series([.1, -.05, .1, -.05],
@@ -356,19 +356,19 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                                  side_effect=AssertionError("optimization/provider pipeline must not start")) as process, \
                     patch.object(codex_integration, "create_github_issue") as issue, \
                     patch("quant_platform_kit.strategy_lifecycle.ai_provider.AiServiceClient.execute") as execute:
-                summary = codex_integration.run_auto_pilot_cycle("crypto", store=store, dry_run=False)
+                summary = codex_integration.run_auto_pilot_cycle("us_equity", store=store, dry_run=False)
                 self.assertEqual(summary["drifts_checked"], 1)
                 self.assertEqual(summary["drifts_alerting"], 0)
                 self.assertEqual(summary["issues_created"], 0)
                 process.assert_not_called(); issue.assert_not_called(); execute.assert_not_called()
-                retained = store.load_latest_drift("crypto", "coverage_case")
+                retained = store.load_latest_drift("us_equity", "coverage_case")
                 self.assertFalse(retained.baseline_available)
                 self.assertEqual(retained.reason, "not_comparable_interval_coverage")
 
     def test_default_monitor_still_writes_legacy_even_for_interval_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            result = run_monitor("crypto", collector=collector(root, receipts(gap=True)),
+            result = run_monitor("us_equity", collector=collector(root, receipts(gap=True)),
                                  store=PerformanceStore(local_root=root / "store"), windows=(4,),
                                  min_observations=2, source_revision="a" * 40)
             self.assertIsNone(result[0].interval_return_coverage)
@@ -381,7 +381,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                 store = PerformanceStore(local_root=Path(tmp))
                 store.save_snapshot(snapshot(cov, "truncated_after_interval_gap" if cov else "ok"))
                 store.save_backtest_result(baseline())
-                payload = export_strategy_performance("crypto", repo="QuantStrategyLab/Offline", store=store)
+                payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/Offline", store=store)
                 if cov is None:
                     self.assertEqual(payload["schema_version"], "strategy_performance.v2")
                     self.assertIn("current_metrics", payload["snapshots"][0])
@@ -408,7 +408,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             for ref, expected in [(coverage(), True), (dict(coverage(), return_count=3), False),
                                   (dict(coverage(), method="unknown"), False)]:
                 with self.subTest(reference=ref):
-                    payload = export_strategy_performance("crypto", repo="QuantStrategyLab/Offline", store=store,
+                    payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/Offline", store=store,
                                                           baseline_coverage_by_profile={"coverage_case": ref})
                     comp = payload["snapshots"][0]["payload"]["metadata"]["interval_comparison"]
                     self.assertEqual(comp["comparable"], expected)
@@ -421,7 +421,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                         self.assertEqual(comp["reference_periods_per_year"], comp["periods_per_year"])
 
     def test_ai_does_not_turn_unknown_comparison_into_performance_conclusion(self):
-        proposal = OptimizationProposal(strategy_profile="coverage_case", domain="crypto",
+        proposal = OptimizationProposal(strategy_profile="coverage_case", domain="us_equity",
                                         current_metrics=baseline(), proposed_metrics=baseline(), confidence=.9)
         s = snapshot(coverage(gap=True), "truncated_after_interval_gap")
         verdict = review_proposal(proposal, snapshot=s)
@@ -434,7 +434,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
             review.assert_not_called()
 
     def test_ai_legal_recovered_segment_uses_matching_window_comparison(self):
-        proposal = OptimizationProposal(strategy_profile="coverage_case", domain="crypto",
+        proposal = OptimizationProposal(strategy_profile="coverage_case", domain="us_equity",
                                         current_metrics=baseline(), proposed_metrics=baseline(), confidence=.9)
         s = snapshot(coverage(gap=True), "truncated_after_interval_gap")
         valid = {"current": coverage(), "proposed": coverage()}
@@ -453,7 +453,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
                                ("max_drawdown", -.9), ("total_return", 8.0)]:
             with self.subTest(field=field):
                 proposal = OptimizationProposal(
-                    strategy_profile="coverage_case", domain="crypto",
+                    strategy_profile="coverage_case", domain="us_equity",
                     current_metrics=replace(baseline(), **{field: changed}),
                     proposed_metrics=baseline(), confidence=.9)
                 verdict = review_proposal(proposal, snapshot=s, comparison_coverage=valid)
@@ -469,7 +469,7 @@ class IntervalMonitorAdoptionTests(unittest.TestCase):
         self.assertNotEqual(checker(coverage(), coverage(), current_window=replace(w, observation_count=3),
                                    reference_metrics=b), "")
         self.assertNotEqual(checker(coverage(), coverage(), current_window=w,
-                                   reference_metrics=replace(b, periods_per_year=252.0)), "")
+                                   reference_metrics=replace(b, periods_per_year=365.25)), "")
 
     def test_comparison_cannot_qualify_undefined_performance_numbers(self):
         checker = contracts.interval_return_coverage_comparison_reason

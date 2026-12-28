@@ -17,9 +17,8 @@ from typing import Any
 
 
 RESEARCH_DRIVER_SCHEMA_VERSION = "research_driver_terminal.v1"
-RESEARCH_DRIVER_DOMAINS = frozenset(
-    {"us_equity", "cn_equity", "hk_equity", "crypto"}
-)
+RESEARCH_DRIVER_DOMAINS = frozenset({"us_equity", "cn_equity"})
+_V1_RECORD_DOMAINS = RESEARCH_DRIVER_DOMAINS | {"hk_equity", "crypto"}
 RESEARCH_DRIVER_TERMINAL_STATUSES = frozenset(
     {"READY", "DEFERRED", "PARKED"}
 )
@@ -299,7 +298,7 @@ def validate_research_driver_terminal_artifact(
     if artifact.get("catalog_status_used_as_evidence") is not False:
         _invalid("catalog status cannot be used as evidence")
     domain = _nonblank_string(artifact.get("domain"), "domain").lower()
-    if domain not in RESEARCH_DRIVER_DOMAINS:
+    if domain not in _V1_RECORD_DOMAINS:
         _invalid("domain is unsupported")
     stages_value = artifact.get("stages")
     if not isinstance(stages_value, Mapping) or set(stages_value) != set(_STAGE_SPECS):

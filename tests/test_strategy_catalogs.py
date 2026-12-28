@@ -36,7 +36,7 @@ def _catalog(profile: str = "alpha") -> StrategyCatalog:
 def test_merge_conflict_matrix(field, message, relationship):
     first = _catalog()
     values = {
-        "definitions": replace(first.definitions["alpha"], domain="hk_equity"),
+        "definitions": replace(first.definitions["alpha"], domain="cn_equity"),
         "metadata": replace(first.metadata["alpha"], description="Different description"),
         "compatible_platforms": frozenset({"longbridge"}),
         "profile_aliases": "beta",
@@ -112,7 +112,7 @@ def test_merge_multiple_catalogs_preserves_insertion_order():
 def test_merge_reports_first_conflicting_field(first_conflict):
     first = _catalog()
     different = StrategyCatalog(
-        definitions={"alpha": replace(first.definitions["alpha"], domain="hk_equity")},
+        definitions={"alpha": replace(first.definitions["alpha"], domain="cn_equity")},
         metadata={"alpha": replace(first.metadata["alpha"], description="Different")},
         compatible_platforms={"alpha": frozenset({"longbridge"})},
         profile_aliases={"alpha": "beta"},

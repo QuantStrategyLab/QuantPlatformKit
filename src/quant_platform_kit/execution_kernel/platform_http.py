@@ -1,6 +1,6 @@
 """Platform HTTP composition helpers (template for execution runtimes).
 
-Downstream platform repositories (CharlesSchwabPlatform, BinancePlatform,
+Downstream platform repositories (CharlesSchwabPlatform,
 InteractiveBrokersPlatform, LongBridgePlatform, …) historically kept Flask
 route tables, runtime wiring and notification fallbacks in a single
 ``main.py``. Wave2 platform redos follow this thin-main + explicit re-export

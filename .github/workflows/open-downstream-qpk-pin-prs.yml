@@ -65,13 +65,11 @@ jobs:
           owner: QuantStrategyLab
           repositories: |
             QuantPlatformKit
-            HkEquityStrategies
             UsEquityStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 
       - name: Mint App token (secondary)
@@ -88,13 +86,11 @@ jobs:
           owner: QuantStrategyLab
           repositories: |
             QuantPlatformKit
-            HkEquityStrategies
             UsEquityStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            HkEquitySnapshotPipelines
             UsEquitySnapshotPipelines
 
       - name: Open downstream pin sync PRs
@@ -168,11 +164,11 @@ jobs:
           `QSL_GITHUB_APP_PRIVATE_KEY_SECONDARY` on **QuantPlatformKit**.
 
           Org-level secrets are **not** injected reliably into this public repo on GitHub Free.
-          Configure a **repository secret** instead (see `docs/qpk-repo-sync-auth.zh-CN.md`).
+          Configure a **repository secret** instead (see `docs/qpk-repo-sync-auth.md`).
 
           Production: use a GitHub App installation token scoped to the listed
           QuantStrategyLab repositories with `contents:write` and `pull_requests:write`.
-          Binance authority PATs are separate and must not be reused here.
+          Trading credentials are separate and must not be reused here.
           MD
 
       - name: Summarize opened PRs

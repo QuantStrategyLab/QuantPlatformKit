@@ -41,22 +41,22 @@ for name in ("numpy", "pandas"):
 
 recorder = monitor.PerformanceMonitor(store=store)
 assert recorder.record("synthetic_profile", None, {"status": "dry_run"},
-                       domain="crypto", stream_id="synthetic-stream")["ok"]
+                       domain="cn_equity", stream_id="synthetic-stream")["ok"]
 assert recorder.record_execution("synthetic_profile", {"status": "dry_run"},
-                                 domain="crypto", stream_id="synthetic-stream")["ok"]
-records = list(store.list_live_run_records("crypto", strategy_profile="synthetic_profile",
+                                 domain="cn_equity", stream_id="synthetic-stream")["ok"]
+records = list(store.list_live_run_records("cn_equity", strategy_profile="synthetic_profile",
                                          stream_id="synthetic-stream"))
 assert len(records) == 2, records
 assert {record.get("record_kind", "decision") for record in records} == {"decision", "execution"}
 assert all(record["execution_result"] == {"status": "dry_run"} for record in records)
-assert monitor.infer_strategy_domain("crypto_synthetic") == "crypto"
+assert monitor.infer_strategy_domain("cn_synthetic") == "cn_equity"
 assert monitor.resolve_monitor_source_revision("synthetic-revision") == "synthetic-revision"
 monitor.try_record_platform_execution("synthetic_profile", {})
 assert recorder.record("", None) == {"ok": False, "skipped": "empty_profile"}
 for name in ("numpy", "pandas"):
     assert name not in sys.modules, name
 try:
-    monitor.run_monitor("crypto", store=store)
+    monitor.run_monitor("cn_equity", store=store)
 except ModuleNotFoundError as exc:
     assert exc.name == "pandas", exc
 else:
@@ -75,7 +75,7 @@ assert monitor.run_monitor.__kwdefaults__["windows"] == DEFAULT_WINDOWS
 
 class SyntheticCollector:
     def collect(self, domain):
-        assert domain == "crypto"
+        assert domain == "cn_equity"
         return {"synthetic_profile": pd.Series(
             [0.01, -0.02], index=pd.to_datetime(["2026-01-01", "2026-01-02"]))}
 
@@ -84,19 +84,19 @@ class SyntheticCollector:
 
 
 snapshots = monitor.run_monitor(
-    "crypto", collector=SyntheticCollector(), store=store, windows=(2,),
+    "cn_equity", collector=SyntheticCollector(), store=store, windows=(2,),
     min_observations=2, source_revision="synthetic-revision")
 assert len(snapshots) == 1
 snapshot = snapshots[0]
 metrics = snapshot.windows[2]
 assert abs(metrics.total_return - (1.01 * 0.98 - 1)) < 1e-12
 assert metrics.observation_count == 2
-assert metrics.periods_per_year == 365.25
-benchmark_cagr = (1.005 * 0.99) ** (365.25 / 2) - 1
+assert metrics.periods_per_year == 252.0
+benchmark_cagr = (1.005 * 0.99) ** (252.0 / 2) - 1
 assert abs(metrics.excess_cagr - (metrics.cagr - benchmark_cagr)) < 1e-12
 assert snapshot.latest_return == -0.02
 assert snapshot.source_revision == "synthetic-revision"
-loaded = store.load_latest_snapshot("crypto", "synthetic_profile")
+loaded = store.load_latest_snapshot("cn_equity", "synthetic_profile")
 assert loaded is not None
 assert loaded.windows[2].to_dict() == metrics.to_dict()
 assert loaded.latest_return == snapshot.latest_return
@@ -109,7 +109,7 @@ for name in ("numpy", "pandas"):
     module = sys.modules[name]
     assert Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 print(json.dumps({"mode": "research", "origin": str(origin),
-                  "total_return": metrics.total_return, "periods_per_year": 365.25,
+                  "total_return": metrics.total_return, "periods_per_year": 252.0,
                   "external_operations": 0}))
 '''
 

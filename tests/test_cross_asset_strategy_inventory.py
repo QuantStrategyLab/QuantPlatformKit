@@ -21,7 +21,7 @@ def test_inventory_is_metadata_only_and_covers_non_us_domains():
     assert data["inventory_only"] is True
     assert "trading authority" in data["source_policy"]
     domains = {entry["domain"] for entry in data["entries"]}
-    assert {"cn_equity", "hk_equity", "crypto"} <= domains
+    assert domains == {"cn_equity"}
 
 
 def test_inventory_entries_have_explicit_next_actions_and_no_live_grant():

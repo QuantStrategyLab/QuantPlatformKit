@@ -147,14 +147,8 @@ jobs:
             QuantStrategyLab/CnEquityStrategies)
               expected_snapshot_repo="QuantStrategyLab/CnEquitySnapshotPipelines"
               ;;
-            QuantStrategyLab/HkEquityStrategies)
-              expected_snapshot_repo="QuantStrategyLab/HkEquitySnapshotPipelines"
-              ;;
             QuantStrategyLab/UsEquityStrategies)
               expected_snapshot_repo="QuantStrategyLab/UsEquitySnapshotPipelines"
-              ;;
-            QuantStrategyLab/CryptoStrategies)
-              expected_snapshot_repo="QuantStrategyLab/CryptoLivePoolPipelines"
               ;;
             *)
               echo "::error::Untrusted reusable workflow caller: $caller_repo"
@@ -327,9 +321,6 @@ jobs:
           mkdir -p "$LIFECYCLE_LOCAL_ROOT" "$GITHUB_WORKSPACE/$SNAPSHOT_CHECKOUT_PATH/data/output"
           cp -a "$lifecycle_source/." "$LIFECYCLE_LOCAL_ROOT/"
           cp -a "$snapshot_source/." "$snapshot_target/"
-          if [ "$STRATEGY_DOMAIN" = "crypto" ]; then
-            echo "CRYPTO_LIFECYCLE_PREFLIGHT_ROOT=$PREFLIGHT_BUNDLE_ROOT" >> "$GITHUB_ENV"
-          fi
 
       - name: Build lifecycle performance snapshots
         shell: bash

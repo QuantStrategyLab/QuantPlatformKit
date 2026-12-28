@@ -7,7 +7,7 @@ from quant_platform_kit.risk.attention import AttentionAxes, evaluate_attention,
 from quant_platform_kit.risk.attention_notify import publish_attention_telegram_transition
 
 
-@pytest.mark.parametrize("platform", ["schwab", "ibkr", "longbridge", "binance", "alpaca", "firstrade", "qmt"])
+@pytest.mark.parametrize("platform", ["schwab", "ibkr", "longbridge", "alpaca", "firstrade", "qmt"])
 @pytest.mark.parametrize("locale", ["zh-CN", "en"])
 def test_brokers_share_masked_identity_codes_numbers_and_run_evidence(platform, locale):
     decision = evaluate_attention(AttentionAxes(new_risk_prohibited=True))

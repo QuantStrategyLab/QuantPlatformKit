@@ -173,12 +173,8 @@ is accepted only for compatibility and is ignored.
 
 - **US equity**: long-history trend / rotation profiles can move through the
   lifecycle earlier; wrapper combos should stay candidate-first.
-- **HK equity**: keep live exposure narrow and promote only stable runtime
-  profiles.
 - **CN equity**: treat QMT-specific optional runtime profiles separately from
   the main live catalog.
-- **Crypto**: keep the monitoring stage permissive, but use a stricter live
-  gate because regime shifts are faster.
 
 ## Operational Rule
 

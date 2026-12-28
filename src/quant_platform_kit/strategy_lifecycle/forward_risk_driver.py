@@ -17,6 +17,7 @@ from typing import Any
 
 from .research_driver import (
     RESEARCH_DRIVER_DOMAINS,
+    _V1_RECORD_DOMAINS,
     research_driver_terminal_sha256,
     validate_research_driver_terminal_artifact,
 )
@@ -346,6 +347,8 @@ def build_forward_risk_terminal_artifact(
     """Bind P4/P5 evidence to a validated P1-P3 terminal artifact."""
 
     research = validate_research_driver_terminal_artifact(research_terminal)
+    if research["domain"] not in RESEARCH_DRIVER_DOMAINS:
+        _invalid("domain is unsupported")
     generated_at_text, generated_time = _timestamp(generated_at, "generated_at")
     candidate_id = str(research["candidate_id"])
     stages = {
@@ -412,7 +415,7 @@ def validate_forward_risk_terminal_artifact(
         _invalid("broker_dependency must remain false")
     generated_at, generated_time = _timestamp(artifact.get("generated_at"), "generated_at")
     domain = _nonblank_string(artifact.get("domain"), "domain").lower()
-    if domain not in RESEARCH_DRIVER_DOMAINS:
+    if domain not in _V1_RECORD_DOMAINS:
         _invalid("domain is unsupported")
     candidate_id = _nonblank_string(artifact.get("candidate_id"), "candidate_id")
     digest = _nonblank_string(

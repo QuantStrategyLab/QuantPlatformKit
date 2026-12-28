@@ -15,7 +15,7 @@ Read documents at the library revision used by your consumer. These are source-l
 - [Quant strategy spec contract](quant-strategy-spec-contract.md), [Parameter grammar (N1)](qpk-vnext-n1-param-grammar.md), and [US equity execution translation spec](us-equity-execution-translation-spec.md): strategy spec and translation boundaries.
 - [Strategy-platform configuration](strategy-platform-spec.md): [source of truth](strategy-platform-spec.md#single-source-of-truth), [strategies](strategy-platform-spec.md#adding-a-new-strategy), [platforms](strategy-platform-spec.md#adding-a-new-platform), [validation](strategy-platform-spec.md#configuration-validation) and [scheduler timezones](strategy-platform-spec.md#scheduler-timezone-rules). Legacy plugin/config-sync examples must be read with the historical boundary below.
 - [Lifecycle AI task service migration (V2)](ai-service/task-service-v2.md): `TaskClient` V2 routing, idempotency, pending recovery and drift-review inputs.
-- [QPK downstream pin automation token configuration](qpk-repo-sync-auth.md): GitHub App installation tokens, failover, secret inventory and Binance separation.
+- [QPK downstream pin automation token configuration](qpk-repo-sync-auth.md): GitHub App installation tokens, failover, secret inventory and trading credential separation.
 - [Strategy–M0 research coverage catalog](strategy-context-coverage-catalog.md): explicit profile mapping to M0 research subject types and `not_mapped` defaults.
 
 ## Runtime contracts
@@ -67,7 +67,7 @@ Read documents at the library revision used by your consumer. These are source-l
 - [P2 real paired shadow evidence contract](paired-shadow-evidence.md): `paired_shadow_evidence.v1` chained receipts and report artifacts.
 - [Non-live execution evidence binding](non-live-execution-evidence-binding.md): `non_live_execution_evidence_binding.v1` across shadow and paper channels.
 - [Adaptive allocation control plane](adaptive-allocation-control-plane.md): shadow-only `qsl.selection_decision.v1` and boundary with advisor research.
-- [Cross-asset research driver contract](cross-asset-research-driver.md): P1–P3 `research_driver_terminal.v1` across US, CN, HK and Crypto.
+- [Cross-asset research driver contract](cross-asset-research-driver.md): P1–P3 `research_driver_terminal.v1` for research evidence.
 - [Cross-asset P4/P5 forward-risk observation contract](cross-asset-forward-risk-driver.md): `forward_risk_terminal.v1` pure observation adapter.
 - [Synthetic combo evidence](synthetic-combo-evidence.md): `learning_only` correlated-group haircut evidence.
 - [Unified net return research report](unified-net-report.md): B3 `build_unified_net_report` specification.
@@ -77,7 +77,7 @@ Read documents at the library revision used by your consumer. These are source-l
 
 ## Historical compatibility
 
-- [Cross-asset integration plan](cross-asset-integration-plan.md): **HISTORICAL / no authority effect**. CN and Crypto repositories were retired in Batch 1; retained for contract and inventory traceability only.
+- [Cross-asset integration plan](cross-asset-integration-plan.md): **HISTORICAL / no authority effect**. Retained for contract and inventory traceability only.
 - [Legacy plugin runtime contract](strategy-plugin-runtime-contract.md): **HISTORICAL / no authority effect**. Retained for replay and migration troubleshooting; not the current platform-mount specification.
 - Automatic name-based `latest_signal.json` mounts are retired. V2 observation/notification evidence does not enable Paper/Live or establish P4–P6 eligibility. A runnable composite candidate needs its own bound revisions, inputs, portfolio rules and P1–P3/target-channel evidence, as stated in the linked contract.
 

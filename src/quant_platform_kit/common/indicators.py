@@ -1,9 +1,5 @@
 """Unified technical indicator functions for QuantStrategyLab pipelines.
 
-Consolidates indicator logic previously duplicated across
-``MarketSignalSources.derived.technical_indicators`` and
-``CryptoLivePoolPipelines.indicators``.
-
 All functions expect a pandas Series of close prices as the primary input,
 returning a Series or scalar of the same index alignment.
 """

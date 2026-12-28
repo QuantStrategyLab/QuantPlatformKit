@@ -97,90 +97,6 @@ SOXL_SOXX_TREND_SPACE = ParamSearchSpace(
 )
 
 
-# ── Crypto strategies ────────────────────────────────────────────────
-
-
-CRYPTO_LIVE_POOL_ROTATION_SPACE = ParamSearchSpace(
-    strategy_profile="crypto_live_pool_rotation",
-    domain="crypto",
-    dimensions={
-        "trend_pool_size": ParamDimension(
-            name="trend_pool_size",
-            param_type="int",
-            bounds=(3, 10),
-            step=1,
-            current_value=5,
-        ),
-        "rotation_top_n": ParamDimension(
-            name="rotation_top_n",
-            param_type="int",
-            bounds=(1, 5),
-            step=1,
-            current_value=3,
-        ),
-        "weight_mode": ParamDimension(
-            name="weight_mode",
-            param_type="choice",
-            choices=("inverse_vol", "equal"),
-            current_value="inverse_vol",
-        ),
-        "rebalance_frequency_hours": ParamDimension(
-            name="rebalance_frequency_hours",
-            param_type="int",
-            bounds=(4, 48),
-            step=4,
-            current_value=24,
-        ),
-    },
-)
-
-BTC_DCA_SPACE = ParamSearchSpace(
-    strategy_profile="crypto_btc_dca",
-    domain="crypto",
-    dimensions={
-        "dca_frequency_days": ParamDimension(
-            name="dca_frequency_days",
-            param_type="int",
-            bounds=(1, 14),
-            step=1,
-            current_value=7,
-        ),
-        "dca_amount_pct": ParamDimension(
-            name="dca_amount_pct",
-            param_type="float",
-            bounds=(0.01, 0.10),
-            step=0.01,
-            current_value=0.05,
-        ),
-    },
-)
-
-
-# ── HK Equity strategies ─────────────────────────────────────────────
-
-
-HK_ETF_TACTICAL_ROTATION_SPACE = ParamSearchSpace(
-    strategy_profile="hk_global_etf_tactical_rotation",
-    domain="hk_equity",
-    dimensions={
-        "rotation_top_n": ParamDimension(
-            name="rotation_top_n",
-            param_type="int",
-            bounds=(2, 6),
-            step=1,
-            current_value=3,
-        ),
-        "momentum_window": ParamDimension(
-            name="momentum_window",
-            param_type="int",
-            bounds=(20, 120),
-            step=10,
-            current_value=63,
-        ),
-    },
-)
-
-
 # ── CN Equity strategies ─────────────────────────────────────────────
 
 
@@ -234,9 +150,6 @@ _BUILTIN_SPACES: Mapping[str, ParamSearchSpace] = {
     "global_etf_rotation": GLOBAL_ETF_ROTATION_SPACE,
     "tqqq_growth_income": TQQQ_GROWTH_INCOME_SPACE,
     "soxl_soxx_trend_income": SOXL_SOXX_TREND_SPACE,
-    "crypto_live_pool_rotation": CRYPTO_LIVE_POOL_ROTATION_SPACE,
-    "crypto_btc_dca": BTC_DCA_SPACE,
-    "hk_global_etf_tactical_rotation": HK_ETF_TACTICAL_ROTATION_SPACE,
     "cn_industry_etf_rotation": CN_INDUSTRY_ETF_ROTATION_SPACE,
     "cn_stock_momentum_rotation": CN_STOCK_MOMENTUM_ROTATION_SPACE,
 }

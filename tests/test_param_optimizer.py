@@ -440,6 +440,13 @@ class GridFailureAccountingTests(unittest.TestCase):
 
 
 class ParamOptimizerRunnerRegistrationTests(unittest.TestCase):
+    def test_retired_domains_do_not_load_backtest_adapters(self) -> None:
+        orchestrator = BacktestOrchestrator()
+        with patch("importlib.import_module") as load:
+            for domain in ("hk_equity", "crypto"):
+                _auto_register_runner(orchestrator, domain)
+            load.assert_not_called()
+
     def test_auto_register_runner_requires_exact_real_marker(self) -> None:
         missing = object()
         for marker in (missing, None, "", " ", "placeholder", "REAL", " real "):
@@ -464,7 +471,7 @@ class ParamOptimizerRunnerRegistrationTests(unittest.TestCase):
 
         with patch("importlib.import_module", side_effect=_raise):
             with self.assertRaisesRegex(RuntimeError, "Unable to register BacktestRunner"):
-                _auto_register_runner(orchestrator, "crypto")
+                _auto_register_runner(orchestrator, "cn_equity")
 
     def test_auto_register_runner_falls_back_to_legacy_us_equity_module(self) -> None:
         orchestrator = BacktestOrchestrator()

@@ -60,9 +60,9 @@ class LifecycleCliTests(unittest.TestCase):
             result = cli.main([
                 "monitor",
                 "--domain",
-                "hk_equity",
+                "us_equity",
                 "--strategy",
-                "hk_combo",
+                "us_equity_combo",
                 "--output-dir",
                 "out",
             ])
@@ -71,8 +71,8 @@ class LifecycleCliTests(unittest.TestCase):
         self.assertEqual(
             observed,
             {
-                "domain": "hk_equity",
-                "strategy_profile": "hk_combo",
+                "domain": "us_equity",
+                "strategy_profile": "us_equity_combo",
                 "output_dir": "out",
             },
         )
@@ -124,7 +124,7 @@ class LifecycleCliTests(unittest.TestCase):
             raise AssertionError(function_name)
 
         with patch.object(cli, "_load_callable", fake_load_callable):
-            result = cli.main(["drift", "--domain", "crypto"])
+            result = cli.main(["drift", "--domain", "us_equity"])
 
         self.assertEqual(result, 0)
         self.assertEqual(len(published["events"]), 2)
@@ -211,11 +211,11 @@ class LifecycleCliTests(unittest.TestCase):
             result = cli.main([
                 "export-performance",
                 "--domain",
-                "crypto",
+                "us_equity",
                 "--repo",
-                "QuantStrategyLab/CryptoLivePoolPipelines",
+                "QuantStrategyLab/UsEquitySnapshotPipelines",
                 "--profile",
-                "crypto_live_pool_rotation",
+                "global_etf_rotation",
                 "--output",
                 "data/output/strategy_metrics.json",
             ])
@@ -224,9 +224,9 @@ class LifecycleCliTests(unittest.TestCase):
         self.assertEqual(
             observed,
             {
-                "domain": "crypto",
-                "repo": "QuantStrategyLab/CryptoLivePoolPipelines",
-                "strategy_profiles": ["crypto_live_pool_rotation"],
+                "domain": "us_equity",
+                "repo": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                "strategy_profiles": ["global_etf_rotation"],
                 "output_path": "data/output/strategy_metrics.json",
             },
         )

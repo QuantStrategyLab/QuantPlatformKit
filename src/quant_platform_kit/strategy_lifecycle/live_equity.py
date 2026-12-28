@@ -50,8 +50,7 @@ _EXTERNAL_CASH_FLOW_INTERVAL_BASIS = "checkpoint_quantities_sampled_prices"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 # CN equity holiday coverage follows the in-repo calendar module's documented
-# bounded holiday table. US/HK defaults do not ship an unverified exchange
-# holiday table; callers may inject session_holidays when a source is verified.
+# bounded holiday table. Callers may supply verified session holidays.
 _CN_EQUITY_HOLIDAY_COVERAGE = (date(2023, 1, 1), date(2026, 12, 31))
 
 # Natural-day continuity when no domain contract is supplied. Callers with a
@@ -120,7 +119,7 @@ def is_expected_observation_session(
         if not _date_in_coverage(day, _CN_EQUITY_HOLIDAY_COVERAGE):
             return False
         return is_cn_equity_trading_day(day, holidays=CN_EQUITY_HOLIDAYS)
-    if calendar_id in {"XNYS", "XHKG"}:
+    if calendar_id == "XNYS":
         if day.weekday() >= 5:
             return False
         return day.isoformat() not in contract.session_holidays
@@ -589,7 +588,7 @@ def live_interval_records_to_return_series(
     """Compatibility Series API; use the result API for authoritative coverage.
 
     End-flow observation returns are not exact TWR or midnight daily returns.
-    Signed negative flows remain a test contract, not Binance withdrawal support.
+    Signed negative flows are test fixtures only.
     """
     series = live_interval_records_to_return_series_result(
         records, required_start_at=required_start_at, required_end_at=required_end_at,
