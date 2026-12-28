@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
-from math import floor
+from math import ceil, floor
 import os
 from typing import Literal
 from uuid import uuid4
@@ -91,14 +91,14 @@ def _reopen(state, evidence, prices, currency, now):
     try:
         rows = _index(evidence[-1], state.movement_since or state.since, state.movements)
         recovered = deepcopy(state)
-        new = _movements(recovered, rows, actual)
+        new = _movements(recovered, rows)
         state = recovered
     except (ValueError, KeyError):
         new = {}
     cash, positions = balances(state)
     money = {c: row.total for c, row in account.cash.items()}
     difference = _value(actual, prices) - _value(positions, prices)
-    gaps = _differences(state, cash, account.cash, new, now.date())
+    gaps = _differences(state, cash, account.cash, new, {}, now.date())
     difference += gaps[currency].amount if currency in gaps else ZERO
     _add(state.credits if difference > 0 else state.losses, currency, abs(difference))
     return State(now + timedelta(microseconds=1), money, actual, sequence=state.sequence,
@@ -107,9 +107,22 @@ def _reopen(state, evidence, prices, currency, now):
                  adjusted=now.date(), reopened=now, prices={s: prices[s] for s in actual})
 
 
-def _close(state, day, zone, currency, cash, held, flow, prices, splits):
+def _close(state, day, zone, currency, cash, prior, prices):
     """Undo later postings before folding the journal at the session boundary."""
-    money, positions = {currency: cash}, held.copy()
+    held, flows, splits, booked = prior
+    money, positions, flow = {currency: cash}, held.copy(), flows.get(currency, ZERO)
+    credits = state.credits
+    if booked:
+        since, amounts, changes, credits_before = booked
+        if day < since:
+            money[currency] -= amounts.get(currency, ZERO)
+            credits = credits_before
+        else:
+            for symbol, n in changes.items():
+                _add(positions, symbol, n)
+    flow += credits.get(currency, ZERO)
+    if currency in state.gaps:
+        flow += state.gaps[currency].amount
     for row in state.movements.values():
         if row.currency == currency and row.at.astimezone(zone).date() > day:
             money[currency] -= row.amount
@@ -118,9 +131,10 @@ def _close(state, day, zone, currency, cash, held, flow, prices, splits):
     for fill in state.fills.values():
         if fill.at.astimezone(zone).date() > day:
             _trade(state, replace(fill, quantity=-fill.quantity, fee=-(fill.fee or ZERO)), money, positions)
-    for symbol, (after, prior) in splits.items():
-        before = positions.get(symbol, ZERO)
-        positions[symbol] = min((before, after), key=lambda n: abs(n * prices[symbol] - prior))
+    for symbol, (after, before, old) in splits.items():
+        # An unadjusted close shows on which side of the split a past session lies.
+        if symbol in positions and abs(prices[symbol] * after - old * before) < abs(prices[symbol] - old) * before:
+            positions[symbol] *= after / before
     nav = money.get(currency, ZERO) + _value(positions, prices)
     return _LossBasis(None, None, None, flow, nav, None)
 
@@ -136,7 +150,7 @@ def _history(risk, limits, basis, now, *, close=False):
     return replace(observed, trade_date=risk.trade_date)
 
 
-def _observe(risk, limits, basis, now, currency, pending):
+def _observe(risk, limits, basis, now, currency, pending, day):
     risk = _history(risk, limits, basis, now)
     active = schedule.active(limits, risk)
     loss = PilotLossFacts(active.cap_record.binding.account_key, currency, now, basis.first_day, basis.start,
@@ -144,7 +158,7 @@ def _observe(risk, limits, basis, now, currency, pending):
                           pending, active.fee_buffer_usd, True)
     decision = evaluate_pilot_losses(facts=loss, limits=active, now=now, floor=D(risk.history["floor"]))
     if _DAILY in decision.reasons and not risk.daily_latched_at:
-        risk = replace(risk, daily_latched_at=now, daily_latched_on=risk.trade_date)
+        risk = replace(risk, daily_latched_at=now, daily_latched_on=day)
     return risk, loss, decision
 
 
@@ -265,19 +279,18 @@ class _Call:
         if self.wait or not self.observable:
             self.limits, self.signal = schedule.active(limits, risk), signal
             return
-        held, flows, splits = self.prior
-        credit = state.credits.get(c, ZERO) + (state.gaps[c].amount if c in state.gaps else ZERO)
         for day in self.days:
             if day <= risk.trade_date:
                 continue
             prior = risk.trade_date
-            basis = _close(state, prior, self.zone, c, self.cash.total, held, flows.get(c, ZERO) + credit,
-                           self.closes(prior), splits)
+            basis = _close(state, prior, self.zone, c, self.cash.total, self.prior, self.closes(prior))
             risk = _history(risk, limits, basis, self.observed, close=True)
-            risk = replace(risk, trade_date=day, day_start_nav_usd=basis.nav, daily_latched_at=None, daily_latched_on=None)
+            risk = replace(risk, trade_date=day, day_start_nav_usd=basis.nav)
+            if risk.daily_latched_on != day:
+                risk = replace(risk, daily_latched_at=None, daily_latched_on=None)
             risk.history["previous_session"] = prior.isoformat()
             if day == self.day:
-                risk = _observe(risk, limits, self.basis(risk), self.observed, c, self.pending)[0]
+                risk = _observe(risk, limits, self.basis(risk), self.observed, c, self.pending, day)[0]
                 h = risk.history
                 if (day.month != prior.month and "breach" in h and h["step"] == 1 and not h["ended"]
                         and h["breach"]["day"] < day.isoformat() and self.now() < self.cutoff
@@ -303,12 +316,12 @@ class _Call:
                           flow - D(risk.history["flow"]), flow, nav, None)
 
     def snapshot(self):
-        if not self.observable:
-            return None
+        if not self.observable or self.state.share_gap:
+            return None  # Shares that nobody explained yet can be a split.
         state, limits, now = self.state, self.limits, self.observed
         key = limits.cap_record.binding.account_key
         basis = self.basis(state.risk)
-        risk, loss, self.loss = _observe(state.risk, self.approval, basis, now, self.currency, self.pending)
+        risk, loss, self.loss = _observe(state.risk, self.approval, basis, now, self.currency, self.pending, self.day)
         own = {a.matched for a in state.attempts.values()}
         gross = sum((f.quantity * f.price for f in state.fills.values() if f.order_id in own and f.at >= self.start), ZERO)
         quotes = {s: PilotQuote(s, q.bid, q.ask, self.currency, q.source, q.at)
@@ -390,7 +403,10 @@ class _Call:
         targets = evaluate_pilot_targets(targets=plan.targets, frozen_targets=plan.frozen_targets, is_valid=plan.is_valid,
                                          reason_codes=plan.reason_codes, zero_risk=plan.mandatory, target_id=limits.target_id,
                                          risk_tier=limits.risk_tier, limits=limits, now=now)
-        decision = evaluate_symbol_exposure(order=intent, facts=facts.exposure, pending=(), limits=limits, now=now)
+        # The planner works with whole shares. A buy must also leave room for the fractions.
+        held = {s: D(ceil(n)) for s, n in self.held.items() if s in facts.exposure.quotes}
+        exposure = facts.exposure if reduction else replace(facts.exposure, holdings=held)
+        decision = evaluate_symbol_exposure(order=intent, facts=exposure, pending=(), limits=limits, now=now)
         if not targets.allowed or not decision.allowed:
             raise PilotLimitError((targets.reasons + decision.reasons)[0])
         if reduction:

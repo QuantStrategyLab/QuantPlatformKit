@@ -96,7 +96,7 @@ def test_manual_orders_movements_and_all_shares_sold():
     assert not b.positions
 
 
-@pytest.mark.parametrize("price,flow", [("10.20", 0), ("9.80", 0), ("10.21", 100)])
+@pytest.mark.parametrize("price,flow", [("10.20", 0), ("8.1", 0), ("12.4", 0), ("12.6", 100), ("20", 100)])
 def test_split_tolerance_and_transfers(price, flow):
     b = Kitefin()
     b.positions[STOCK] = D(5)

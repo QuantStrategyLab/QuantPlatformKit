@@ -208,24 +208,60 @@ def test_hidden_buy_across_open():
     assert D(status["schedule"]["index"]) == 1 and not j.j.head().flows
 
 
-def test_offsetting_late_postings():
+def test_unrelated_postings_do_not_erase_booked_differences():
     j = stopped()
     b = j.b
-    gain = b.movement("dividend", 40, "USD", visible=False)
+    b.movement("deposit", 40, "USD", visible=False)
     j.run()
     b.tick(NEXT)
     j.run()
-    debit = b.movement("withdrawal", -40, "USD", visible=False)
+    b.movement("fee", -40, "USD", visible=False)
     j.run()
     b.tick(THIRD)
     j.run()
     assert j.j.head().credits == j.j.head().losses == {"USD": 40}
-    b.cash_log = {r.id: r for r in (gain, debit)}
+    b.tick(date(2026, 12, 11))
+    b.movement("deposit", 60, "USD")
+    b.movement("fee", -50, "USD")
+    assert j.run()["schedule"]["breach"]["pnl"] == "-90" and j.j.head().losses == {"USD": 40}
+
+
+def test_opposite_late_records_that_arrive_together():
+    j = stopped()
+    b = j.b
+    rows = [b.movement("deposit", 12, "USD", visible=False)]
     j.run()
-    assert not j.j.head().credits and not j.j.head().losses
-    b.movement("fee", -90, "USD")
-    result = j.run()["schedule"]
-    assert not result["ended"] and D(result["breach"]["pnl"]) == -50
+    b.tick(NEXT)
+    j.run()
+    rows.append(b.movement("withdrawal", -20, "USD", visible=False))
+    j.run()
+    b.tick(THIRD)
+    j.run()
+    head = j.j.head()
+    assert (head.credits, head.losses) == ({"USD": 12}, {"USD": 20})
+    b.cash_log.update((row.id, row) for row in rows)
+    result, head = j.run(), j.j.head()
+    assert result["broker_reconciliation"] == "exact" and not head.credits and not head.losses
+    assert head.flows == {"USD": -8}
+
+
+def test_split_beside_an_open_cash_difference():
+    j = stopped(cash=900, holdings={"DBMF": D(25)})
+    b = j.b
+    j.run()
+    row = b.movement("deposit", 30, "USD", visible=False)
+    j.run()
+    old = b.prices.copy()
+    j.closes = lambda day: old if day == START.date() else b.prices
+    b.tick(NEXT)
+    b.positions["DBMF"] *= 2
+    b.prices["DBMF"] /= 2
+    result, head = j.run(), j.j.head()
+    assert result["reason"] != "position_difference" and not head.share_gap and not head.losses
+    b.cash_log[row.id] = row
+    j.run()
+    head = j.j.head()
+    assert head.flows == {"USD": 30} and not head.credits and not head.losses
 
 
 def test_reset_preserves_withdrawal():
@@ -469,3 +505,127 @@ def test_zero_opening_preserves_absolute_loss():
     assert result["schedule"]["ended"] and result["schedule"]["breach"]["day"] == NEXT.isoformat()
     b.tick(THIRD)
     assert D(j.run()["schedule"]["index"]) == 1
+
+
+def test_deferred_roll_keeps_todays_daily_lock():
+    j = Job(at=START.replace(day=31), cash=840, holdings={"GLDM": D(40)})
+    b = j.b
+    b.outcome = "lost"
+    assert j.run()["reason"] == "order_unknown" or len(b.sent) == 1
+    b.tick(JAN)
+    b.closed = None
+    b.prices["GLDM"] = D("3.5")
+    assert j.run()["daily_locked"]
+    b.tick()
+    b.prices["GLDM"] = D(4)
+    b.closed = date(2026, 12, 31)
+    b.outcome = "filled"
+    j.finish()
+    assert j.j.head().risk.daily_latched_on == JAN and all(o.side == "sell" for o, _ in b.sent[1:])
+
+
+def test_fraction_counts_against_the_cap():
+    j = Job(cash=975, holdings={"DBMF": D("0.5")}, prices=dict.fromkeys(approval().allowed_symbols, D(50)))
+    j.limits = replace(j.limits, max_position_usd_by_symbol=dict.fromkeys(j.b.prices, D(100)))
+    for _ in range(12):
+        j.run()
+        j.b.tick()
+    assert j.b.sent and all(n * 50 <= 100 for n in j.b.positions.values())
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_unlisted_sale_does_not_rewrite_an_earlier_close(early):
+    j = Job(cash=200, holdings={"XLK": D(200)}, tested=True)
+    j.stop = replace(j.stop, enabled=False)
+    b = j.b
+    j.run()
+    j.closes = lambda day: b.prices | ({"XLK": D("3.5")} if day == START.date() else {})
+    b.tick(NEXT)
+    b.closed = START.date()
+    b.fill(b.manual(Order("XLK", "sell", D(200), D(4), "limit")))
+    orders, fills = b.order_log, b.fill_log
+    b.order_log, b.fill_log = {}, {}
+    j.run()
+    b.tick(THIRD)
+    b.closed = START.date()
+    if early:
+        b.order_log, b.fill_log = orders, fills
+    j.run()
+    b.tick()
+    b.order_log, b.fill_log = orders, fills
+    result = j.run()
+    assert result["schedule"]["breach"]["day"] == "2026-12-08"
+    assert D(result["schedule"]["index"]) == 1
+
+
+def test_split_beside_an_unknown_order():
+    j = Job(cash=800, holdings={"SHY": D(50)})
+    b = j.b
+    b.outcome = "lost"
+    j.run()
+    old = b.prices.copy()
+    j.closes = lambda day: old if day == START.date() else b.prices
+    b.tick(NEXT)
+    b.closed = None
+    b.positions["SHY"] *= 2
+    b.prices["SHY"] /= 2
+    assert not j.run()["cumulative_locked"]
+    b.tick()
+    b.closed = START.date()
+    result = j.run()
+    assert not result["schedule"]["ended"] and len(b.sent) == 1
+    assert D(result["schedule"]["index"]) == 1 and not j.j.head().flows
+
+
+def test_split_after_a_purchase_during_an_outage():
+    j = stopped()
+    b = j.b
+    j.run()
+    closes = {START.date(): D("3.99"), NEXT: D(4)}
+    j.closes = lambda day: b.prices | {"XLK": closes.get(day, D(2))}
+    b.tick(NEXT)
+    b.fill(b.manual(Order("XLK", "buy", D(100), D(4), "limit")))
+    b.tick(THIRD)
+    b.positions["XLK"] *= 2
+    b.prices["XLK"] /= 2
+    h = j.run()["schedule"]
+    assert D(h["peak"]) == D(h["index"]) == 1 and not h["ended"] and not j.j.head().flows
+
+
+@pytest.mark.parametrize("last,ratio", [("4.2", 2), ("4.2", 3), ("3.7", 2), ("4", D("0.1"))])
+def test_split_with_an_overnight_move(last, ratio):
+    j = stopped(cash=800, holdings={"GLDM": D(50)})
+    b = j.b
+    j.run()
+    j.closes = lambda day: b.prices | {"GLDM": D(last)}
+    b.tick(NEXT)
+    b.positions["GLDM"] *= ratio
+    b.prices["GLDM"] = D(last) * D("1.04") / ratio
+    j.run()
+    risk = j.j.head().risk
+    assert not j.j.head().flows and abs(D(risk.day_start_nav_usd) - 800 - 50 * D(last)) < D("0.01")
+
+
+def test_doubled_holding_without_a_split_is_a_transfer():
+    j = stopped(cash=800, holdings={"GLDM": D(50)})
+    j.run()
+    j.b.tick(NEXT)
+    j.b.positions["GLDM"] *= 2
+    assert not j.run()["cumulative_locked"] and j.j.head().flows == {"USD": 200}
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_dividend_uses_the_purchased_shares(read):
+    j = Job(cash=996, holdings={"DBMF": D(1)}, tested=True)
+    j.stop = replace(j.stop, enabled=False)
+    b = j.b
+    j.run()
+    b.fill(b.manual(Order("DBMF", "buy", D(24), D(4), "limit")))
+    if read:
+        j.run()
+    b.tick(THIRD)
+    row = b.movement("dividend", D("2.5"), "USD")
+    b.cash_log[row.id] = replace(row, symbol="DBMF")
+    b.prices["DBMF"] = D("2.8")
+    h = j.run()["schedule"]
+    assert D(h["income"]) == D("0.1") and h["trend_ended"]

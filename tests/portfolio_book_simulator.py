@@ -65,7 +65,7 @@ class Kitefin:
         self.closed = None
         self.incomplete = None
         self.outage = None
-        self.reads = 0
+        self.reads = self.moves = 0
         self.changed = False
         self.close = self.price = D(20)
 
@@ -132,7 +132,8 @@ class Kitefin:
         change(self.fees, UNIT, D(fee))
 
     def movement(self, kind, amount, currency=UNIT, *, visible=True):
-        key = f"m{len(self.cash_log)}-{self.day.date()}-{kind}"
+        self.moves += 1
+        key = f"m{self.moves}-{self.day.date()}-{kind}"
         row = Movement(key, self.now, currency, D(amount), kind)
         change(self.cash, currency, row.amount)
         if kind in {"deposit", "withdrawal", "conversion"}:

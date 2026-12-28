@@ -70,6 +70,7 @@ class State:
     credits: Amounts = field(default_factory=dict)
     losses: Amounts = field(default_factory=dict)
     adjusted: date | None = None
+    early: dict[str, Amounts] = field(default_factory=dict)
     risk: Risk | None = None
     signal: dict | None = None
     tested: bool = False

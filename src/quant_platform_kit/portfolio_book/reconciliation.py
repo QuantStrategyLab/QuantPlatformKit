@@ -128,26 +128,33 @@ def balances(state: State) -> tuple[Amounts, Amounts]:
     return cash, positions
 
 
-def _positions(state, expected, changes, marks, net):
+def _split(before, after, price, references):
+    """Return the price before a split: a large change of the shares with the opposite change of the price."""
+    if min(before, after) <= 0 or before * 2 < after * 3 and after * 2 < before * 3:
+        return None
+    for old in references:
+        if old and Decimal("0.8") < after * price / (before * old) < Decimal("1.25"):
+            return old
+
+
+def _splits(state, expected, changes, marks):
+    """Book splits first. They move no money, so they never belong to a cash difference."""
     splits = {}
-    for symbol, delta in changes.items():
+    for symbol, delta in list(changes.items()):
         mark = marks.get(symbol)
         if not mark or mark.last_close <= 0 or mark.price <= 0:
             raise LookupError
         before = expected.get(symbol, ZERO)
         after = before + delta
-        prior = before * state.prices.get(symbol, mark.last_close)
-        _add(state.opening_positions, symbol, delta)
-        if net is not None:
-            _add(net, mark.currency, delta * mark.last_close)
-            _add(expected, symbol, delta)
-        elif abs(after * mark.price - prior) <= prior * Decimal("0.02"):
-            splits[symbol] = (after, prior)
-            if symbol == "DBMF" and state.risk:
-                h = state.risk.history
-                h["units"] = str(Decimal(h.get("units", "1")) * after / before)
-        else:
-            _add(state.flows, mark.currency, delta * mark.last_close)
+        old = _split(before, after, mark.price, (mark.last_close, state.prices.get(symbol)))
+        if not old:
+            continue
+        splits[symbol] = (after, before, old)
+        state.prices[symbol] = mark.price
+        _add(state.opening_positions, symbol, changes.pop(symbol))
+        if symbol == "DBMF" and state.risk:
+            h = state.risk.history
+            h["units"] = str(Decimal(h.get("units", "1")) * after / before)
     return splits
 
 
@@ -162,7 +169,16 @@ def _summary(rows):
     return totals
 
 
-def _movements(state, rows, held):
+def _early(state, rows, zone):
+    """Add up the postings from before the last booked difference: they can belong to it."""
+    totals = {"+": {}, "-": {}}
+    for row in rows:
+        if state.adjusted and row.at.astimezone(zone).date() < state.adjusted:
+            _add(totals["+" if row.amount > 0 else "-"], row.currency, abs(row.amount))
+    return totals
+
+
+def _movements(state, rows):
     # While a difference is outstanding, replay even backdated postings.
     # Keep just totals for the portion already in opening cash.
     past = _summary(r for r in rows.values() if r.at < state.since)
@@ -185,7 +201,7 @@ def _movements(state, rows, held):
         kind, _, symbol = bucket[1:].partition("/")
         for currency, amount in amounts.items():
             _add(new, (currency, amount > 0), abs(amount))
-            if symbol and state.risk and (shares := balances(state)[1].get(symbol) or held.get(symbol)):
+            if symbol and state.risk and (shares := balances(state)[1].get(symbol)):
                 h = state.risk.history
                 h["income"] = str(Decimal(h.get("income", "0")) + amount * Decimal(h.get("units", "1")) / shares)
             if kind in {"dividend", "tax", "interest"}:
@@ -197,20 +213,23 @@ def _movements(state, rows, held):
     return new
 
 
-def _differences(state, expected, actual, new, day):
+def _differences(state, expected, actual, new, late, day):
     gaps = {}
     for key in actual.keys() | expected.keys():
         gap = (actual[key].total if key in actual else ZERO) - expected.get(key, ZERO)
-        credit = min(state.credits.get(key, ZERO), new.get((key, True), ZERO))
-        loss = min(state.losses.get(key, ZERO), new.get((key, False), ZERO))
-        # Reverse paired postings as well as the part visible in the net residual.
-        reversal = min(loss, max(-credit, gap))
-        matched = min(credit, loss - reversal)
-        _add(state.credits, key, -matched)
-        _add(state.losses, key, -(matched + reversal))
-        _add(state.opening_cash, key, reversal)
-        if gap != reversal:
-            gaps[key] = Gap(day, gap - reversal)
+        # A posting from before a booked difference replaces it. Of the others, only the visible rest can.
+        loss = min(state.losses.get(key, ZERO), late.get((key, False), ZERO))
+        credit = min(state.credits.get(key, ZERO), late.get((key, True), ZERO))
+        rest = gap - loss + credit
+        if rest > 0:
+            loss += min(rest, state.losses.get(key, ZERO) - loss, new.get((key, False), ZERO) - late.get((key, False), ZERO))
+        else:
+            credit += min(-rest, state.credits.get(key, ZERO) - credit, new.get((key, True), ZERO) - late.get((key, True), ZERO))
+        _add(state.losses, key, -loss)
+        _add(state.credits, key, -credit)
+        _add(state.opening_cash, key, loss - credit)
+        if gap != loss - credit:
+            gaps[key] = Gap(day, gap - loss + credit)
     return gaps
 
 
@@ -218,24 +237,30 @@ def _settle(state, gaps, positions, held, marks, day, pending):
     changes = held.copy()
     for symbol, n in positions.items():
         _add(changes, symbol, -n)
+    known = not pending and marks is not None
+    splits = _splits(state, positions, changes, marks) if known else {}
     joint = bool(changes and gaps)
     mature = {k: g.amount for k, g in gaps.items() if k in state.gaps
               and state.gaps[k].day < day and state.gaps[k].amount == g.amount}
     same = changes == state.share_gap and mature.keys() == gaps.keys() == state.gaps.keys()
+    since = min((g.day for g in state.gaps.values()), default=day)
     state.gaps, state.share_gap = gaps, changes
-    if pending or (changes and marks is None) or (joint and not same):
-        return {}
+    if pending or (changes and not known) or (joint and not same):
+        return splits, None
+    booked = since, mature.copy(), changes if joint else {}, state.credits.copy()
     for key, amount in mature.items():
         _add(state.opening_cash, key, amount)
         del gaps[key]
-    splits = _positions(state, positions, changes, marks, mature if joint else None)
+    for symbol, delta in changes.items():
+        _add(state.opening_positions, symbol, delta)
+        _add(mature if joint else state.flows, marks[symbol].currency, delta * marks[symbol].last_close)
     state.share_gap = {}
     for key, amount in mature.items():
         _add(state.credits if amount > 0 else state.losses, key, abs(amount))
         state.adjusted = day
-    if marks is not None:
+    if known:
         state.prices = {s: marks[s].price for s in held if s in marks}
-    return splits
+    return splits, booked
 
 
 def _fold(state, start, rows):
@@ -268,7 +293,7 @@ def _fold(state, start, rows):
     window = REVERSIBLE if state.credits or state.losses else OVERLAP
     since = state.movement_since = max(state.movement_since or state.since, start - window)
     state.folded = _summary(r for r in rows.values() if since <= r.at < start)
-    state.since = start
+    state.since, state.early = start, _early(state, (r for r in rows.values() if r.at >= since), start.tzinfo)
 
 
 def _status(state, allowance):
@@ -303,7 +328,7 @@ def _book(state, evidence, caps, start, marks):
     rows = _index(movements, state.movement_since or state.since, state.movements)
     _check_orders(state, orders, fills, caps)
     held = {key: row.quantity for key, row in account.positions.items() if row.quantity}
-    new = _movements(state, rows, held)
+    new, late = {}, {}
     for key, fill in fills.items():
         old = state.fills.get(key)
         change = (fill.fee or ZERO) - (old.fee or ZERO if old else ZERO)
@@ -311,14 +336,22 @@ def _book(state, evidence, caps, start, marks):
         _add(state.fees, currency, change)
         if old and change:
             _add(new, (currency, change < 0), abs(change))
+            if state.adjusted and fill.at.astimezone(start.tzinfo).date() < state.adjusted:
+                _add(late, (currency, change < 0), abs(change))
     state.orders, state.fills = orders, fills
+    for sign, amounts in _early(state, rows.values(), start.tzinfo).items():
+        for currency, amount in amounts.items():
+            _add(late, (currency, sign == "+"), max(ZERO, amount - state.early.get(sign, {}).get(currency, ZERO)))
+    for key, amount in _movements(state, rows).items():
+        _add(new, key, amount)
     pending = _match(state, caps.echoes_tag, history.closed_through, start)
     cash, positions = balances(state)
-    gaps = _differences(state, cash, account.cash, new, start.date())
+    gaps = _differences(state, cash, account.cash, new, late, start.date())
     flows = state.flows.copy()
-    splits = _settle(state, gaps, positions, held, marks, start.date(), pending)
+    splits, booked = _settle(state, gaps, positions, held, marks, start.date(), pending)
+    state.early = _early(state, rows.values(), start.tzinfo)
     status = ("waiting_for_broker", "order_unknown") if pending else _status(state, caps.max_pending_fee)
-    return Result(*status, state, account), (positions, flows, splits)
+    return Result(*status, state, account), (positions, flows, splits, booked)
 
 
 def reconcile(journal: Journal, broker: Broker, session_start: datetime, marks: dict[str, Mark]) -> Result:
