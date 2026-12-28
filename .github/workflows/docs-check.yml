@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   policy:
-    uses: QuantStrategyLab/.github/.github/workflows/docs-acceptance.yml@73c0078959c27bb659b5a943afed769f486ba00e
+    uses: QuantStrategyLab/.github/.github/workflows/docs-acceptance.yml@bae1099015a0cea11ebf8dcc97beb025d184357a
     with:
       policy-revision: 73c0078959c27bb659b5a943afed769f486ba00e
       mode: enforce
