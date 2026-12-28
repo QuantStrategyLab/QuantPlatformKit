@@ -9,7 +9,9 @@ import pytest
 from quant_platform_kit.cloud import local_provider
 from quant_platform_kit.cloud.local_provider import LocalObjectStore
 from quant_platform_kit.common import execution_state
-from quant_platform_kit.common._account_run_lease import AccountRunLease, LeaseHolder, LeaseJournalAdvancedError
+from quant_platform_kit.common._account_run_lease import (
+    AccountRunLease, LeaseHeldError, LeaseHolder, LeaseJournalAdvancedError,
+)
 from quant_platform_kit.common._execution_state_writer_identity import (
     DeploymentWriterIdentity, initialize_writer_ownership, writer_handover_digest,
 )
@@ -101,10 +103,66 @@ def test_pause_never_expires_and_stale_release_fences_resume(tmp_path):
     new.assert_held(current)
 
 
-@pytest.mark.parametrize("acquire_before_create", [True, False])
+def test_only_one_takeover_can_replace_the_observed_holder(tmp_path, monkeypatch):
+    old, slow, fast = runner(tmp_path), runner(tmp_path, "slow"), runner(tmp_path, "fast")
+    stale = old.acquire("submit")
+    with pytest.raises(LeaseHeldError, match="already held") as held:
+        slow.acquire("observe")
+    seen = held.value
+    assert seen.version == stale.version and seen.record == json.loads(Path(old.uri).read_text())
+    write = slow._objects.write_text_if_version
+    winners = []
+
+    def pause_before_write(uri, text, version, content_type):
+        assert json.loads(text)["state"] == "held"
+        winners.append(fast.take_over(seen.version, seen.record["run_id"], "settle"))
+        return write(uri, text, version, content_type)
+
+    monkeypatch.setattr(slow._objects, "write_text_if_version", pause_before_write)
+    with pytest.raises(AccountSubmissionError, match="conflict"):
+        slow.take_over(seen.version, seen.record["run_id"], "observe")
+    winner, = winners
+    assert winner.run_id != stale.run_id and winner.version != stale.version
+    assert json.loads(Path(old.uri).read_text())["purpose"] == "settle"
+    with pytest.raises(AccountSubmissionError, match="not held"):
+        old.release(stale)
+    fast.assert_held(winner)
+
+
+def test_takeover_requires_exact_held_run_and_version(tmp_path):
+    old, new = runner(tmp_path), runner(tmp_path, "second")
+    stale = old.acquire("submit")
+    with pytest.raises(AccountSubmissionError, match="changed"):
+        new.take_over("other", stale.run_id, "observe")
+    with pytest.raises(AccountSubmissionError, match="changed"):
+        new.take_over(stale.version, "other", "observe")
+    old.release(stale)
+    released = old._objects.read_text_versioned(old.uri)
+    with pytest.raises(AccountSubmissionError, match="changed"):
+        new.take_over(released[1], stale.run_id, "observe")
+    assert old._objects.read_text_versioned(old.uri) == released
+
+
+def test_takeover_reads_journal_only_after_replacing_holder(tmp_path, monkeypatch):
+    old, new = runner(tmp_path), runner(tmp_path, "second")
+    stale = old.acquire("submit")
+    head = new._journal_head
+
+    def read_after_takeover(self):
+        record = json.loads(Path(old.uri).read_text())
+        assert record["state"] == "held" and record["holder"] == asdict(new.holder)
+        return head()
+
+    monkeypatch.setattr(AccountRunLease, "_journal_head", read_after_takeover)
+    current = new.take_over(stale.version, stale.run_id, "observe")
+    assert current.reconciled_head_sha256 == head()
+    new.release(current)
+
+
+@pytest.mark.parametrize("recovery", ["release", "acquire", "take_over"])
 @pytest.mark.parametrize("stale_listing", [True, False])
-def test_late_prepared_after_stale_release_requires_owner_review(
-    tmp_path, monkeypatch, acquire_before_create, stale_listing,
+def test_late_prepared_after_recovery_blocks_successor(
+    tmp_path, monkeypatch, recovery, stale_listing,
 ):
     old, new = runner(tmp_path, cloud=True), runner(tmp_path, "second", cloud=True)
     initialize_writer_ownership(old.journal)
@@ -116,9 +174,12 @@ def test_late_prepared_after_stale_release_requires_owner_review(
     def pause_after_lease_check(objects, uri, text, content_type):
         assert uri == str(writer._location(1))
         assert json.loads(text)["kind"] == "PREPARED"
-        new.release_stale(*approval(stale))
-        if acquire_before_create:
-            acquired.append(new.acquire("settle"))
+        if recovery == "take_over":
+            acquired.append(new.take_over(stale.version, stale.run_id, "settle"))
+        else:
+            new.release_stale(*approval(stale))
+            if recovery == "acquire":
+                acquired.append(new.acquire("settle"))
         return create(objects, uri, text, content_type)
 
     with monkeypatch.context() as pause:
@@ -130,7 +191,7 @@ def test_late_prepared_after_stale_release_requires_owner_review(
     with monkeypatch.context() as listing:
         if stale_listing:
             listing.setattr(type(new._objects), "list", lambda self, prefix: [])
-        if acquire_before_create:
+        if recovery != "release":
             current, = acquired
             with pytest.raises(LeaseJournalAdvancedError):
                 session(tmp_path, current, cloud=True).reserve(ORDER)
