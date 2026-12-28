@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from quant_platform_kit.cloud.ports import ObjectStore
+from quant_platform_kit.risk.pilot_live_cap import _parse_state
 
 from .broker import Fill, Movement, Order, OrderRecord
 
@@ -19,6 +20,26 @@ class Attempt:
     broker_id: str | None = None
     matched: str | None = None
     absent: bool = False
+    answer: str = "unknown"
+    cancel: str | None = None
+    smoke: bool = False
+    bound: Decimal | None = None
+
+
+@dataclass
+class Risk:
+    trade_date: date
+    initial_nav_usd: Decimal
+    day_start_nav_usd: Decimal
+    max_daily_loss_usd: Decimal
+    guard: str
+    history: dict
+    daily_latched_at: datetime | None = None
+    daily_latched_on: date | None = None
+
+    @property
+    def max_loss_latched_at(self):
+        return _parse_state(self.guard).latched_at
 
 
 @dataclass
@@ -46,14 +67,15 @@ class State:
     credits: Amounts = field(default_factory=dict)
     losses: Amounts = field(default_factory=dict)
     adjusted: date | None = None
-    closes: Amounts = field(default_factory=dict)
-    high_water: Decimal | None = None
-    scaling: Amounts = field(default_factory=dict)
-    loss_locks: dict[str, bool] = field(default_factory=dict)
-    book: str | None = None
+    risk: Risk | None = None
+    signal: dict | None = None
+    tested: bool = False
+    intended: Order | None = None
+    conflicts: list[date] = field(default_factory=list)
+    reopened: datetime | None = None
 
 
-_TYPES = {cls.__name__: cls for cls in (State, Attempt, Gap, Order, OrderRecord, Fill, Movement)}
+_TYPES = {cls.__name__: cls for cls in (State, Risk, Attempt, Gap, Order, OrderRecord, Fill, Movement)}
 _SCALARS = {"Decimal": Decimal, "datetime": datetime.fromisoformat, "date": date.fromisoformat}
 
 

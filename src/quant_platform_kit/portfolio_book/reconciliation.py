@@ -39,8 +39,6 @@ def _add(values, key, amount):
 
 
 def _index(history, since, previous):
-    if history.complete is not True:
-        raise ValueError
     rows = {}
     for row in history.rows:
         if row.at < since or rows.setdefault(row.id, row) != row:
@@ -89,17 +87,23 @@ def _match(state, echoes, closed, zone):
                  row.order == attempt.order and row.at > attempt.at and row.at.astimezone(zone).date() == day)
         )
         match = attempt.broker_id
-        if not match and candidates and (len(candidates) == 1 or final_list):
+        if not match and attempt.answer != "rejected" and candidates and (len(candidates) == 1 or final_list):
             match = candidates[0]
+        if final_list and match not in state.orders:
+            match = None
         attempt.matched = match
-        attempt.absent = not match and final_list
+        attempt.absent = not match and (final_list or attempt.answer == "rejected")
         if match:
             claimed.add(match)
             row = state.orders.get(match)
             if row is None or row.status == "unknown":
+                if final_list:
+                    raise ValueError
                 pending = True
             elif (row.order.symbol, row.order.side) != (attempt.order.symbol, attempt.order.side):
                 raise ValueError
+            elif attempt.smoke and row.order == attempt.order and row.status == "filled" and row.filled == 1:
+                state.tested = True
         elif not attempt.absent:
             pending = True
     return pending
@@ -127,10 +131,10 @@ def _positions(state, expected, actual, marks):
         after = actual[symbol].quantity if symbol in actual else ZERO
         if before == after:
             continue
-        mark = marks[symbol]
+        mark = marks.get(symbol)
+        if not mark or mark.last_close <= 0 or mark.price <= 0:
+            raise LookupError
         prior = before * mark.last_close
-        if mark.last_close <= 0 or mark.price <= 0:
-            raise ValueError
         if abs(after * mark.price - prior) > prior * Decimal("0.02"):
             _add(state.flows, mark.currency, (after - before) * mark.last_close)
         _add(state.opening_positions, symbol, after - before)
@@ -248,16 +252,22 @@ def _status(state, fills, difference, allowance):
     return "unexplained", "cash_difference"
 
 
-def _book(state, broker, start, marks):
+def _read(state, broker):
     account = deepcopy(broker.account())
-    history = broker.orders(state.since)
-    orders = _index(history, state.since, state.orders)
-    fills = _index(broker.fills(state.since), state.since, state.fills)
-    since = state.movement_since or state.since
-    rows = _index(broker.movements(since), since, state.movements)
+    histories = (broker.orders(state.since), broker.fills(state.since),
+                 broker.movements(state.movement_since or state.since))
+    if any(h.complete is not True for h in histories):
+        raise ValueError
     if account != broker.account():
-        return Result("waiting_for_broker", "account_changed")
-    caps = broker.capabilities
+        return None
+    return account, *histories
+
+
+def _book(state, evidence, caps, start, marks):
+    account, history, executions, movements = evidence
+    orders = _index(history, state.since, state.orders)
+    fills = _index(executions, state.since, state.fills)
+    rows = _index(movements, state.movement_since or state.since, state.movements)
     _check_orders(state, orders, fills, caps)
     new = _movements(state, rows)
     for key, fill in fills.items():
@@ -274,12 +284,12 @@ def _book(state, broker, start, marks):
     held = {key: row.quantity for key, row in account.positions.items() if row.quantity}
     # Shares and cash that differ together are usually a fill that is not listed yet.
     difference = held != positions and bool(state.gaps)
+    prior = positions, state.flows.copy()
     if not difference:
         _positions(state, positions, account.positions, marks)
-    _fold(state, start, rows)
     if pending:
-        return Result("waiting_for_broker", "order_unknown", state, account)
-    return Result(*_status(state, fills, difference, caps.max_pending_fee), state, account)
+        return Result("waiting_for_broker", "order_unknown", state, account), prior
+    return Result(*_status(state, fills, difference, caps.max_pending_fee), state, account), prior
 
 
 def reconcile(journal: Journal, broker: Broker, session_start: datetime, marks: dict[str, Mark]) -> Result:
@@ -289,11 +299,13 @@ def reconcile(journal: Journal, broker: Broker, session_start: datetime, marks: 
     except Exception:
         return Result("waiting_for_broker", "journal_unavailable")
     try:
-        result = _book(state, broker, session_start, marks)
+        evidence = _read(state, broker)
+        if evidence is None:
+            return Result("waiting_for_broker", "account_changed")
+        result, _ = _book(state, evidence, broker.capabilities, session_start, marks)
+        _fold(state, session_start, {r.id: r for r in evidence[-1].rows})
     except Exception:
         return Result("waiting_for_broker", "incomplete_evidence")
-    if result.state is None:
-        return result
     try:
         step = journal.append(state)
     except Exception:

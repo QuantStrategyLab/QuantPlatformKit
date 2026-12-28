@@ -1,6 +1,29 @@
 # Portfolio book
 
-The `quant_platform_kit.portfolio_book` package reconciles a single account and computes target weights and order intents. The caller owns order submission and cancellation. Consumers opt in at a pinned revision after checking their adapter against the broker port.
+The `quant_platform_kit.portfolio_book` package reconciles a single account and computes target weights and order intents. A scheduled job can also use the one-order runner with a request/response broker. Consumers opt in at a pinned revision after checking their adapter against the broker port.
+
+## Scheduled runner
+
+Call `portfolio_book.runner.run` once per opportunity, normally every five minutes during the regular session. Use one private journal per account and lane. Seed step zero as described under [Evidence](#evidence). The job must verify the approval provenance and account binding and supply the result of `parse_pilot_execution_limits` for the signed two-step schedule. Keep the same journal through approval renewal.
+
+```python
+from quant_platform_kit.portfolio_book.runner import Settings, run
+
+status = run(
+    journal, broker, limits, Settings("shadow"),
+    now=clock, closes=closing_prices, history_key=history_key,
+    read_stop=load_stop, read_halt=load_halt_marker,
+)
+```
+
+- Supply an aware clock, a function returning Decimal closing prices by symbol for a completed market date, and the protected signal history key. Use unadjusted closes for the quantities held on that date. The signal reader separately consumes adjusted history. The runner needs closing prices for skipped sessions as well, for every symbol in the account. For a symbol without a trade that day return its latest earlier close.
+- Settings default to USD, NYSE and America/New_York. The shared approval and signal code requires USD products and NYSE signal dates. The adapter must normalize holdings, quotes and cash to that contract, provide whole-share DAY limits and report frozen cash separately from settled cash. The job uses bids for account value and buy limits for deployed capital.
+- Shadow journals the intent and makes no broker writes. Paper requires a simulated account. Live requires a real account and an enabled console decision from the runtime control client with the approved profile and risk tier. Both sending lanes require an enabled `Stop(enabled, stop_revision, generation)` read from a versioned object and a current central halt marker. A missing or changed permit blocks the write.
+- New orders stop 30 minutes before the market closes. The first buy tests one share. Only a proven fill unlocks ordinary buys. A working order can be cancelled after five minutes, or earlier at the cutoff or when a buy loses permission under the schedule. The defaults allow three replacement prices and twenty attempts per symbol per day. The next plan uses actual holdings.
+- A reservation belongs to the call that created it. A later journal step revokes it. After a timeout, read the order list on the next call. A crash before sending can cost the rest of the session. Never replay an old submission or cancellation request. The store must provide strongly consistent reads and atomic create-if-absent.
+- If complete histories contradict the journal in a session and both following sessions, the runner can reopen from a stable broker account with no working orders. The `opening_reset` notice identifies that call. Credits are excluded from profit, losses count, and the signal and loss history survive. An incomplete page, unstable account or broker outage interrupts the sequence.
+
+The result uses fixed state and reason codes with decimal amounts as strings. `broker_reconciliation` is `exact`, `mismatch` or `unknown`. A mismatch permits only verified reductions. Retry on the normal schedule after `waiting_for_broker`. The fixed states `manual_stop`, `approval_expired` and `maximum_loss` distinguish operator action from ordinary retries. Inspect the reason for sales after expiry or a loss lock. The holdings and cash describe the broker read preceding any write. Order identifiers and raw broker responses stay out of the result.
 
 ## Decisions
 

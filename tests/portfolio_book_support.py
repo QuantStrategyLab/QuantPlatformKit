@@ -174,7 +174,7 @@ def _book(held=0, price=20):
     return replace(snapshot, risk=replace(snapshot.risk, exposure=exposure))
 
 
-def _approval(start=NOW, replaces=None):
+def _approval(start=NOW, replaces=None, **terms):
     raw = json.loads(CAP)
     raw["steps"].append(dict(step=2, max_capital="1000", max_loss="40"))
     if replaces:
@@ -182,7 +182,7 @@ def _approval(start=NOW, replaces=None):
     window = dict(signed_at=start.isoformat(), valid_until=start.replace(year=start.year + 1).isoformat())
     cap = json.dumps(raw | window | dict(automatic="monthly-step-down-cash-reduce-after-expiry.v1",
                                          combined_max_loss="90"))
-    data = _document(LIMITS | window | dict(cap_record_digest=parse_pilot_cap_record(cap).digest,
+    data = _document(LIMITS | window | terms | dict(cap_record_digest=parse_pilot_cap_record(cap).digest,
                                            books=["full", "simplified"]))
     data["lower_limits"] = data | dict(current_step=2, risk_tier="CAPITAL_PRESERVATION", lambda_ref=.35)
     return cap, limits_for(cap=cap, data=data, now=start)

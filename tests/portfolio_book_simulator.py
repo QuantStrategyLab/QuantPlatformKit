@@ -7,7 +7,7 @@ from threading import Lock
 from zoneinfo import ZoneInfo
 
 from quant_platform_kit.portfolio_book.broker import (
-    Account, Capabilities, Cash, Fill, History, Movement, Order, OrderRecord, Position,
+    Account, Answer, Quote, Capabilities, Cash, Fill, History, Movement, Order, OrderRecord, Position,
 )
 
 DAY = datetime(2026, 2, 2, tzinfo=ZoneInfo("Europe/Paris"))
@@ -158,3 +158,82 @@ class Kitefin:
 
     def cancel(self, id):
         raise AssertionError("unexpected cancel")
+
+
+class Market(Kitefin):
+    def __init__(self, now, cash, prices, holdings=None):
+        super().__init__()
+        self.day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.instant = now
+        self.cash, self.prices = {"USD": D(cash)}, prices
+        self.positions = dict(holdings or {})
+        self.sent, self.cancelled = [], []
+        self.outcome = "filled"
+        self.unsettled = self.frozen = D(0)
+        self.slow = False
+
+    @property
+    def now(self):
+        return self.instant
+
+    def tick(self, day=None):
+        if day:
+            self.closed = self.day.date()
+            self.day = datetime.combine(day, self.day.timetz())
+            self.instant = self.day + timedelta(hours=10)
+        else:
+            self.instant += timedelta(minutes=5)
+
+    def account(self):
+        a = super().account()
+        if c := a.cash.get("USD"):
+            a.cash["USD"] = Cash(c.total, c.total - self.unsettled, self.frozen)
+        return a
+
+    def quotes(self, symbols):
+        if self.outage == "quotes":
+            raise TimeoutError("private detail")
+        return {s: Quote(self.prices[s], self.prices[s], D(100), D(100), self.now, "feed", False) for s in symbols}
+
+    def fills(self, since):
+        history = super().fills(since)
+        return replace(history, rows=history.rows[:-1]) if self.slow else history
+
+    def manual(self, order, tag=None):
+        key = f"market-{len(self.order_log)}"
+        self.order_log[key] = OrderRecord(key, self.now, order, "USD", "working", D(0),
+                                         tag if self.capabilities.echoes_tag else None)
+        return key
+
+    def fill(self, key, quantity=None):
+        row = self.order_log[key]
+        n = row.order.quantity - row.filled if quantity is None else D(quantity)
+        assert 0 < n <= row.order.quantity - row.filled
+        status = "filled" if row.filled + n == row.order.quantity else "working"
+        self.order_log[key] = replace(row, status=status, filled=row.filled + n)
+        identity = f"fill-{len(self.fill_log)}"
+        price = self.prices[row.order.symbol]
+        self.fill_log[identity] = Fill(identity, self.now, key, n, price, D(0))
+        shares = n if row.order.side == "buy" else -n
+        change(self.positions, row.order.symbol, shares)
+        self.cash["USD"] -= shares * price
+
+    def submit(self, order, tag):
+        self.sent.append((order, tag))
+        if self.outcome == "lost":
+            return Answer("unknown")
+        key = self.manual(order, tag)
+        if self.outcome == "rejected":
+            self.order_log[key] = replace(self.order_log[key], status="rejected")
+            return Answer("rejected", key)
+        if self.outcome == "error":
+            raise TimeoutError("private detail")
+        if self.outcome == "filled":
+            self.fill(key)
+        return Answer("accepted", key)
+
+    def cancel(self, id):
+        assert self.order_log[id].status == "working"
+        self.cancelled.append(id)
+        self.order_log[id] = replace(self.order_log[id], status="cancelled")
+        return Answer("accepted", id)
