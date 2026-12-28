@@ -32,6 +32,7 @@
 - [Broker evidence, baseline enrollment and recovery](broker-reconciliation-continuity.md)
 - [Read-only IBKR order and fill observations](ibkr-order-outcomes.md)
 - [Pending orders and journal watermarks](pending-order-evidence-v1.md)
+- [Portfolio book for API brokers: evidence, account journal and recovery](portfolio-book.md)
 
 ## Reporting and research
 
