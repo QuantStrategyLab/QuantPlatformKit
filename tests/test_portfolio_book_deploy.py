@@ -157,3 +157,32 @@ def test_bad_commit_or_mode(cloud):
     with pytest.raises(ValueError, match="input"):
         cloud.run()
     assert cloud.calls == ["pause", "pause"]
+
+
+def test_reports_run_once_and_then_follow_the_schedule(cloud, monkeypatch, capsys):
+    calls, failing = [], set()
+
+    def command(*args, data=None):
+        step = args[3] if args[1] in ("run", "scheduler") else args[1]
+        name = args[args.index("execute") + 1] if step == "execute" else args[4] if step == "deploy" else None
+        calls.append((step, name, args))
+        if name in failing and step == "execute":
+            raise RuntimeError("refused")
+        return cloud.command(*args, data=data) if step in ("cat-file", "artifacts", "list") else b""
+
+    items = [dict(cloud.item, job=name, scheduler=timer, cron="20 16 * * 1-5", settings={"account": name})
+             for name, timer in (("first", "timer"), ("second", "other"))]
+    cloud.env.update(MODE="report", PORTFOLIO_REPORTS=json.dumps(items))
+    monkeypatch.setattr(deploy, "command", command)
+    deploy.deploy_reports(cloud.env)
+    assert [c[0] for c in calls][-10:] == ["deploy", "add-iam-policy-binding", "execute", "list", "update",
+                                          "deploy", "add-iam-policy-binding", "execute", "list", "create"]
+    installed = next(c[2] for c in calls if c[:2] == ("deploy", "first"))
+    assert {"--args=-m,scripts.report_account", "--max-retries=2", "example-runtime"} <= set(installed)
+    assert installed[-1].endswith('PORTFOLIO_REPORT={"account": "first"}') and "PORTFOLIO_SETTINGS" not in installed[-1]
+    calls.clear()
+    failing.add("first")
+    with pytest.raises(ValueError, match="report"):
+        deploy.deploy_reports(cloud.env)
+    assert [c[0] for c in calls][-1] == "create" and "update" not in [c[0] for c in calls]
+    assert capsys.readouterr().out.splitlines() == ["2 of 2 accounts reported", "1 of 2 accounts reported"]

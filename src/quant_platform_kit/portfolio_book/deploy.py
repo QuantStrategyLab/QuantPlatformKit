@@ -1,4 +1,4 @@
-"""Deploy the SHADOW job of a platform. Run with python -m. Never echo cloud responses."""
+"""Deploy the SHADOW job or the account reports of a platform. Run with python -m. Never echo cloud responses."""
 
 import json
 import os
@@ -11,6 +11,7 @@ from quant_platform_kit.cloud.gcp_provider import GcpObjectStore
 from .job import Config, _require
 
 START = "--args=-m,scripts.start_portfolio,"
+REPORT = "--args=-m,scripts.report_account"
 
 
 def command(*args, data=None):
@@ -30,17 +31,21 @@ def _image(env, sha):
     return repo + "@" + digest
 
 
-def _install(env, item, digest):
+def _job(env, item, digest, start, values, *limits):
     job, region = item["job"], "--region=" + env["CLOUD_RUN_REGION"]
     # The project number matches the names of the secret versions.
-    values = dict(GCP_PROJECT_ID=env["GCP_PROJECT_NUMBER"],
-                  **{key: env[key] for key in ("PORTFOLIO_SETTINGS", "PORTFOLIO_LOGIN", "PORTFOLIO_ACCOUNT")})
+    values = dict(GCP_PROJECT_ID=env["GCP_PROJECT_NUMBER"], **values)
     command("gcloud", "run", "jobs", "deploy", job, region, "--quiet", "--image", digest,
-            "--service-account", item["runtime"], "--tasks=1", "--parallelism=1", "--max-retries=0",
-            "--task-timeout=4m", "--command=python", START + "run",
+            "--service-account", item["runtime"], "--tasks=1", "--parallelism=1", *limits, "--command=python", start,
             "--set-env-vars=^|^" + "|".join(f"{k}={v}" for k, v in values.items()))
     command("gcloud", "run", "jobs", "add-iam-policy-binding", job, region, "--quiet",
             "--member=serviceAccount:" + item["invoker"], "--role=roles/run.invoker")
+
+
+def _install(env, item, digest):
+    _job(env, item, digest, START + "run",
+         {key: env[key] for key in ("PORTFOLIO_SETTINGS", "PORTFOLIO_LOGIN", "PORTFOLIO_ACCOUNT")},
+         "--max-retries=0", "--task-timeout=4m")
 
 
 def _schedule(env, item, action):
@@ -56,11 +61,15 @@ def _schedule(env, item, action):
     command(*args, "--location", env["CLOUD_SCHEDULER_LOCATION"], "--quiet")
 
 
-def _stopped(env, item):
-    """Pause the schedule. Return whether it exists and whether it was active."""
+def _state(env, item):
     rows = json.loads(command("gcloud", "scheduler", "jobs", "list", "--format=json",
                               "--location", env["CLOUD_SCHEDULER_LOCATION"]))
-    state = {r["name"].split("/")[-1]: r["state"] for r in rows}.get(item["scheduler"])
+    return {r["name"].split("/")[-1]: r["state"] for r in rows}.get(item["scheduler"])
+
+
+def _stopped(env, item):
+    """Pause the schedule. Return whether it exists and whether it was active."""
+    state = _state(env, item)
     if state == "ENABLED":
         _schedule(env, item, "pause")
     else:
@@ -71,13 +80,36 @@ def _stopped(env, item):
     return state is not None, state == "ENABLED"
 
 
+def _source(env):
+    sha = env["SOURCE_COMMIT"]
+    _require(re.fullmatch("[0-9a-f]{40}", sha), "input")
+    _require(command("git", "cat-file", "-t", sha).strip() == b"commit", "commit")
+    command("git", "merge-base", "--is-ancestor", sha, "HEAD")
+    return sha
+
+
+def deploy_reports(env):
+    """Install, run once and schedule the report of each account. One account never stops the others."""
+    items = json.loads(env["PORTFOLIO_REPORTS"])
+    digest, failed = _image(env, _source(env)), 0
+    for item in items:
+        try:
+            _job(env, item, digest, REPORT, {"PORTFOLIO_REPORT": json.dumps(item["settings"])},
+                 "--max-retries=2", "--task-timeout=2m")
+            command("gcloud", "run", "jobs", "execute", item["job"], "--region", env["CLOUD_RUN_REGION"], "--wait")
+            _schedule(env, item, "update" if _state(env, item) else "create")
+        except Exception:
+            failed += 1
+    print(f"{len(items) - failed} of {len(items)} accounts reported")
+    _require(not failed, "report")
+
+
 def deploy(env):
     item = json.loads(env["PORTFOLIO_DEPLOY"])
     try:
-        sha, mode = env["SOURCE_COMMIT"], env["MODE"]
-        _require(mode in ("keep", "shadow", "probe") and re.fullmatch("[0-9a-f]{40}", sha), "input")
-        _require(command("git", "cat-file", "-t", sha).strip() == b"commit", "commit")
-        command("git", "merge-base", "--is-ancestor", sha, "HEAD")
+        mode = env["MODE"]
+        _require(mode in ("keep", "shadow", "probe"), "input")
+        sha = _source(env)
         cfg = Config(**json.loads(env["PORTFOLIO_SETTINGS"]))
         digest = _image(env, sha)
         exists, active = _stopped(env, item)
@@ -105,6 +137,6 @@ def deploy(env):
 
 if __name__ == "__main__":
     try:
-        deploy(os.environ)
+        (deploy_reports if os.environ["MODE"] == "report" else deploy)(os.environ)
     except Exception:
         sys.exit("Portfolio deployment failed")

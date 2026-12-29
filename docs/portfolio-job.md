@@ -45,3 +45,21 @@ A call may take up to four minutes. Keep two starts further apart than that.
 - Runtime identity: the login secrets and the price history key, the two approval objects, list, read and create below `<root>/shadow/<account_key>/journal/` without overwrite or delete, and replacement of the status object.
 - Deployer: push and describe images, manage the job, its invoker right and its executions, manage the schedule, act as both identities, read journal step zero.
 - Invoker: run this one job.
+
+## Account report
+
+`quant_platform_kit.portfolio_book.report` sends the balances, holdings, deposits and withdrawals of one account to the console once a day. It is a job of its own: it has no book, no approval and no journal, and its image can change while a portfolio job runs. The platform supplies `scripts/report_account.py`, which passes a function to `report.main` that returns a `Reading` in the console contract of that platform.
+
+`MODE=report` of the deployer installs one job per entry of `PORTFOLIO_REPORTS`, runs it and then creates or updates its schedule. An account that fails keeps its previous schedule and does not stop the others.
+
+```json
+[{"job": "example-report", "scheduler": "example-report", "cron": "20 16 * * 1-5", "zone": "America/New_York",
+  "runtime": "reader@example.invalid", "invoker": "timer@example.invalid",
+  "settings": {"login": "demo", "account": "example", "console": "https://console.example.com",
+               "token": "example-console-token", "target": "example-target",
+               "binding": {"kind": "deployment_runtime_account", "id": "<64 hex digits>"}, "scope": "live", "adapter": {}}}]
+```
+
+- `token` names the secret with the console token of the platform. `target`, `binding` and `scope` repeat the entry of the console for this account. The console refuses any other combination.
+- The job log has only `ok` or a reason code for `balances` and `movements`. If the movements are refused or cannot be read, the balances still go out and the job fails visibly. Cloud Run repeats a failed run twice.
+- The console marks balances older than 36 hours as stale.
