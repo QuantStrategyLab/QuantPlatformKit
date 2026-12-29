@@ -53,7 +53,7 @@ def _manifest(projection: bytes) -> bytes:
             "effective_at": "2026-08-28T20:00:00Z",
             "as_of": "2026-08-28T20:00:00Z",
             "producer": {
-                "repository": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                "repository": "QuantStrategyLab/QuantResearch",
                 "commit_sha": "a" * 40,
                 "tree_sha": "b" * 40,
                 "tool": "daily_decision_projection",

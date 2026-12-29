@@ -24,7 +24,7 @@ from quant_platform_kit.strategy_lifecycle.performance_store import PerformanceS
 
 # Per-market default artifact directories — override via env vars.
 _DEFAULT_ARTIFACT_ROOTS: Mapping[str, str] = {
-    "us_equity": "UsEquitySnapshotPipelines/data/output",
+    "us_equity": "QuantResearch/data/output",
     "cn_equity": "CnEquitySnapshotPipelines/data/output",
 }
 

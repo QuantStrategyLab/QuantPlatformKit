@@ -39,7 +39,7 @@ def _performance_payload(*, repo: str = "QuantStrategyLab/TestStrategies", profi
 
 def _verified_p3_payload(*, sharpe: float = 0.5) -> dict[str, object]:
     return {
-        **_performance_payload(repo="QuantStrategyLab/UsEquitySnapshotPipelines", profile="tqqq_core_only_p2_v5", sharpe=sharpe),
+        **_performance_payload(repo="QuantStrategyLab/QuantResearch", profile="tqqq_core_only_p2_v5", sharpe=sharpe),
         "candidate_kind": "individual",
         "domain": "us_equity",
         "generated_at": "2026-08-20T00:00:00Z",
@@ -78,7 +78,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
                         "STRATEGY_WATCH_SOURCE_ROOT": str(source_root),
                         "STRATEGY_WATCH_METRICS_PATH": absent_metrics_path,
                         "STRATEGY_WATCH_TERMINAL_STATUS_PATH": "data/output/p1-status.json",
-                        "STRATEGY_WATCH_SOURCE_REPO": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                        "STRATEGY_WATCH_SOURCE_REPO": "QuantStrategyLab/QuantResearch",
                         "STRATEGY_WATCH_TERMINAL_PROFILE": "soxl_soxx_trend_income",
                         "STRATEGY_WATCH_DRY_RUN": "true",
                     }
@@ -98,7 +98,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
                 "date_cutoff": "2026-08-21",
                 "candidate": {"candidate_id": "soxl_soxx_core_only_p2_v3"},
             },
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             profile="soxl_soxx_trend_income",
             dry_run=False,
             create_issue=lambda repo, title, body: created.append((repo, title, body)) or "https://example.test/issues/1",
@@ -117,7 +117,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
                 "reason_code": "",
                 "candidate": {"candidate_id": "soxl_soxx_core_only_p2_v3"},
             },
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             profile="soxl_soxx_trend_income",
             dry_run=False,
         )
@@ -141,7 +141,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
                     {
                         "STRATEGY_WATCH_SOURCE_ROOT": directory,
                         "STRATEGY_WATCH_METRICS_PATH": "data/output/not-yet-published.json",
-                        "STRATEGY_WATCH_SOURCE_REPO": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                        "STRATEGY_WATCH_SOURCE_REPO": "QuantStrategyLab/QuantResearch",
                         "STRATEGY_WATCH_DRY_RUN": "true",
                     }
                 )
@@ -206,7 +206,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
     def test_verified_p3_degradation_creates_one_bounded_research_task(self) -> None:
         result = run_watcher(
             _verified_p3_payload(),
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             dry_run=True,
         )
 
@@ -216,7 +216,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
         self.assertEqual(snapshot["errors"], [])
         self.assertEqual(len(snapshot["tasks"]), 1)
         task = snapshot["tasks"][0]
-        self.assertEqual(task["target"]["repository"], "QuantStrategyLab/UsEquityStrategies")
+        self.assertEqual(task["target"]["repository"], "QuantStrategyLab/QuantStrategies")
         self.assertEqual(task["authority"], {"research_only": True, "no_order": True, "size_zero_required": True, "p4_p5_p6_authorized": False})
         self.assertEqual(task["experiment"]["max_runs"], 1)
         self.assertEqual(task["task_sha256"], calculate_task_sha256(task))
@@ -227,7 +227,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
                 "current_metrics": {"sharpe": 1.0, "cagr": 0.2, "calmar": 1.0, "win_rate": 0.58, "max_dd": 0.08},
                 "baseline_metrics": {"sharpe": 1.0, "cagr": 0.2, "calmar": 1.0, "win_rate": 0.58, "max_dd": 0.08},
             },
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             dry_run=True,
         )
 
@@ -493,7 +493,7 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
         created: list[tuple[str, str, str]] = []
         result = run_watcher(
             _verified_p3_payload(),
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             dry_run=False,
             list_issues=lambda _repo: {},
             list_archived_issues=lambda _repo: (_ for _ in ()).throw(RuntimeError("closed state unavailable")),
@@ -508,15 +508,15 @@ class RunStrategyOptimizationWatcherTest(unittest.TestCase):
 
     def test_trusted_archived_issue_is_reused_without_recreating_task(self) -> None:
         payload = _verified_p3_payload()
-        dry = run_watcher(payload, source_repo="QuantStrategyLab/UsEquitySnapshotPipelines", dry_run=True)
+        dry = run_watcher(payload, source_repo="QuantStrategyLab/QuantResearch", dry_run=True)
         issue = dry["issues"][0]
         key = issue["watcher_issue_key"]
         result = run_watcher(
             payload,
-            source_repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            source_repo="QuantStrategyLab/QuantResearch",
             dry_run=False,
             list_issues=lambda _repo: {},
-            list_archived_issues=lambda _repo: {key: "https://github.com/QuantStrategyLab/UsEquitySnapshotPipelines/issues/123"},
+            list_archived_issues=lambda _repo: {key: "https://github.com/QuantStrategyLab/QuantResearch/issues/123"},
             create_issue=lambda *_: (_ for _ in ()).throw(AssertionError("archived issue must not be recreated")),
         )
         self.assertTrue(result["issues"][0]["archived"])
@@ -618,7 +618,7 @@ class RunCoverageReaderTest(unittest.TestCase):
 
     def test_trusted_repository_domain_cannot_be_redeclared_through_wrapper(self):
         payload=coverage_export_fixture()
-        payload["repo"]="QuantStrategyLab/UsEquityStrategies"
+        payload["repo"]="QuantStrategyLab/QuantStrategies"
         payload["snapshots"][0]["payload"]["repo"]=payload["repo"]
         with self.assertRaisesRegex(ValueError,"domain"):
             run_watcher(payload,source_repo=payload["repo"],dry_run=False)
@@ -635,7 +635,7 @@ class RunCoverageReaderTest(unittest.TestCase):
 
     def test_mixed_runner_preserves_legacy_p3_issue_and_task_exactly(self):
         legacy=_verified_p3_payload()
-        legacy.update(repo="QuantStrategyLab/UsEquityStrategies",profile="legacy_p3_case")
+        legacy.update(repo="QuantStrategyLab/QuantStrategies",profile="legacy_p3_case")
         callbacks={"source_repo":legacy["repo"],"dry_run":False,
                    "create_issue":Mock(return_value="https://example.test/issues/1"),
                    "list_issues":Mock(side_effect=lambda _repo:{}),"list_archived_issues":Mock(side_effect=lambda _repo:{}),

@@ -1,7 +1,7 @@
 """Shared snapshot and pipeline contracts used across QuantStrategyLab pipelines.
 
 This module consolidates common data types that were previously duplicated
-across UsEquitySnapshotPipelines and
+across QuantResearch and
 CnEquitySnapshotPipelines.  New pipeline implementations should import
 from here rather than redefining these types.
 """

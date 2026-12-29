@@ -66,7 +66,7 @@ class BacktestResult:
 class BacktestRunner(Protocol):
     """Protocol that every strategy domain must implement.
 
-    Pipeline repos (such as UsEquitySnapshotPipelines)
+    Pipeline repos (such as QuantResearch)
     implement this protocol via their ``strategy_lifecycle/backtest_wrapper.py``
     modules.
     """
@@ -93,6 +93,6 @@ def build_backtest_runner(
     if runner_class is None:
         raise ValueError(
             "No runner_class provided; use a domain-specific factory like "
-            "UsEquityBacktestRunner from UsEquitySnapshotPipelines"
+            "UsEquityBacktestRunner from QuantResearch"
         )
     return runner_class()

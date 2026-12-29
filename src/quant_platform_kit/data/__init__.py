@@ -1,6 +1,6 @@
 """Data version management — artifact versioning, manifest building, and release tracking.
 
-Consolidates logic previously duplicated across UsEquitySnapshotPipelines
+Consolidates logic previously duplicated across QuantResearch
 and CnEquitySnapshotPipelines.
 """
 

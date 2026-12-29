@@ -482,7 +482,7 @@ class ParamOptimizerRunnerRegistrationTests(unittest.TestCase):
         fake_module = SimpleNamespace(build_backtest_runner=lambda: RealRunner())
 
         def _import(name: str) -> SimpleNamespace:
-            if name == "us_equity_snapshot_pipelines.strategy_lifecycle.backtest_wrapper":
+            if name == "quant_research.strategy_lifecycle.backtest_wrapper":
                 return fake_module
             raise ImportError(f"missing {name}")
 

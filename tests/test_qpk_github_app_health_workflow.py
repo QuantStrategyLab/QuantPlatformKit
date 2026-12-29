@@ -11,12 +11,12 @@ AUTH_DOC_PATH = ROOT / "docs" / "qpk-repo-sync-auth.md"
 
 EXPECTED_REPOS = (
     "QuantPlatformKit",
-    "UsEquityStrategies",
+    "QuantStrategies",
     "InteractiveBrokersPlatform",
     "LongBridgePlatform",
     "CharlesSchwabPlatform",
     "FirstradePlatform",
-    "UsEquitySnapshotPipelines",
+    "QuantResearch",
 )
 
 ARCHIVED_REPOS = (

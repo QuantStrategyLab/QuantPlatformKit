@@ -26,7 +26,7 @@ change the lane. A local dry run does not establish broker paper execution.
 
 ## Ownership
 
-- UsEquityStrategies supplies strategy code. UsEquitySnapshotPipelines
+- QuantStrategies supplies strategy code. QuantResearch
   produces research inputs and shadow records. QuantAdvisorResearch supplies
   research ideas without trading authority.
 - QuantRuntimeSettings owns settings and the web console. The private

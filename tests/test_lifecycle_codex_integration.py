@@ -64,7 +64,7 @@ def test_create_github_issue_reuses_matching_open_issue() -> None:
     existing_issue = {
         "number": 42,
         "title": title,
-        "url": "https://github.com/QuantStrategyLab/UsEquityStrategies/issues/42",
+        "url": "https://github.com/QuantStrategyLab/QuantStrategies/issues/42",
     }
     with patch(
         "quant_platform_kit.strategy_lifecycle.codex_integration.subprocess.run",
@@ -72,7 +72,7 @@ def test_create_github_issue_reuses_matching_open_issue() -> None:
     ) as run:
         result = create_github_issue(
             drift,
-            config=AutoIssueConfig(owner="QuantStrategyLab", repo="UsEquityStrategies"),
+            config=AutoIssueConfig(owner="QuantStrategyLab", repo="QuantStrategies"),
         )
 
     assert result["issue_url"] == existing_issue["url"]

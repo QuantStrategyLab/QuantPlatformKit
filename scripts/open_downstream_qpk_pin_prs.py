@@ -69,7 +69,7 @@ class RepoSpec:
 
 
 STRATEGY_REPOS = (
-    RepoSpec("UsEquityStrategies"),
+    RepoSpec("QuantStrategies"),
 )
 
 # These repositories receive generated dependency PRs only.  The workflow never
@@ -83,14 +83,14 @@ EXECUTION_CONSUMER_REPOS = (
 )
 
 PIPELINE_CONSUMER_REPOS = (
-    RepoSpec("UsEquitySnapshotPipelines"),
+    RepoSpec("QuantResearch"),
 )
 
 CONSUMER_REPOS = (*EXECUTION_CONSUMER_REPOS, *PIPELINE_CONSUMER_REPOS)
 
 STRATEGY_QSL_KEYS = {
     "CnEquityStrategies": "cn_equity_strategies",
-    "UsEquityStrategies": "us_equity_strategies",
+    "QuantStrategies": "quant_strategies",
 }
 
 def run(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:

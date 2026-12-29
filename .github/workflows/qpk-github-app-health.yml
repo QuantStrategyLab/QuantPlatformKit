@@ -50,12 +50,12 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            UsEquityStrategies
+            QuantStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            UsEquitySnapshotPipelines
+            QuantResearch
 
       - name: Mint App token (secondary)
         id: app_token_secondary
@@ -70,12 +70,12 @@ jobs:
           permission-metadata: read
           repositories: |
             QuantPlatformKit
-            UsEquityStrategies
+            QuantStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            UsEquitySnapshotPipelines
+            QuantResearch
 
       - name: Select App token source
         id: select_token
@@ -99,12 +99,12 @@ jobs:
           set -euo pipefail
           repos=(
             QuantPlatformKit
-            UsEquityStrategies
+            QuantStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            UsEquitySnapshotPipelines
+            QuantResearch
           )
           failed=0
           for repo in "${repos[@]}"; do

@@ -47,7 +47,7 @@ class QpkPinConsistencyTests(unittest.TestCase):
     def test_rollout_tiers_cover_every_direct_execution_and_p1_consumer(self) -> None:
         self.assertEqual(
             {
-                "UsEquityStrategies",
+                "QuantStrategies",
             },
             {repo.name for repo in STRATEGY_REPOS},
         )
@@ -62,7 +62,7 @@ class QpkPinConsistencyTests(unittest.TestCase):
         )
         self.assertEqual(
             {
-                "UsEquitySnapshotPipelines",
+                "QuantResearch",
             },
             {repo.name for repo in PIPELINE_CONSUMER_REPOS},
         )
@@ -138,7 +138,7 @@ class QpkPinConsistencyTests(unittest.TestCase):
                 "[project]\n"
                 "dependencies = [\n"
                 f'  "quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@{TARGET}",\n'
-                f'  "us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{TARGET}",\n'
+                f'  "quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{TARGET}",\n'
                 "]\n",
                 encoding="utf-8",
             )
@@ -146,7 +146,7 @@ class QpkPinConsistencyTests(unittest.TestCase):
                 "jobs:\n"
                 "  replay:\n"
                 "    steps:\n"
-                f"      - run: pip install 'us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{STALE}'\n",
+                f"      - run: pip install 'quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}'\n",
                 encoding="utf-8",
             )
 
@@ -233,7 +233,7 @@ override-dependencies = [
                 "requires = [\n"
                 f'  "pandas>=2.0",\n'
                 f'  "quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@{STALE}",\n'
-                f'  "us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{STALE}",\n'
+                f'  "quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}",\n'
                 "]\n",
                 encoding="utf-8",
             )
@@ -242,7 +242,7 @@ override-dependencies = [
             updated = qsl_path.read_text(encoding="utf-8")
 
         self.assertIn(f"QuantPlatformKit.git@{TARGET}", updated)
-        self.assertIn(f"UsEquityStrategies.git@{STALE}", updated)
+        self.assertIn(f"QuantStrategies.git@{STALE}", updated)
 
     def test_update_qsl_compat_qpk_pin_rewrites_qsl_requires_map(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,7 +251,7 @@ override-dependencies = [
                 "[qsl.requires]\n"
                 f'quant_platform_kit = "{STALE}"\n'
                 f'quant-platform-kit = "{STALE}"\n'
-                f'us_equity_strategies = "{STALE}"\n'
+                f'quant_strategies = "{STALE}"\n'
                 "\n[runtime]\n"
                 f'quant_platform_kit = "{STALE}"\n',
                 encoding="utf-8",
@@ -262,7 +262,7 @@ override-dependencies = [
 
         self.assertIn(f'quant_platform_kit = "{TARGET}"', updated)
         self.assertIn(f'quant-platform-kit = "{TARGET}"', updated)
-        self.assertIn(f'us_equity_strategies = "{STALE}"', updated)
+        self.assertIn(f'quant_strategies = "{STALE}"', updated)
         self.assertIn(f'[runtime]\nquant_platform_kit = "{STALE}"', updated)
 
     def test_update_qsl_compat_qpk_pin_rewrites_single_quoted_qsl_requires_map(self) -> None:
@@ -357,7 +357,7 @@ override-dependencies = [
             root.joinpath("pyproject.toml").write_text(
                 "[project]\n"
                 "dependencies = [\n"
-                f'  "us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{STALE}",\n'
+                f'  "quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}",\n'
                 f'  "cn-equity-strategies @ git+https://github.com/QuantStrategyLab/CnEquityStrategies.git@{STALE}",\n'
                 "]\n",
                 encoding="utf-8",
@@ -367,7 +367,7 @@ override-dependencies = [
                 update_strategy_dependency_pins(
                     root,
                     {
-                        "UsEquityStrategies": TARGET,
+                        "QuantStrategies": TARGET,
                         "CnEquityStrategies": TARGET,
                     },
                 )
@@ -380,7 +380,7 @@ override-dependencies = [
     def test_qsl_strategy_map_and_test_contract_update_together(self) -> None:
         heads = {
             "CnEquityStrategies": "1" * 40,
-            "UsEquityStrategies": "3" * 40,
+            "QuantStrategies": "3" * 40,
         }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -416,14 +416,14 @@ override-dependencies = [
     def test_aggregate_bundle_updates_qpk_and_all_strategy_heads(self) -> None:
         strategy_heads = {
             "CnEquityStrategies": "1" * 40,
-            "UsEquityStrategies": "3" * 40,
+            "QuantStrategies": "3" * 40,
         }
         manifest = "\n".join(
             [
                 "# source of truth",
                 f"quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@{STALE}",
                 f"cn-equity-strategies @ git+https://github.com/QuantStrategyLab/CnEquityStrategies.git@{STALE}",
-                f"us-equity-strategies @ git+https://github.com/QuantStrategyLab/UsEquityStrategies.git@{STALE}",
+                f"quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}",
                 "",
             ]
         )
