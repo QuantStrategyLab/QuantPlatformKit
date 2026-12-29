@@ -468,7 +468,8 @@ def test_answer_append_race_omits_stale_picture(monkeypatch):
 
     def send(order, tag):
         answer = submit(order, tag)
-        assert j.j.append(j.j.head())
+        stored = j.j.append(j.j.head())
+        assert stored
         return answer
 
     monkeypatch.setattr(j.b, "submit", send)

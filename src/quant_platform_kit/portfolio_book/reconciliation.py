@@ -373,7 +373,8 @@ def _read(state, broker):
         raise ValueError
     if account != broker.account():
         return None
-    return account, *(replace(h, rows=tuple(sorted(h.rows, key=lambda r: r.id))) for h in histories)
+    orders, fills, movements = (replace(h, rows=tuple(sorted(h.rows, key=lambda r: r.id))) for h in histories)
+    return account, orders, fills, movements
 
 
 def _charges(state, orders, fills, zone):

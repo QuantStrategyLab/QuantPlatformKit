@@ -182,7 +182,8 @@ def test_last_check_after_reserving(fault, monkeypatch):
         attempt, = j.j.head().attempts.values()
         s = attempt.order.symbol
         if fault == "head":
-            assert j.j.append(j.j.head())
+            stored = j.j.append(j.j.head())
+            assert stored
         if fault == "quote_error":
             raise TimeoutError("private detail")
         changes = {"stale": dict(at=b.now - timedelta(seconds=11)), "bad_spread": dict(bid=D(3)),

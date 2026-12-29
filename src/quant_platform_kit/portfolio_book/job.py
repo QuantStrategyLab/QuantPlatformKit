@@ -166,9 +166,11 @@ def main(platform: Platform):
         cfg, adapter = settings(platform, os.environ)
         store = GcpObjectStore(os.environ["GCP_PROJECT_ID"])
         if role == "probe":
-            return _probe(platform, cfg, adapter, store)
+            _probe(platform, cfg, adapter, store)
+            return
         if role == "provision":
-            return provision(cfg.journal(store), platform.connect(cfg, adapter, None))
+            provision(cfg.journal(store), platform.connect(cfg, adapter, None))
+            return
         _require(role == "run", "role")
         at = now()
         try:

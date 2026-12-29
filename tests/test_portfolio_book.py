@@ -16,7 +16,8 @@ from quant_platform_kit.portfolio_book.reconciliation import Mark, balances, rec
 def seed(broker, store=None):
     journal = Journal(store or MemoryStore(), "example")
     state = State(broker.day, broker.cash.copy(), broker.positions.copy())
-    assert journal.append(state).sequence == 0
+    first = journal.append(state)
+    assert first.sequence == 0
     return journal
 
 
@@ -24,7 +25,8 @@ def reserve(journal, broker, quantity=3, side="buy", tag="own"):
     state = journal.head()
     terms = Order(STOCK, side, D(quantity), broker.price, "limit")
     state.attempts[tag] = Attempt(broker.now - timedelta(seconds=1), terms)
-    assert journal.append(state)
+    stored = journal.append(state)
+    assert stored
 
 
 def read(journal, broker, status="exact"):
@@ -261,7 +263,8 @@ def test_crash_at_each_creation(point):
         if step:
             read(j, b, status)
         else:
-            assert (j.append(initial) is None) == (point == "after")
+            stored = j.append(initial)
+            assert (stored is None) == (point == "after")
     check_truth(j.head(), b)
     assert not j.head().losses
 
@@ -289,7 +292,8 @@ def test_two_simultaneous_writers_and_stale_copy():
         reads = [pool.submit(reconcile, Journal(j.store, j.root), b, b.day, {}) for _ in range(2)]
         assert sorted(task.result().reason for task in reads) == ["balanced", "head_changed"]
     j.store.barrier = None
-    assert j.append(before) is None
+    stored = j.append(before)
+    assert stored is None
     assert j.head().sequence == 1
     check_truth(j.head(), b)
 
@@ -502,7 +506,8 @@ def test_reservation_crash_does_not_overwrite_winner():
     with pytest.raises(Crash):
         reserve(j, b)
     j.store.crash = None
-    assert j.append(original) is None
+    stored = j.append(original)
+    assert stored is None
     assert read(j, b, "waiting_for_broker").state.attempts["own"].matched is None
     key = b.place("buy", 3, "own")
     assert read(j, b).state.attempts["own"].matched == key

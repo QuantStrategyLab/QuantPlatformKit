@@ -1,7 +1,6 @@
 """What the read-only broker probes conclude from three histories."""
 
 from dataclasses import replace
-from decimal import Decimal as D
 
 import pytest
 

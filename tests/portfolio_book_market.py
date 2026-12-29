@@ -55,7 +55,8 @@ class Job:
         self.cfg = runner.Settings("paper")
         self.b = Market(at, cash, prices or dict.fromkeys(self.limits.allowed_symbols, D(4)), holdings)
         self.j = Journal(MemoryStore(), "example")
-        assert self.j.append(State(self.b.day, self.b.cash.copy(), self.b.positions.copy(), tested=tested))
+        stored = self.j.append(State(self.b.day, self.b.cash.copy(), self.b.positions.copy(), tested=tested))
+        assert stored
         self.stop = runner.Stop(True, 1, 1)
         self.halted = False
         self.read_stop = lambda: self.stop
