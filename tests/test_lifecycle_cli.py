@@ -279,7 +279,7 @@ class LifecycleCliTests(unittest.TestCase):
             result = cli.main([
                 "lifecycle",
                 "--domain",
-                "cn_equity",
+                "other_equity",
                 "--skip-optimization",
                 "--baseline-local-root",
                 "accepted-baselines",

@@ -97,52 +97,6 @@ SOXL_SOXX_TREND_SPACE = ParamSearchSpace(
 )
 
 
-# ── CN Equity strategies ─────────────────────────────────────────────
-
-
-CN_INDUSTRY_ETF_ROTATION_SPACE = ParamSearchSpace(
-    strategy_profile="cn_industry_etf_rotation",
-    domain="cn_equity",
-    dimensions={
-        "rotation_top_n": ParamDimension(
-            name="rotation_top_n",
-            param_type="int",
-            bounds=(2, 8),
-            step=1,
-            current_value=5,
-        ),
-        "momentum_window": ParamDimension(
-            name="momentum_window",
-            param_type="int",
-            bounds=(10, 60),
-            step=5,
-            current_value=20,
-        ),
-    },
-)
-
-CN_STOCK_MOMENTUM_ROTATION_SPACE = ParamSearchSpace(
-    strategy_profile="cn_stock_momentum_rotation",
-    domain="cn_equity",
-    dimensions={
-        "selection_count": ParamDimension(
-            name="selection_count",
-            param_type="int",
-            bounds=(5, 20),
-            step=1,
-            current_value=10,
-        ),
-        "momentum_window": ParamDimension(
-            name="momentum_window",
-            param_type="int",
-            bounds=(10, 60),
-            step=5,
-            current_value=20,
-        ),
-    },
-)
-
-
 # ── Registry ─────────────────────────────────────────────────────────
 
 
@@ -150,8 +104,6 @@ _BUILTIN_SPACES: Mapping[str, ParamSearchSpace] = {
     "global_etf_rotation": GLOBAL_ETF_ROTATION_SPACE,
     "tqqq_growth_income": TQQQ_GROWTH_INCOME_SPACE,
     "soxl_soxx_trend_income": SOXL_SOXX_TREND_SPACE,
-    "cn_industry_etf_rotation": CN_INDUSTRY_ETF_ROTATION_SPACE,
-    "cn_stock_momentum_rotation": CN_STOCK_MOMENTUM_ROTATION_SPACE,
 }
 
 

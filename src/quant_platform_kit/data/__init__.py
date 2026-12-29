@@ -1,7 +1,6 @@
 """Data version management — artifact versioning, manifest building, and release tracking.
 
-Consolidates logic previously duplicated across QuantResearch
-and CnEquitySnapshotPipelines.
+Shared by the research pipelines.
 """
 
 from quant_platform_kit.data.manifest import (

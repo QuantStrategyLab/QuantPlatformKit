@@ -112,16 +112,6 @@ def exchange_holiday_calendar_readiness(
     calendar_id = contract.calendar_id
     if calendar_id == "CRYPTO_NATURAL_DAY":
         return True, "natural_day"
-    if calendar_id == "XSHG":
-        coverage = (date(2023, 1, 1), date(2026, 12, 31))
-        if span_start < coverage[0] or span_end > coverage[1]:
-            return False, "cn_equity_holiday_coverage_exceeded"
-        source = str(contract.holiday_source or "").strip()
-        if is_synthetic_holiday_source(source) and source:
-            return False, "synthetic_holiday_source_not_accepted"
-        if source and source != "quant_platform_kit.common.cn_equity_calendar":
-            return False, "unsupported_cn_holiday_source"
-        return True, "cn_equity_calendar"
     if calendar_id == "XNYS":
         if is_synthetic_holiday_source(contract.holiday_source):
             return False, "exchange_holiday_source_missing_or_synthetic"
@@ -312,14 +302,6 @@ _DOMAIN_RETURN_OBSERVATION_CONTRACTS: Mapping[str, ReturnObservationContract] = 
         holiday_source=XNYS_HOLIDAY_SOURCE_2027,
         holiday_coverage_start=XNYS_HOLIDAY_COVERAGE[0],
         holiday_coverage_end=XNYS_HOLIDAY_COVERAGE[1],
-    ),
-    "cn_equity": ReturnObservationContract(
-        calendar_id="XSHG",
-        periods_per_year=_EQUITY_PERIODS_PER_YEAR,
-        domain="cn_equity",
-        holiday_source="quant_platform_kit.common.cn_equity_calendar",
-        holiday_coverage_start=date(2023, 1, 1),
-        holiday_coverage_end=date(2026, 12, 31),
     ),
 }
 

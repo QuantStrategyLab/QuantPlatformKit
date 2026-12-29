@@ -25,7 +25,6 @@ from quant_platform_kit.strategy_lifecycle.performance_store import PerformanceS
 # Per-market default artifact directories — override via env vars.
 _DEFAULT_ARTIFACT_ROOTS: Mapping[str, str] = {
     "us_equity": "QuantResearch/data/output",
-    "cn_equity": "CnEquitySnapshotPipelines/data/output",
 }
 
 _RETURN_MATRIX_FILENAME = "portfolio_and_tracker_returns.csv"
@@ -471,6 +470,5 @@ def resolve_strategy_benchmark(
     # Domain defaults
     defaults = {
         "us_equity": "buy_hold_SPY",
-        "cn_equity": "buy_hold_510300",
     }
     return defaults.get(domain, "buy_hold_SPY")

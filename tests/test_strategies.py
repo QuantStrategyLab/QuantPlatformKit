@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 
 from quant_platform_kit.common.strategies import (
-    CN_EQUITY_DOMAIN,
     PlatformCapabilityMatrix,
     PlatformStrategyPolicy,
     US_EQUITY_DOMAIN,
@@ -30,6 +29,8 @@ from quant_platform_kit.common.strategies import (
 )
 from quant_platform_kit.common.strategy_contracts import StrategyRuntimeAdapter
 
+OTHER_DOMAIN = "other_equity"
+
 
 class StrategyContractsTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -46,10 +47,10 @@ class StrategyContractsTests(unittest.TestCase):
                     ),
                 ),
             ),
-            "cn_industry_etf_rotation": StrategyDefinition(
-                profile="cn_industry_etf_rotation",
-                domain=CN_EQUITY_DOMAIN,
-                supported_platforms=frozenset({"qmt"}),
+            "other_market_rotation": StrategyDefinition(
+                profile="other_market_rotation",
+                domain=OTHER_DOMAIN,
+                supported_platforms=frozenset({"other_broker"}),
                 target_mode="weight",
                 components=(
                     StrategyComponentDefinition(
@@ -61,7 +62,7 @@ class StrategyContractsTests(unittest.TestCase):
         }
         self.platform_supported_domains = {
             "ibkr": frozenset({US_EQUITY_DOMAIN}),
-            "qmt": frozenset({CN_EQUITY_DOMAIN}),
+            "other_broker": frozenset({OTHER_DOMAIN}),
         }
         self.strategy_catalog = build_strategy_catalog(
             strategy_definitions=self.strategy_definitions,
@@ -74,12 +75,12 @@ class StrategyContractsTests(unittest.TestCase):
             rollback_profile="global_etf_rotation",
             require_explicit_profile=True,
         )
-        self.qmt_policy = PlatformStrategyPolicy(
-            platform_id="qmt",
-            supported_domains=self.platform_supported_domains["qmt"],
-            enabled_profiles=frozenset({"cn_industry_etf_rotation"}),
-            default_profile="cn_industry_etf_rotation",
-            rollback_profile="cn_industry_etf_rotation",
+        self.other_policy = PlatformStrategyPolicy(
+            platform_id="other_broker",
+            supported_domains=self.platform_supported_domains["other_broker"],
+            enabled_profiles=frozenset({"other_market_rotation"}),
+            default_profile="other_market_rotation",
+            rollback_profile="other_market_rotation",
         )
 
     def test_get_enabled_profiles_for_platform_reads_platform_policy(self) -> None:
@@ -93,13 +94,13 @@ class StrategyContractsTests(unittest.TestCase):
     def test_resolve_platform_strategy_definition_uses_default_profile_when_allowed(self) -> None:
         definition = resolve_platform_strategy_definition(
             None,
-            platform_id="qmt",
+            platform_id="other_broker",
             strategy_catalog=self.strategy_catalog,
-            policy=self.qmt_policy,
+            policy=self.other_policy,
         )
 
-        self.assertEqual(definition.profile, "cn_industry_etf_rotation")
-        self.assertEqual(definition.domain, CN_EQUITY_DOMAIN)
+        self.assertEqual(definition.profile, "other_market_rotation")
+        self.assertEqual(definition.domain, OTHER_DOMAIN)
 
     def test_resolve_platform_strategy_definition_requires_explicit_when_requested(self) -> None:
         with self.assertRaisesRegex(EnvironmentError, "STRATEGY_PROFILE is required"):
@@ -113,7 +114,7 @@ class StrategyContractsTests(unittest.TestCase):
     def test_resolve_platform_strategy_definition_rejects_profile_outside_platform_domain(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unsupported STRATEGY_PROFILE"):
             resolve_platform_strategy_definition(
-                "cn_industry_etf_rotation",
+                "other_market_rotation",
                 platform_id="ibkr",
                 strategy_catalog=self.strategy_catalog,
                 policy=self.ibkr_policy,

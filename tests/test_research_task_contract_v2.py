@@ -10,7 +10,7 @@ from quant_platform_kit.strategy_lifecycle.research_task import (
 def task(**kwargs):
     return build_strategy_diagnosis_task(
         event_key="a" * 12, created_at="2026-10-08T00:00:00Z", candidate_id="generic_candidate",
-        candidate_kind="individual", domain="cn_equity", strategy_repository="Example/Strategy",
+        candidate_kind="individual", domain="us_equity", strategy_repository="Example/Strategy",
         evidence={"p1_input_digest": "1" * 64, "p2_config_digest": "2" * 64,
                   "p3_evidence_id": "3" * 64, "producer_revision": "a" * 40,
                   "strategy_revision": "b" * 40}, **kwargs,

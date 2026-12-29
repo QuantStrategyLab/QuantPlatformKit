@@ -41,7 +41,6 @@ class StrategyWatchRegistration:
 
 
 STRATEGY_WATCH_REGISTRY: Final[tuple[StrategyWatchRegistration, ...]] = (
-    StrategyWatchRegistration("cn_equity", "QuantStrategyLab/CnEquityStrategies"),
     StrategyWatchRegistration("us_equity", "QuantStrategyLab/QuantStrategies"),
 )
 # Compatibility view for callers that used the old mapping.  The tuple above

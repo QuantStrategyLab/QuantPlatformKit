@@ -18,15 +18,15 @@ from quant_platform_kit.strategy_lifecycle.evidence_gate import (
 def test_research_package_valid() -> None:
     result = validate_evidence_package(
         {
-            "profile": "cn_equity_combo",
-            "market": "cn_equity",
+            "profile": "us_equity_combo",
+            "market": "us_equity",
             "requested_stage": "research_backtest_only",
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.2},
         }
     )
 
     assert result.valid
-    assert result.package.strategy_profile == "cn_equity_combo"
+    assert result.package.strategy_profile == "us_equity_combo"
 
 
 @pytest.mark.parametrize("accepted", [False, True])
@@ -79,8 +79,8 @@ def test_v3_live_requests_still_build_only_a_hold(tmp_path: Path, stage: str) ->
 def test_canonical_research_active_package_is_supported() -> None:
     result = validate_evidence_package(
         {
-            "profile": "cn_equity_combo",
-            "market": "cn_equity",
+            "profile": "us_equity_combo",
+            "market": "us_equity",
             "requested_stage": "research_active",
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.2},
         }
@@ -93,10 +93,10 @@ def test_canonical_research_active_package_is_supported() -> None:
 def test_live_package_requires_compatibility_and_drift() -> None:
     result = validate_evidence_package(
         {
-            "strategy_profile": "cn_chinext_growth_momentum_quality",
-            "domain": "cn_equity",
+            "strategy_profile": "global_etf_rotation",
+            "domain": "us_equity",
             "requested_stage": "live_candidate",
-            "target_platforms": ["qmt"],
+            "target_platforms": ["ibkr"],
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.1},
         }
     )
@@ -109,10 +109,10 @@ def test_live_package_requires_compatibility_and_drift() -> None:
 def test_live_package_valid_when_required_sections_present() -> None:
     result = validate_evidence_package(
         {
-            "strategy_profile": "cn_chinext_growth_momentum_quality",
-            "domain": "cn_equity",
+            "strategy_profile": "global_etf_rotation",
+            "domain": "us_equity",
             "requested_stage": "live_candidate",
-            "target_platforms": ["qmt"],
+            "target_platforms": ["ibkr"],
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.1},
             "drift_notes": {"status": "watch", "summary": "stable"},
             "platform_compatibility": {"verified": True},
@@ -151,8 +151,8 @@ def test_legacy_plugin_position_control_cannot_satisfy_gate() -> None:
 
 def test_file_loader_and_cli(tmp_path: Path) -> None:
     payload = {
-        "strategy_profile": "cn_equity_combo",
-        "domain": "cn_equity",
+        "strategy_profile": "us_equity_combo",
+        "domain": "us_equity",
         "requested_stage": "research_backtest_only",
         "backtest_summary": {"observation_count": 126, "total_return": 0.12},
     }
@@ -160,7 +160,7 @@ def test_file_loader_and_cli(tmp_path: Path) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     loaded = load_evidence_package(path)
-    assert loaded["strategy_profile"] == "cn_equity_combo"
+    assert loaded["strategy_profile"] == "us_equity_combo"
 
     result = validate_evidence_package_file(path)
     assert result.valid

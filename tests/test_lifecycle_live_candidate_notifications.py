@@ -13,10 +13,10 @@ from quant_platform_kit.strategy_lifecycle.live_candidate_notifications import (
 def test_valid_legacy_live_candidate_notification_is_still_hold_only() -> None:
     result = validate_evidence_package(
         {
-            "strategy_profile": "cn_chinext_growth_momentum_quality",
-            "domain": "cn_equity",
+            "strategy_profile": "global_etf_rotation",
+            "domain": "us_equity",
             "requested_stage": "live_candidate",
-            "target_platforms": ["qmt"],
+            "target_platforms": ["ibkr"],
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.1},
             "drift_notes": {"status": "watch", "summary": "stable"},
             "platform_compatibility": {"verified": True},
@@ -27,14 +27,14 @@ def test_valid_legacy_live_candidate_notification_is_still_hold_only() -> None:
     event = build_live_candidate_notification(result)
 
     assert event is not None
-    assert event.strategy_profile == "cn_chinext_growth_momentum_quality"
-    assert event.domain == "cn_equity"
+    assert event.strategy_profile == "global_etf_rotation"
+    assert event.domain == "us_equity"
     assert event.stage == "live_candidate"
     assert event.approval_action == "hold"
     assert event.severity == "warning"
     assert (
         event.alert_key
-        == "lifecycle/live_candidate/cn_equity/cn_chinext_growth_momentum_quality/live_candidate/hold"
+        == "lifecycle/live_candidate/us_equity/global_etf_rotation/live_candidate/hold"
     )
     assert "backtest=observation_count=252" in event.evidence_summary
     assert "platform_compatibility=verified=True" in event.evidence_summary
@@ -86,10 +86,10 @@ def test_canonical_live_enabled_notification_can_never_approve() -> None:
 def test_builds_hold_notification_for_invalid_live_package() -> None:
     result = validate_evidence_package(
         {
-            "strategy_profile": "cn_chinext_growth_momentum_quality",
-            "domain": "cn_equity",
+            "strategy_profile": "global_etf_rotation",
+            "domain": "us_equity",
             "requested_stage": "live_candidate",
-            "target_platforms": ["qmt"],
+            "target_platforms": ["ibkr"],
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.1},
         }
     )
@@ -107,8 +107,8 @@ def test_builds_hold_notification_for_invalid_live_package() -> None:
 def test_skips_non_live_stage_packages() -> None:
     result = validate_evidence_package(
         {
-            "strategy_profile": "cn_equity_combo",
-            "domain": "cn_equity",
+            "strategy_profile": "us_equity_combo",
+            "domain": "us_equity",
             "requested_stage": "research_backtest_only",
             "backtest_summary": {"observation_count": 252, "sharpe_ratio": 1.2},
         }

@@ -20,10 +20,6 @@ STRATEGY_REFS = {
         "QuantStrategies",
         "702f9989940187e28102e132887f6216edd4ef66",
     ),
-    "cn-equity-strategies": (
-        "CnEquityStrategies",
-        "bbff0fcea74231b521c990d5c87d4611ab2d8c53",
-    ),
 }
 
 

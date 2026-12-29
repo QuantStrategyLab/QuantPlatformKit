@@ -89,7 +89,6 @@ PIPELINE_CONSUMER_REPOS = (
 CONSUMER_REPOS = (*EXECUTION_CONSUMER_REPOS, *PIPELINE_CONSUMER_REPOS)
 
 STRATEGY_QSL_KEYS = {
-    "CnEquityStrategies": "cn_equity_strategies",
     "QuantStrategies": "quant_strategies",
 }
 

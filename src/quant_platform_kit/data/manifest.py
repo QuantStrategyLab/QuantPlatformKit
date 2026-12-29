@@ -1,7 +1,6 @@
 """Data manifest building — unified artifact metadata and release packaging.
 
-Replaces duplicated logic in QuantResearch/artifacts.py
-and CnEquitySnapshotPipelines/artifacts.py.
+Shared by the research pipelines, so that they do not carry their own copies.
 """
 
 from __future__ import annotations

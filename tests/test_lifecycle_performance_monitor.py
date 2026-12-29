@@ -57,8 +57,8 @@ class PerformanceMonitorTests(unittest.TestCase):
             self.assertIn("record_kind", payload)
             self.assertIn("orders_filled", payload)
 
-    def test_infer_strategy_domain_from_profile_prefix(self) -> None:
-        self.assertEqual(infer_strategy_domain("cn_index_etf_tactical_rotation"), "cn_equity")
+    def test_infer_strategy_domain_prefers_the_explicit_domain(self) -> None:
+        self.assertEqual(infer_strategy_domain("any_profile", explicit_domain="other"), "other")
         self.assertEqual(infer_strategy_domain("global_etf_rotation"), "us_equity")
 
     def test_try_record_platform_execution_swallows_errors(self) -> None:

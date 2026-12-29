@@ -123,7 +123,7 @@ jobs:
             Reconciles the aggregate QSL dependency bundle only after every strategy
             package on `main` pins the staged `QPK_PIN`.
 
-            The consumer phase validates each broker/QMT dependency closure before
+            The consumer phase validates each broker dependency closure before
             opening its downstream PR.
           branch: auto/qsl-pin-bundle
           delete-branch: true

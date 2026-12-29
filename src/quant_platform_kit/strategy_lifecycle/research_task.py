@@ -23,7 +23,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^[0-9a-f]{40}$")
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _CANDIDATE_KINDS = frozenset({"individual", "portfolio", "plugin"})
-_DOMAINS = frozenset({"us_equity", "cn_equity"})
+_DOMAINS = frozenset({"us_equity"})
 _EVIDENCE_FIELDS = frozenset({"p1_input_digest", "p2_config_digest", "p3_evidence_id", "strategy_revision", "producer_revision"})
 class ResearchTaskError(ValueError):
     """Raised when the watcher cannot prove a task is bounded research."""
@@ -194,7 +194,7 @@ def validate_strategy_diagnosis_task(
     if candidate_kind not in _CANDIDATE_KINDS:
         raise ResearchTaskError("target.candidate_kind is unsupported")
     domain = target.get("domain")
-    if domain not in _DOMAINS | {"hk_equity", "crypto"}:
+    if domain not in _DOMAINS:
         raise ResearchTaskError("target.domain is unsupported")
     repository = target.get("repository")
     if not isinstance(repository, str) or _REPOSITORY.fullmatch(repository) is None:
