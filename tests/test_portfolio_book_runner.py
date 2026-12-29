@@ -276,29 +276,43 @@ def test_foreign_orders_never_cancel_or_consume_turnover():
     assert j.run()["reason"] == "no_order"
 
 
-def test_tighter_approval_cannot_reuse_a_higher_exposure_checkpoint():
-    j = Job(limits=_approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90)[1])
+def test_changed_loss_limit_with_same_dollar_limits_requires_a_new_run():
+    first = _approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90)[1]
+    j = Job(limits=first)
     j.stop = replace(j.stop, enabled=False)
     assert j.run()["reason"] == "manual_stop"
+    head = j.j.head()
+    assert head.risk.terms["risk_tiers"] == ["LOSS_LIMIT_40", "LOSS_LIMIT_15"]
     j.limits = _approval(risk_tier="LOSS_LIMIT_20", lambda_ref=.45)[1]
     j.stop = replace(j.stop, enabled=True)
     assert j.run()["reason"] == "approval_changed" and not j.b.sent
+    assert j.j.head() == head
+    j.limits = first
+    assert j.run()["reason"] == "order_accepted" and len(j.b.sent) == 1
 
 
-def test_changed_loss_limit_still_latches_a_loss_and_cancels_the_buy():
-    first = _approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90)[1]
-    j = Job(limits=first)
+def test_named_tier_resumes_with_original_journal_terms():
+    j = Job()
+    j.stop = replace(j.stop, enabled=False)
+    assert j.run()["reason"] == "manual_stop"
+    assert j.j.head().risk.terms == dict(
+        binding=vars(j.limits.cap_record.binding), step=1, nav=D(1000),
+        steps=[[D(50), D(20), ["full", "simplified"]], [D(40), D(20), ["full", "simplified"]]],
+    )
+    j.stop = replace(j.stop, enabled=True)
+    assert j.run()["reason"] == "order_accepted"
+
+
+def test_named_tier_change_still_latches_a_loss_and_cancels_the_buy():
+    j = Job(limits=_approval(risk_tier="GROWTH_COMPOUNDING", lambda_ref=1.)[1])
     j.b.outcome = "working"
     assert j.run()["reason"] == "order_accepted" and j.b.sent[-1][0].side == "buy"
     j.b.movement("fee", -90, "USD")
-    j.limits = _approval(risk_tier="LOSS_LIMIT_20", lambda_ref=.45)[1]
-    sent = len(j.b.sent)
+    j.limits = _approval(risk_tier="BALANCED_COMPOUNDING", lambda_ref=.65)[1]
     result = j.run()
-    assert result["cumulative_locked"] and result["reason"] == "cancel_accepted" and len(j.b.sent) == sent
-    j.limits = first
-    for _ in range(3):
-        assert j.run()["cumulative_locked"]
-    assert all(order.side == "sell" for order, _ in j.b.sent[sent:])
+    assert result["daily_locked"] and result["cumulative_locked"]
+    assert result["reason"] == "cancel_accepted" and len(j.b.cancelled) == len(j.b.sent) == 1
+    assert j.run()["cumulative_locked"]
 
 
 @pytest.mark.parametrize("tier,reference,floor", [
@@ -333,7 +347,8 @@ def test_daily_loss_clears_only_on_roll_maximum_waits_for_month_and_can_end(tier
     lower = j.run()
     assert lower["schedule"]["step"] == 2 and not lower["cumulative_locked"]
     assert D(lower["schedule"]["floor"]) == -90
-    assert j.j.head().signal["risk_tier"] == limits.lower_limits.risk_tier
+    expected = "LOSS_LIMIT_15" if tier.startswith("LOSS_LIMIT_") else "CAPITAL_PRESERVATION"
+    assert j.j.head().signal["risk_tier"] == expected
     assert j.j.head().signal["scaling"]["state"]["lambda_index"] == 7 <= round(reference * 20)
     assert lower["schedule"]["dd_eff_current"] == .15
     b.movement("fee", -40, "USD")

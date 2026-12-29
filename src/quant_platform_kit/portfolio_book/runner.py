@@ -229,9 +229,12 @@ class _Call:
     def initialize(self):
         state, limits = self.state, self.approval
         cap, nav = limits.cap_record, limits.initial_nav_usd
+        steps = [step for step in (limits, limits.lower_limits) if step]
         terms = dict(binding=vars(cap.binding), step=cap.step, nav=nav,
                      steps=[[step.cap_record.max_loss, step.max_daily_loss_usd, sorted(step.books or ())]
-                            for step in (limits, limits.lower_limits) if step])
+                            for step in steps])
+        if limits.risk_tier.startswith("LOSS_LIMIT_"):
+            terms["risk_tiers"] = [step.risk_tier for step in steps]
         if state.risk and state.risk.terms != terms:
             raise PilotLimitError("approval_changed")
         guard = _State(cap.step, cap.signed_at, cap.digest, cap.max_loss, state.risk and state.risk.max_loss_latched_at)
@@ -275,8 +278,6 @@ class _Call:
     def roll(self):
         state, limits, c = self.state, self.limits, self.currency
         signal, risk = signal_state.SignalState.decode(state.signal), state.risk
-        if signal.risk_tier != schedule.active(limits, risk).risk_tier:
-            self.wait = self.wait or "approval_changed"  # Watch losses and cancel buys, but place nothing.
         self.pending = self.broker.capabilities.max_pending_fee * sum(f.fee is None for f in state.fills.values())
         if self.wait or not self.observable:
             self.limits, self.signal = schedule.active(limits, risk), signal
@@ -500,8 +501,7 @@ class _Call:
     def tend(self, now):
         a = self.working[0]
         row = self.state.orders[a.matched]
-        urgent = a.order.side == "buy" and (self.locked or self.expired or self.wait == "approval_changed"
-                                             or not schedule.allowed(self.state.risk, a.order))
+        urgent = a.order.side == "buy" and (self.locked or self.expired or not schedule.allowed(self.state.risk, a.order))
         if (self.cfg.lane != "shadow" and a.cancel != "accepted" and row.filled < row.order.quantity
                 and (urgent or now >= self.cutoff or now - row.at >= timedelta(minutes=self.cfg.cancel_minutes))):
             return self.dispatch(a)
