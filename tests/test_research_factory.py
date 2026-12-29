@@ -142,7 +142,7 @@ def test_publication_intent_cannot_grant_live_authority() -> None:
     intent = ResearchPublicationIntent(
         schema_version="research_factory.v1",
         candidate_id="candidate-1",
-        repository="QuantStrategyLab/UsEquityStrategies",
+        repository="QuantStrategyLab/QuantStrategies",
         branch="research/candidate-1",
         pull_request_title="research: candidate-1",
         evidence_core_sha256="a" * 64,

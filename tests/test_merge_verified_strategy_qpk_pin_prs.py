@@ -20,7 +20,7 @@ def _pr(*, checks: list[dict[str, str]] | None = None) -> dict[str, object]:
         "baseRefName": "main",
         "isCrossRepository": False,
         "isDraft": False,
-        "headRefName": "auto/qpk-pin-sync-8378e939d932-usequitystrategies",
+        "headRefName": "auto/qpk-pin-sync-8378e939d932-quantstrategies",
         "title": f"chore(deps): align QPK pin to {TARGET[:12]}",
         "statusCheckRollup": checks
         if checks is not None
@@ -36,8 +36,8 @@ def _pyproject(qpk_sha: str = TARGET) -> str:
 
 
 def test_expected_branch_is_scoped_to_the_current_pin_and_strategy_repo() -> None:
-    assert expected_branch(RepoSpec("UsEquityStrategies"), TARGET) == (
-        "auto/qpk-pin-sync-8378e939d932-usequitystrategies"
+    assert expected_branch(RepoSpec("QuantStrategies"), TARGET) == (
+        "auto/qpk-pin-sync-8378e939d932-quantstrategies"
     )
 
 
@@ -78,7 +78,7 @@ def test_strategy_pin_pr_fails_closed_for_unexpected_changes_or_ci() -> None:
 
 
 def test_wait_for_current_candidate_rechecks_only_pending_ci(monkeypatch) -> None:
-    repo = RepoSpec("UsEquityStrategies")
+    repo = RepoSpec("QuantStrategies")
     pending = _pr(checks=[{"status": "IN_PROGRESS", "conclusion": ""}])
     pending["number"] = 400
     pending["headRefOid"] = "a" * 40
@@ -118,9 +118,9 @@ def test_wait_for_current_candidate_rechecks_only_pending_ci(monkeypatch) -> Non
 
 
 def test_only_a_recognized_older_generated_pr_can_be_closed() -> None:
-    current_branch = "auto/qpk-pin-sync-8378e939d932-usequitystrategies"
+    current_branch = "auto/qpk-pin-sync-8378e939d932-quantstrategies"
     older = _pr()
-    older["headRefName"] = "auto/qpk-pin-sync-37c81901160c-usequitystrategies"
+    older["headRefName"] = "auto/qpk-pin-sync-37c81901160c-quantstrategies"
     assert superseded_pr_reason(pr=older, current_branch=current_branch) is None
 
     assert superseded_pr_reason(pr=_pr(), current_branch=current_branch) == "current_branch"
@@ -130,7 +130,7 @@ def test_only_a_recognized_older_generated_pr_can_be_closed() -> None:
 
 
 def test_cleanup_runs_after_current_pin_has_already_merged(monkeypatch, capsys) -> None:
-    repo = RepoSpec("UsEquityStrategies")
+    repo = RepoSpec("QuantStrategies")
     monkeypatch.setattr(
         "scripts.merge_verified_strategy_qpk_pin_prs.open_pr_payload",
         lambda *_args, **_kwargs: None,
@@ -162,6 +162,6 @@ def test_cleanup_runs_after_current_pin_has_already_merged(monkeypatch, capsys) 
     assert observed["current_branch"] == expected_branch(repo, TARGET)
     assert observed["qpk_sha"] == TARGET
     assert capsys.readouterr().out.splitlines() == [
-        "UsEquityStrategies: no current generated PR",
-        "UsEquityStrategies: closed_superseded:123",
+        "QuantStrategies: no current generated PR",
+        "QuantStrategies: closed_superseded:123",
     ]

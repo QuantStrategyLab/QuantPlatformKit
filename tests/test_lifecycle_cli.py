@@ -213,7 +213,7 @@ class LifecycleCliTests(unittest.TestCase):
                 "--domain",
                 "us_equity",
                 "--repo",
-                "QuantStrategyLab/UsEquitySnapshotPipelines",
+                "QuantStrategyLab/QuantResearch",
                 "--profile",
                 "global_etf_rotation",
                 "--output",
@@ -225,7 +225,7 @@ class LifecycleCliTests(unittest.TestCase):
             observed,
             {
                 "domain": "us_equity",
-                "repo": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                "repo": "QuantStrategyLab/QuantResearch",
                 "strategy_profiles": ["global_etf_rotation"],
                 "output_path": "data/output/strategy_metrics.json",
             },

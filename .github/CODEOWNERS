@@ -1,7 +1,6 @@
 # Limit automatic review requests to order and risk-sensitive changes.
 /.github/CODEOWNERS @Pigbibi
 /src/quant_platform_kit/risk/ @Pigbibi
-/src/quant_platform_kit/binance/ @Pigbibi
 /src/quant_platform_kit/ibkr/ @Pigbibi
 /src/quant_platform_kit/longbridge/ @Pigbibi
 /src/quant_platform_kit/schwab/ @Pigbibi
@@ -14,7 +13,6 @@
 # Workflow changes are not listed here: risk-gate and the owner-approved label gate them,
 # and a CODEOWNERS entry only caused review-request emails on bot workflow PRs.
 /scripts/verify_fractional_dca_execution.py @Pigbibi
-/src/quant_platform_kit/binance/execution.py @Pigbibi
 /src/quant_platform_kit/common/account_risk_budget.py @Pigbibi
 /src/quant_platform_kit/common/execution_capabilities.py @Pigbibi
 /src/quant_platform_kit/common/execution_commands.py @Pigbibi
@@ -31,7 +29,5 @@
 /src/quant_platform_kit/ibkr/execution.py @Pigbibi
 /src/quant_platform_kit/longbridge/execution.py @Pigbibi
 /src/quant_platform_kit/research_stats/execution_models.py @Pigbibi
-/src/quant_platform_kit/schemas/forward-risk-terminal.v1.schema.json @Pigbibi
 /src/quant_platform_kit/schwab/execution.py @Pigbibi
-/src/quant_platform_kit/strategy_lifecycle/forward_risk_driver.py @Pigbibi
 /src/quant_platform_kit/strategy_lifecycle/non_live_execution_evidence.py @Pigbibi

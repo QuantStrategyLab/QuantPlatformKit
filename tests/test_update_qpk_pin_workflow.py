@@ -16,8 +16,8 @@ STAGED_PIN_GUARD_WORKFLOW_PATH = (
 )
 OLD_QPK_SHA = "5d4bbd0e7ef9a1434010e8b6a69905d39ee55f1b"
 STRATEGY_REFS = {
-    "us-equity-strategies": (
-        "UsEquityStrategies",
+    "quant-strategies": (
+        "QuantStrategies",
         "702f9989940187e28102e132887f6216edd4ef66",
     ),
     "cn-equity-strategies": (

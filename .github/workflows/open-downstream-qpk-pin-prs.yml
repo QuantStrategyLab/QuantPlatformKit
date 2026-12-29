@@ -65,12 +65,12 @@ jobs:
           owner: QuantStrategyLab
           repositories: |
             QuantPlatformKit
-            UsEquityStrategies
+            QuantStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            UsEquitySnapshotPipelines
+            QuantResearch
 
       - name: Mint App token (secondary)
         id: app_token_secondary
@@ -86,12 +86,12 @@ jobs:
           owner: QuantStrategyLab
           repositories: |
             QuantPlatformKit
-            UsEquityStrategies
+            QuantStrategies
             InteractiveBrokersPlatform
             LongBridgePlatform
             CharlesSchwabPlatform
             FirstradePlatform
-            UsEquitySnapshotPipelines
+            QuantResearch
 
       - name: Open downstream pin sync PRs
         id: sync

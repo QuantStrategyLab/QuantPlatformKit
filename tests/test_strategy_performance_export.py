@@ -64,7 +64,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
 
             payload = export_strategy_performance(
                 "us_equity",
-                repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+                repo="QuantStrategyLab/QuantResearch",
                 store=store,
             )
 
@@ -122,7 +122,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             store.save_backtest_result(backtest)
             output = Path(tmp) / "strategy_metrics.json"
 
-            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store, output_path=output)
+            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/QuantResearch", store=store, output_path=output)
 
             self.assertEqual(payload["schema_version"], "strategy_performance.v2")
             self.assertEqual(payload["metrics_kind"], "performance")
@@ -152,7 +152,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ValueError, "Missing latest lifecycle backtest"):
-                export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store)
+                export_strategy_performance("us_equity", repo="QuantStrategyLab/QuantResearch", store=store)
 
     def test_export_preserves_conflicting_provenance_separately(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -166,7 +166,7 @@ class StrategyPerformanceExportTests(unittest.TestCase):
                 params={}, sharpe_ratio=1.0, calmar_ratio=1.0, max_drawdown=-0.1, cagr=0.2,
                 win_rate=0.55, end_date=date(2026, 6, 30), source_revision="backtest-rev",
             ))
-            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/UsEquitySnapshotPipelines", store=store)
+            payload = export_strategy_performance("us_equity", repo="QuantStrategyLab/QuantResearch", store=store)
             metadata = payload["snapshots"][0]["metadata"]
             self.assertEqual(metadata["snapshot_source_revision"], "snapshot-rev")
             self.assertEqual(metadata["backtest_source_revision"], "backtest-rev")

@@ -188,7 +188,7 @@ class StrategyWatchTest(unittest.TestCase):
     def test_exact_soxl_v3_task_binds_the_fixed_learning_experiment(self) -> None:
         finding = evaluate_strategy_watch(
             {
-                "repo": "QuantStrategyLab/UsEquitySnapshotPipelines",
+                "repo": "QuantStrategyLab/QuantResearch",
                 "strategy_profile": "soxl_soxx_core_only_p2_v3",
                 "candidate_kind": "individual",
                 "domain": "us_equity",
@@ -223,7 +223,7 @@ class StrategyWatchTest(unittest.TestCase):
         task = build_strategy_diagnosis_task(
             event_key="123456789abc", created_at="2026-09-10T00:00:00Z",
             candidate_id="soxl_soxx_core_only_p2_v3", candidate_kind="individual",
-            domain="us_equity", strategy_repository="QuantStrategyLab/UsEquityStrategies",
+            domain="us_equity", strategy_repository="QuantStrategyLab/QuantStrategies",
             evidence={"p1_input_digest": "a" * 64, "p2_config_digest": "ff8fa0acf4f175a7c40c3e1e6a3304ea2748b6b81c3797342085a4df3810ab4d", "p3_evidence_id": "c" * 64, "strategy_revision": "7756fe32585e85cf1d09a163203a02e3eee39fe1", "producer_revision": "e" * 40},
         )
         task["experiment"]["parameter_bounds_sha256"] = None
@@ -232,7 +232,7 @@ class StrategyWatchTest(unittest.TestCase):
 
     def test_deferred_research_input_creates_issue_only_data_finding(self) -> None:
         finding = build_research_input_unavailable_finding(
-            repo="QuantStrategyLab/UsEquitySnapshotPipelines",
+            repo="QuantStrategyLab/QuantResearch",
             profile="soxl_soxx_trend_income",
             status="DEFERRED",
             reason_code="ALPACA_SIP_ACCESS_FORBIDDEN",
@@ -252,7 +252,7 @@ class StrategyWatchTest(unittest.TestCase):
             {item.domain for item in STRATEGY_WATCH_REGISTRY},
             {"cn_equity", "us_equity"},
         )
-        self.assertEqual(resolve_strategy_watch_repository("us_equity"), "QuantStrategyLab/UsEquityStrategies")
+        self.assertEqual(resolve_strategy_watch_repository("us_equity"), "QuantStrategyLab/QuantStrategies")
         self.assertEqual(resolve_strategy_watch_repository("unknown"), "")
 
     def test_monitoring_trigger_becomes_issue_only_optimization_record(self) -> None:
@@ -274,7 +274,7 @@ class StrategyWatchTest(unittest.TestCase):
         task = finding_to_automation_task(finding)
         payload = task.to_dict()
 
-        self.assertEqual(finding.snapshot.repo, "QuantStrategyLab/UsEquityStrategies")
+        self.assertEqual(finding.snapshot.repo, "QuantStrategyLab/QuantStrategies")
         self.assertEqual(finding.finding_type, "monitoring_trigger")
         self.assertEqual(payload["trigger"]["kind"], "strategy_monitoring_trigger")
         self.assertEqual(payload["proposed_action"]["action"], "open_issue")
