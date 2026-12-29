@@ -233,6 +233,18 @@ def _differences(state, expected, actual, new, late, day):
     return gaps
 
 
+def _arriving(state, positions, held, start):
+    """An order of today that is still working can explain new shares before the broker lists its fills."""
+    for row in state.orders.values():
+        if row.status in FINAL or row.at < start:
+            continue
+        symbol = row.order.symbol
+        delta = held.get(symbol, ZERO) - positions.get(symbol, ZERO)
+        if 0 < (delta if row.order.side == "buy" else -delta) <= row.order.quantity - row.filled:
+            return True
+    return False
+
+
 def _settle(state, gaps, positions, held, marks, day, pending):
     changes = held.copy()
     for symbol, n in positions.items():
@@ -348,7 +360,8 @@ def _book(state, evidence, caps, start, marks):
     cash, positions = balances(state)
     gaps = _differences(state, cash, account.cash, new, late, start.date())
     flows = state.flows.copy()
-    splits, booked = _settle(state, gaps, positions, held, marks, start.date(), pending)
+    hold = pending or _arriving(state, positions, held, start)
+    splits, booked = _settle(state, gaps, positions, held, marks, start.date(), hold)
     state.early = _early(state, rows.values(), start.tzinfo)
     status = ("waiting_for_broker", "order_unknown") if pending else _status(state, caps.max_pending_fee)
     return Result(*status, state, account), (positions, flows, splits, booked)
