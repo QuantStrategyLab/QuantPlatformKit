@@ -121,6 +121,23 @@ consume a signal, and the central Risk Gate remains final authority.
 | Platform repositories | fresh capital-base snapshot, paper/shadow telemetry, broker execution receipt, independent live authorization |
 | Research orchestrator | isolated research workers and research-only pull requests |
 
+## Rollout
+
+1. **P0 — safety and inventory.** Keep SOXL protected, merge generic
+   value-target audit, inventory all `target_value` consumers, and record
+   compatibility owners/expiry. Add cash-flow-aware capital-base contracts.
+2. **P1 — shared contracts.** Add candidate, trigger, source-receipt,
+   forward-receipt, and promotion-decision schemas; remove obsolete
+   auto-approval semantics; align plugin observer-only language.
+3. **P2 — real closed loop.** Run candidate and baseline in paired shadow,
+   persist receipts, and connect strategy backtest runners to evidence flow.
+4. **P3 — network research factory.** Introduce the isolated
+   Fetcher/Corpus/Planner/Publisher pipeline, initially limited to research
+   pull requests and evidence bundles.
+5. **P4 — staged adoption.** Exercise the loop with SOXL as a research-only
+   candidate, then migrate TQQQ, TECL, DCA, other domains, and plugins by
+   target semantics and risk profile.
+
 ## Consequences and verification
 
 This evolves the control plane without rewriting strategy formulas or platform
@@ -130,3 +147,25 @@ multi-target exposure; immutable trial/OOS evidence; paired-shadow replay;
 source receipt tampering/licence/injection; plugin no-order invariants; and
 authority-digest mismatch. Research, shadow, and paper receipts must never be
 interpretable as live authorization.
+
+## Implementation references and evidence status as of 2026-10-06
+
+The accepted policy and staged rollout above are unchanged. This register
+links existing implementations; it does not activate a stage or authorize a
+model call, research run, publication, deployment, or account action.
+The AAB links below pin the inspected source baseline; they do not include this
+documentation update or imply that it has been published.
+
+| Design area | Existing implementation | Evidence boundary |
+| --- | --- | --- |
+| Candidate identity and research roles | [`candidate_control.py`](../../src/quant_platform_kit/strategy_lifecycle/candidate_control.py) and [`research_factory`](../../src/quant_platform_kit/research_factory/) | Implemented contracts; capability declarations do not prove deployed process/identity isolation |
+| Frozen experiments and recovery | [`research_promotion`](../../src/quant_platform_kit/strategy_lifecycle/research_promotion/) and [`research_promotion_cycle.py`](../../src/quant_platform_kit/strategy_lifecycle/research_promotion_cycle.py) | Implemented local persistence and synthetic regression coverage; cross-host admission belongs to the actual scheduler |
+| Paired forward evidence | [Paired shadow evidence](../paired-shadow-evidence.md) | Implemented validation contract; production monitoring alone is not candidate/baseline forward evidence |
+| Network-assisted design and bounded repair | [AAB implementation entry points](https://github.com/QuantStrategyLab/QuantAIService/blob/16f5d6d037b38c7e417f1aeb88b4b60b9d9dcd1c/README.md) and [bounded research evidence](https://github.com/QuantStrategyLab/QuantAIService/blob/16f5d6d037b38c7e417f1aeb88b4b60b9d9dcd1c/docs/bounded_research_diagnosis.md) | Specific SOXL, Global ETF, CN and engineering lanes; no general unattended rewrite or open-network factory completion claim |
+
+`implemented`, `synthetic`, and `real` must be recorded separately for each
+entry point. A successful no-pending watcher run proves a safe skip, not an AI
+call, strict backtest, or completed shadow. The current P0–P6 authority and
+champion/challenger boundary remain owned by the
+[QRS current-state policy](https://github.com/QuantStrategyLab/QuantRuntimeSettings/blob/d35b2f83f4ebb7bc1c78fdad054534b4dfd1d3f9/docs/QSL_P0_P6_CURRENT_STATE_AND_DRIVER_POLICY.zh-CN.md).
+Historical evidence is not refreshed by adding this register.
