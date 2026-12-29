@@ -8,7 +8,7 @@ broker-day coverage and quote sources before supplying these facts.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Context, Decimal, Inexact, ROUND_CEILING, localcontext
 import json
@@ -16,12 +16,19 @@ from types import MappingProxyType
 
 from quant_platform_kit.common.jsonio import _reject_duplicate_keys, _reject_non_finite_constant
 from quant_platform_kit.common.models import OrderIntent
+from quant_platform_kit.risk._loss_limits import (
+    LOSS_LIMIT_BUDGETS as LOSS_LIMIT_BUDGETS,
+    _LOWEST as _LOWEST,
+    _lambda_ref,
+    _lower,
+    _valid_trend as _valid_trend,
+)
 from quant_platform_kit.risk._pilot_execution_universe import (
     parse_execution_universe,
     parse_substitution_table,
     substitution_digest as substitution_digest,
 )
-from quant_platform_kit.risk.capital_scaling import LAMBDA_STEPS
+from quant_platform_kit.risk.capital_scaling import LAMBDA_STEPS as LAMBDA_STEPS
 from quant_platform_kit.risk.pilot_live_cap import (
     MAX_LOSS_REACHED,
     PilotCapBinding,
@@ -30,7 +37,7 @@ from quant_platform_kit.risk.pilot_live_cap import (
     _timestamp,
     exact_decimal,
 )
-from quant_platform_kit.risk.v2_policy import LOSS_LIMIT_BUDGETS, V2PolicySpec
+from quant_platform_kit.risk.v2_policy import V2PolicySpec
 
 _APPROVAL = "PILOT_APPROVAL_INVALID"
 _FACTS = "PILOT_FACTS_INCOMPLETE"
@@ -117,20 +124,6 @@ class PilotExecutionLimits:
         return floor if self.books and floor is not None else -self.cap_record.max_loss
 
 
-_LOWEST = ("CAPITAL_PRESERVATION", "LOSS_LIMIT_15")  # second step of a named tier, of a loss limit
-
-
-def _valid_trend(value: object, tier: str) -> bool:
-    if not isinstance(value, Mapping):
-        return False
-    floor = value.get("shy_floor_bps")
-    floors = (1500, 1000) if tier in LOSS_LIMIT_BUDGETS else (1500,)
-    if type(floor) is not int or floor not in floors:
-        return False
-    terms = {"symbol": "DBMF", "base_bps": 1000, "max_bps": 1000, "shy_floor_bps": floor}
-    return value == terms and all(type(value[k]) is type(v) for k, v in terms.items())
-
-
 def _require(condition: bool, code: str = _APPROVAL) -> None:
     if not condition:
         raise PilotLimitError(code)
@@ -165,22 +158,6 @@ def _valid_at(record: PilotCapRecord, now: datetime) -> bool:
 def permits(limits: PilotExecutionLimits, now: datetime, *, reduction: bool) -> bool:
     cap = limits.cap_record
     return _valid_at(cap, now) or bool(reduction and cap.lower and cap.signed_at <= now)
-
-
-def _lower(data, cap, binding, spec, now):
-    if not cap.lower:
-        _require("lower_limits" not in data and "books" not in data)
-        return
-    books = data["books"] = _names(data["books"])
-    _require(books in ({"full"}, {"full", "simplified"}))
-    if cap.step == 2:
-        _require("lower_limits" not in data and data["risk_tier"] in _LOWEST)
-        return
-    raw = data.pop("lower_limits")
-    lowest = _LOWEST[data["risk_tier"] in LOSS_LIMIT_BUDGETS]
-    _require(data["risk_tier"] != _LOWEST[0] and isinstance(raw, dict) and raw.get("risk_tier") == lowest)
-    second = replace(cap, step=2, max_capital=cap.lower[0], max_loss=cap.lower[1])
-    data["lower_limits"] = _parse_limits(raw, binding, second, spec, now)
 
 
 def parse_pilot_execution_limits(
@@ -230,14 +207,6 @@ def _products(data, spec, capital):
     for key in symbol_maps:
         data[key] = MappingProxyType(data[key])
     _require(type(data["max_positions"]) is int and data["max_positions"] > 0)
-
-
-def _lambda_ref(spec: V2PolicySpec, tier: str) -> Decimal:
-    budget = spec.capital_scaling_config(tier).dd_budget
-    index = spec.lambda_curve.select(budget)
-    _require(index is not None)
-    with localcontext(_CONTEXT):
-        return Decimal(index) / LAMBDA_STEPS
 
 
 def _identity(data, binding, cap_record, spec):

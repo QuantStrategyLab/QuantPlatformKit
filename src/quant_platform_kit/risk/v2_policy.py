@@ -26,6 +26,9 @@ from types import MappingProxyType
 from typing import Any
 
 from quant_platform_kit.common.jsonio import canonical_json_bytes, strict_json_loads
+from quant_platform_kit.risk._loss_limits import LOSS_LIMIT_BUDGETS as LOSS_LIMIT_BUDGETS
+from quant_platform_kit.risk._loss_limits import V2_PILOT_TIERS as V2_PILOT_TIERS
+from quant_platform_kit.risk._loss_limits import _EXPECTED_TIER_DD_BUDGETS, _V2_RISK_TIERS
 from quant_platform_kit.risk.capital_scaling import (
     BLOCK_LENGTHS,
     BUCKET_D_MAX_WEIGHT,
@@ -167,14 +170,6 @@ def _build_policy(spec: Mapping[str, Any]) -> tuple[V2RegimePolicy, str, float]:
     return policy, bucket_b_symbol, bucket_b_weight
 
 
-_V2_RISK_TIERS = ("CAPITAL_PRESERVATION", "BALANCED_COMPOUNDING", "GROWTH_COMPOUNDING")
-LOSS_LIMIT_BUDGETS = MappingProxyType({f"LOSS_LIMIT_{p}": p / 100 for p in (15, 20, 25, 30, 35, 40)})
-V2_PILOT_TIERS = (*_V2_RISK_TIERS, *LOSS_LIMIT_BUDGETS)
-_EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
-    "CAPITAL_PRESERVATION": Decimal("0.15"),
-    "BALANCED_COMPOUNDING": Decimal("0.30"),
-    "GROWTH_COMPOUNDING": Decimal("0.50"),
-}
 _SMOOTHING_MODES = frozenset({"net_deposits", "mean_63_sessions"})
 _BLOCK_KEY_SET = frozenset(str(b) for b in BLOCK_LENGTHS)
 _EXPECTED_RECHECK_TRIGGERS = frozenset(

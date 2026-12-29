@@ -18,6 +18,7 @@ from quant_platform_kit.common._pilot_loss_lock import _DAILY, reducing_sell
 from quant_platform_kit.common.pilot_reservations import PilotRiskFacts
 from quant_platform_kit.common.runtime_control_client import CONTROL_ACCOUNT_ENV, fetch_runtime_control_config
 from quant_platform_kit.common.session_guarded_execution_port import SessionGuardedExecutionPort, SessionGuardRejected
+from quant_platform_kit.risk._loss_limits import _approval_terms
 from quant_platform_kit.risk.central_halt import evaluate_central_halt
 from quant_platform_kit.risk.pilot_execution_limits import (
     PilotExecutionLimits, PilotExposureFacts, PilotLimitError, PilotLossFacts, PilotQuote,
@@ -229,12 +230,7 @@ class _Call:
     def initialize(self):
         state, limits = self.state, self.approval
         cap, nav = limits.cap_record, limits.initial_nav_usd
-        steps = [step for step in (limits, limits.lower_limits) if step]
-        terms = dict(binding=vars(cap.binding), step=cap.step, nav=nav,
-                     steps=[[step.cap_record.max_loss, step.max_daily_loss_usd, sorted(step.books or ())]
-                            for step in steps])
-        if limits.risk_tier.startswith("LOSS_LIMIT_"):
-            terms["risk_tiers"] = [step.risk_tier for step in steps]
+        terms = _approval_terms(limits, cap, nav)
         if state.risk and state.risk.terms != terms:
             raise PilotLimitError("approval_changed")
         guard = _State(cap.step, cap.signed_at, cap.digest, cap.max_loss, state.risk and state.risk.max_loss_latched_at)
