@@ -6,17 +6,13 @@ from collections.abc import Mapping
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 from quant_platform_kit.risk.capital_scaling import LAMBDA_STEPS
-
-if TYPE_CHECKING:
-    from quant_platform_kit.risk.v2_policy import V2PolicySpec
 
 _V2_RISK_TIERS = ("CAPITAL_PRESERVATION", "BALANCED_COMPOUNDING", "GROWTH_COMPOUNDING")
 LOSS_LIMIT_BUDGETS = MappingProxyType({f"LOSS_LIMIT_{p}": p / 100 for p in (15, 20, 25, 30, 35, 40)})
 V2_PILOT_TIERS = (*_V2_RISK_TIERS, *LOSS_LIMIT_BUDGETS)
-_EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
+EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
     "CAPITAL_PRESERVATION": Decimal("0.15"),
     "BALANCED_COMPOUNDING": Decimal("0.30"),
     "GROWTH_COMPOUNDING": Decimal("0.50"),
@@ -53,7 +49,7 @@ def _lower(data, cap, binding, spec, now):
     data["lower_limits"] = _parse_limits(raw, binding, second, spec, now)
 
 
-def _lambda_ref(spec: V2PolicySpec, tier: str) -> Decimal:
+def _lambda_ref(spec, tier: str) -> Decimal:
     from quant_platform_kit.risk.pilot_execution_limits import _CONTEXT, _require
 
     budget = spec.capital_scaling_config(tier).dd_budget

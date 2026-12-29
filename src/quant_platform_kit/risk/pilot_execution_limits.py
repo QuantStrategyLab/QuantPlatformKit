@@ -16,19 +16,12 @@ from types import MappingProxyType
 
 from quant_platform_kit.common.jsonio import _reject_duplicate_keys, _reject_non_finite_constant
 from quant_platform_kit.common.models import OrderIntent
-from quant_platform_kit.risk._loss_limits import (
-    LOSS_LIMIT_BUDGETS as LOSS_LIMIT_BUDGETS,
-    _LOWEST as _LOWEST,
-    _lambda_ref,
-    _lower,
-    _valid_trend as _valid_trend,
-)
+from quant_platform_kit.risk._loss_limits import _lambda_ref, _lower, _valid_trend
 from quant_platform_kit.risk._pilot_execution_universe import (
     parse_execution_universe,
     parse_substitution_table,
     substitution_digest as substitution_digest,
 )
-from quant_platform_kit.risk.capital_scaling import LAMBDA_STEPS as LAMBDA_STEPS
 from quant_platform_kit.risk.pilot_live_cap import (
     MAX_LOSS_REACHED,
     PilotCapBinding,
