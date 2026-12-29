@@ -27,18 +27,23 @@ def signal_date_for(day: date) -> date:
     return sessions(day)[-2]
 
 
-def _prices(symbol: str, start: date, signal: date, key: str) -> dict[date, float]:
+def daily_rows(symbol: str, start: date, end: date, key: str) -> list[dict]:
+    """Daily rows with raw and adjusted prices. A broker without raw closes values past days with them."""
     import requests
 
     response = requests.get(
         f"https://api.tiingo.com/tiingo/daily/{symbol}/prices",
-        params={"startDate": start.isoformat(), "endDate": signal.isoformat(), "format": "json"},
+        params={"startDate": start.isoformat(), "endDate": end.isoformat(), "format": "json"},
         headers={"Authorization": "Token " + key}, timeout=15, allow_redirects=False,
     )
     if response.status_code != 200:
         raise ValueError("history_unavailable")
+    return response.json()
+
+
+def _prices(symbol: str, start: date, signal: date, key: str) -> dict[date, float]:
     prices = {}
-    for row in response.json():
+    for row in daily_rows(symbol, start, signal, key):
         day = date.fromisoformat(row["date"][:10])
         if day > signal:
             continue

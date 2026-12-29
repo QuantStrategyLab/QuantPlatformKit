@@ -54,7 +54,7 @@ def rig(monkeypatch, capsys):
         report["funds"] = len(symbols)
         ctx.b.account()
 
-    adapter = Row(currency="USD", calendar="NYSE", timezone="America/New_York", simulated_account=True)
+    adapter = Row(currency="USD", calendar="NYSE", timezone="America/New_York")
     platform = job.Platform("example", lambda cfg: adapter, connect, closes, probe)
 
     def read(self, ref, *, project_id):

@@ -44,7 +44,7 @@ class Platform:
     """What a platform supplies. Its broker session must not expose a write method of the SDK."""
 
     name: str
-    adapter: Callable[[Config], Any]  # Parsed settings with currency, calendar, timezone and simulated_account.
+    adapter: Callable[[Config], Any]  # Parsed settings with currency, calendar and timezone.
     connect: Callable[[Config, Any, State | None], Any]
     closes: Callable[[Any, Any, list[str]], dict]
     probe: Callable[[Config, Any, list[str], dict], None]
@@ -147,7 +147,7 @@ def _observe(platform, cfg, adapter, store, at):
     return runner.run(journal, broker, limits, runner.Settings(cfg.lane, adapter.currency, adapter.calendar, adapter.timezone),
                       now=now, closes=lambda day: platform.closes(broker.broker, day, sorted(broker.symbols)),
                       history_key=secret(cfg.history_secret),
-                      read_stop=lambda: _permit(store, cfg.stop, adapter.simulated_account),
+                      read_stop=lambda: _permit(store, cfg.stop, broker.capabilities.simulated_account),
                       read_halt=lambda: store.read_text(cfg.halt))
 
 
