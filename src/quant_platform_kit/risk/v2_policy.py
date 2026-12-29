@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -168,6 +168,8 @@ def _build_policy(spec: Mapping[str, Any]) -> tuple[V2RegimePolicy, str, float]:
 
 
 _V2_RISK_TIERS = ("CAPITAL_PRESERVATION", "BALANCED_COMPOUNDING", "GROWTH_COMPOUNDING")
+LOSS_LIMIT_BUDGETS = MappingProxyType({f"LOSS_LIMIT_{p}": p / 100 for p in (15, 20, 25, 30, 35, 40)})
+V2_PILOT_TIERS = (*_V2_RISK_TIERS, *LOSS_LIMIT_BUDGETS)
 _EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
     "CAPITAL_PRESERVATION": Decimal("0.15"),
     "BALANCED_COMPOUNDING": Decimal("0.30"),
@@ -492,7 +494,10 @@ class V2PolicySpec:
             raise V2PolicySpecError("clock_started must remain false until V2-S2 authorization")
 
     def capital_scaling_config(self, tier_name: str) -> CapitalScalingConfig:
-        """Return the validated OD-12 CapitalScalingConfig for a named risk tier."""
+        """Named tiers scale with deposits. A loss limit is the user's own budget and never does."""
+        if tier_name in LOSS_LIMIT_BUDGETS and self.tier_scaling_configs:
+            base = self.tier_scaling_configs["CAPITAL_PRESERVATION"]
+            return replace(base, dd_budget=LOSS_LIMIT_BUDGETS[tier_name], k=0.0)
         if tier_name not in self.tier_scaling_configs:
             raise V2PolicySpecError(f"unknown or unconfigured risk tier: {tier_name!r}")
         return self.tier_scaling_configs[tier_name]

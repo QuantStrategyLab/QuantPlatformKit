@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from portfolio_book_support import (
-    DAY, PLAN_LIMITS as LIMITS, TABLE, TABLE9, _book as trend_book, _document,
+    DAY, PLAN_LIMITS as LIMITS, TABLE, TABLE9, TREND, _book as trend_book, _document,
     _snapshot, _working, initial_signal, limits_for,
 )
 from quant_platform_kit.common.jsonio import canonical_json_bytes
@@ -19,6 +19,8 @@ from quant_platform_kit.portfolio_book.plan import build_pilot_planner, scaling_
 from quant_platform_kit.portfolio_book.signals import Checkpoint, checkpoint_weights
 from quant_platform_kit.risk import load_v2_policy
 from quant_platform_kit.risk.capital_scaling import RiskAction
+from quant_platform_kit.risk.pilot_execution_limits import PilotLimitError
+from quant_platform_kit.risk.v2_policy import V2PolicySpecError
 
 pytest.importorskip("pandas_market_calendars")
 
@@ -343,6 +345,45 @@ def prices(monkeypatch):
 
 def _fresh(day=DAY):
     return signals.fresh_start(day, replace(LIMITS, initial_nav_usd=Decimal(2000)), KEY)
+
+
+@pytest.mark.parametrize("tier", ["LOSS_LIMIT_50", "LOSS_LIMIT_33", "LOSS_LIMIT_035", "loss_limit_30", ""])
+def test_unknown_tier_refused_by_policy_approval_and_checkpoint(tier):
+    with pytest.raises(V2PolicySpecError):
+        load_v2_policy().capital_scaling_config(tier)
+    with pytest.raises(PilotLimitError):
+        limits_for(data=dict(_document(), risk_tier=tier))
+    with pytest.raises(ValueError):
+        signals.SignalState.decode(dict(initial_signal().encode(), risk_tier=tier))
+
+
+@pytest.mark.parametrize("tier,reference,floor", [
+    ("CAPITAL_PRESERVATION", .35, 1500), ("BALANCED_COMPOUNDING", .65, 1500),
+    ("GROWTH_COMPOUNDING", 1., 1500),
+    ("LOSS_LIMIT_15", .35, 1000), ("LOSS_LIMIT_20", .45, 1000),
+    ("LOSS_LIMIT_25", .55, 1000), ("LOSS_LIMIT_30", .65, 1000),
+    ("LOSS_LIMIT_35", .75, 1000), ("LOSS_LIMIT_40", .90, 1000),
+])
+def test_registered_risk_on_full_book(prices, tier, reference, floor):
+    prices["SPY"][ANCHOR] = 110.
+    data = dict(_document(), risk_tier=tier, lambda_ref=reference, trend=dict(TREND, shy_floor_bps=floor))
+    with pytest.raises(PilotLimitError):
+        limits_for(data=dict(data, lambda_ref=.50))
+    limits = limits_for(data=data)
+    state = signals.fresh_start(DAY, limits, KEY)
+    assert signals.parse_signal(state.dump("example"), "example", tier) == state
+    scaling = scaling_decision(state.scaling)
+    assert state.regime_risk_on and scaling.lambda_eff == reference
+    book = replace(trend_book(), sizing_nav=Decimal(1000))
+    weights = checkpoint_weights(state, book, scaling, TABLE9, KEY)
+    assert not weights.used_simplified_fallback
+    plan = build_pilot_planner(lambda *_: weights)(SIGNAL, book, limits, scaling)
+    assert plan.is_valid and plan.orders and plan.targets == plan.frozen_targets
+    assert weights.full_target_weights.get("SHY", 0) == round(1 - reference, 12)
+    debit = min(.10, max(0., 1 - reference - floor / 10_000))
+    assert float(plan.targets.get("DBMF", 0)) == pytest.approx(debit)
+    assert float(plan.targets.get("SHY", 0)) == pytest.approx(1 - reference - debit)
+    assert float(plan.targets["SCHD"]) == pytest.approx(.30 * reference)
 
 
 @pytest.mark.parametrize("risk_on", [False, True])

@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_CEILING
 from quant_platform_kit.common.models import OrderIntent
 from quant_platform_kit.risk.whole_share import deviation_pp
 
-from .plan import _children, _core_weights, _orders, _simplified_within_caps, _substitute, _transfer
+from .plan import _children, _core_weights, _orders, _shy_floor, _simplified_within_caps, _substitute, _transfer
 from .pricing import limit_price
 from .models import PilotPlan
 
@@ -30,7 +30,7 @@ def _allocation(weights, limits, off):
     table = limits.substitution_table
     core = _core_weights(weights, table)
     if limits.trend:
-        _, core, _ = _transfer(core, core, off)
+        _, core, _ = _transfer(core, core, off, _shy_floor(limits.trend))
     return _substitute(core, table)
 
 

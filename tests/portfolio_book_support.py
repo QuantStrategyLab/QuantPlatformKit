@@ -155,7 +155,7 @@ TABLE9 = TABLE | {"DBMF": "DBMF"}
 
 def _document(data=LIMITS, table=TABLE9):
     return data | dict(
-        trend=TREND, allowed_symbols=list(table.values()), max_positions=9,
+        trend=data.get("trend", TREND), allowed_symbols=list(table.values()), max_positions=9,
         substitution_table=table, substitution_digest=substitution_digest(table),
         execution_universe={s: dict(signal_symbol=t, con_id=i, primary_exchange="TEST")
                             for i, (t, s) in enumerate(table.items(), 1)},
@@ -184,7 +184,8 @@ def _approval(start=NOW, replaces=None, **terms):
                                          combined_max_loss="90"))
     data = _document(LIMITS | window | terms | dict(cap_record_digest=parse_pilot_cap_record(cap).digest,
                                            books=["full", "simplified"]))
-    data["lower_limits"] = data | dict(current_step=2, risk_tier="CAPITAL_PRESERVATION", lambda_ref=.35)
+    lowest = "LOSS_LIMIT_15" if data["risk_tier"].startswith("LOSS_LIMIT_") else "CAPITAL_PRESERVATION"
+    data["lower_limits"] = data | dict(current_step=2, risk_tier=lowest, lambda_ref=.35)
     return cap, limits_for(cap=cap, data=data, now=start)
 
 

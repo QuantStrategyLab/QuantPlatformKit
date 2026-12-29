@@ -275,6 +275,8 @@ class _Call:
     def roll(self):
         state, limits, c = self.state, self.limits, self.currency
         signal, risk = signal_state.SignalState.decode(state.signal), state.risk
+        if signal.risk_tier != schedule.active(limits, risk).risk_tier:
+            self.wait = self.wait or "approval_changed"  # Watch losses and cancel buys, but place nothing.
         self.pending = self.broker.capabilities.max_pending_fee * sum(f.fee is None for f in state.fills.values())
         if self.wait or not self.observable:
             self.limits, self.signal = schedule.active(limits, risk), signal
@@ -498,7 +500,8 @@ class _Call:
     def tend(self, now):
         a = self.working[0]
         row = self.state.orders[a.matched]
-        urgent = a.order.side == "buy" and (self.locked or self.expired or not schedule.allowed(self.state.risk, a.order))
+        urgent = a.order.side == "buy" and (self.locked or self.expired or self.wait == "approval_changed"
+                                             or not schedule.allowed(self.state.risk, a.order))
         if (self.cfg.lane != "shadow" and a.cancel != "accepted" and row.filled < row.order.quantity
                 and (urgent or now >= self.cutoff or now - row.at >= timedelta(minutes=self.cfg.cancel_minutes))):
             return self.dispatch(a)

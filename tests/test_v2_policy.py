@@ -11,6 +11,7 @@ from quant_platform_kit.risk import (
     load_v2_policy,
     verify_v2_shadow_candidate,
 )
+from quant_platform_kit.risk.capital_scaling import advance_capital_scaling
 from quant_platform_kit.risk.v2_policy import (
     GENESIS_PREV_RECORD_SHA256,
     V2PolicySpecError,
@@ -441,6 +442,23 @@ def test_e3_freeze_package_matches_calibrated_tiers_and_capital_scaling() -> Non
         spec.spec["drawdown_action_table"]["full"]["sticky_hold"] = False  # type: ignore[index]
     assert spec.spec["drawdown_action_table"]["full"]["sticky_hold"] is True
     assert spec.spec["tax_config"]["default_enabled"] is False
+
+
+@pytest.mark.parametrize("percent,exposure", [(15, .35), (20, .45), (25, .55), (30, .65), (35, .75), (40, .90)])
+def test_loss_limit_ignores_deposits(percent, exposure):
+    spec = load_v2_policy()
+    cfg = spec.capital_scaling_config(f"LOSS_LIMIT_{percent}")
+    state = None
+    for nav in (2_000, 50_000, 500_000, 3_200_000):
+        assert cfg.dd_eff(nav) == percent / 100
+        decision = advance_capital_scaling(
+            state, config=cfg, curve=spec.lambda_curve, nav_s=nav, twr_index=1., rebalance=True,
+            initial_peak_index=1., initial_peak_nav_s=2_000,
+        )
+        assert decision.lambda_eff == exposure
+        state = decision.state
+    assert spec.capital_scaling_config("BALANCED_COMPOUNDING").dd_eff(100_000) == pytest.approx(.27)
+    assert spec.tier_scaling_configs.keys() == spec.spec["risk_tiers"].keys()
 
 
 def test_e3_spec_rejects_invalid_mutations_and_stripped_freeze_sections(tmp_path: Path) -> None:

@@ -31,6 +31,20 @@ def test_closed_terms(terms):
         parse(approved() | {"trend": terms})
 
 
+@pytest.mark.parametrize("tier,reference", [
+    ("CAPITAL_PRESERVATION", .35), ("BALANCED_COMPOUNDING", .65), ("GROWTH_COMPOUNDING", 1.),
+])
+def test_named_tier_requires_original_floor(tier, reference):
+    with pytest.raises(PilotLimitError):
+        parse(dict(approved(), risk_tier=tier, lambda_ref=reference, trend=dict(TREND, shy_floor_bps=1000)))
+
+
+@pytest.mark.parametrize("floor", [1000., 1500., "1000", True, 999, 1001])
+def test_label_requires_exact_floor(floor):
+    with pytest.raises(PilotLimitError):
+        parse(dict(approved(), risk_tier="LOSS_LIMIT_30", trend=dict(TREND, shy_floor_bps=floor)))
+
+
 def test_duplicate_nested_term():
     raw = json.dumps(approved()).replace('"base_bps": 1000', '"base_bps": 1000, "base_bps": 1000')
     with pytest.raises(PilotLimitError):
@@ -100,17 +114,19 @@ def test_dbmf_bound_and_full_exposure():
         assert not check(order, approval=replace(limits, **override), **facts).allowed
 
 
-def test_persisted_terms_cannot_be_removed_or_added(tmp_path):
-    limits = parse(approved())
+@pytest.mark.parametrize("tier,floor", [("BALANCED_COMPOUNDING", 1500), ("LOSS_LIMIT_30", 1000)])
+def test_persisted_terms_cannot_be_removed_or_added(tmp_path, tier, floor):
+    trend = dict(TREND, shy_floor_bps=floor)
+    limits = parse(dict(approved(), risk_tier=tier, trend=trend))
     terms = _execution_limits(limits)
     legacy = _execution_limits(replace(limits, trend=None))
-    assert terms == legacy | {"trend": TREND} and "trend" not in legacy
+    assert terms == legacy | {"trend": trend} and "trend" not in legacy
     assert _limits_within(terms, terms) and _limits_within(legacy, legacy)
     assert not _limits_within(terms, legacy) and not _limits_within(legacy, terms)
-    assert not _limits_within(terms, terms | {"trend": TREND | {"base_bps": 500}})
+    assert not _limits_within(terms, terms | {"trend": trend | {"base_bps": 500}})
     risk = guard(tmp_path, config=(CAP_RAW, limits), initialize=True)
     state = risk.read_state()
     assert state.execution_limits == terms and risk._approved(_parse(state._dump()))
-    for bad in ({"trend": None}, {"trend": TREND | {"base_bps": 1000.0}}, {"extra": 1}):
+    for bad in ({"trend": None}, {"trend": trend | {"base_bps": 1000.0}}, {"extra": 1}):
         with pytest.raises(PilotCapRejected):
             _parse(replace(state, execution_limits=terms | bad)._dump())

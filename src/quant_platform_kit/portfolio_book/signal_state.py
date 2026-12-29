@@ -17,6 +17,7 @@ from quant_platform_kit.risk.capital_scaling import (
     CapitalScalingState, RiskAction, advance_capital_scaling, nav_s_from_net_deposits,
 )
 from quant_platform_kit.risk.pilot_execution_limits import PilotExecutionLimits
+from quant_platform_kit.risk.v2_policy import V2_PILOT_TIERS
 
 from .plan import PilotScalingState, scaling_decision
 from .signal_inputs import SYMBOLS, month_end_for, registration_inputs, signal_date_for, signal_inputs
@@ -111,6 +112,7 @@ class SignalState:
         return state
 
     def validate(self) -> None:
+        _require(self.risk_tier in V2_PILOT_TIERS)
         h = self.hwm
         _require(type(h.underwater_sessions) is int and h.underwater_sessions >= 0)
         _require(type(h.external_reserve_h_usd) in (int, float) and h.external_reserve_h_usd == 0)

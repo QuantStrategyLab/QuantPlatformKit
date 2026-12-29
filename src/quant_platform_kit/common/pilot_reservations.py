@@ -164,7 +164,7 @@ def _check_terms(data):
     else:
         _check("history" not in data)
     if "trend" in terms:
-        _check(_valid_trend(terms["trend"]))
+        _check(_valid_trend(terms["trend"], terms["risk_tier"]))
 
 
 def _parse(text: str | None) -> PilotRiskState:

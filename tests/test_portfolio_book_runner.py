@@ -12,6 +12,7 @@ import pytest
 
 from portfolio_book_market import Job, START, approval, offline, runner
 from portfolio_book_simulator import Crash
+from portfolio_book_support import TREND, _approval
 from quant_platform_kit.common.runtime_control_client import RuntimeControlDecision
 from quant_platform_kit.portfolio_book.broker import Answer, Order
 from quant_platform_kit.portfolio_book.reconciliation import balances
@@ -275,10 +276,47 @@ def test_foreign_orders_never_cancel_or_consume_turnover():
     assert j.run()["reason"] == "no_order"
 
 
-def test_daily_loss_clears_only_on_roll_maximum_waits_for_month_and_can_end():
-    j = Job()
+def test_tighter_approval_cannot_reuse_a_higher_exposure_checkpoint():
+    j = Job(limits=_approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90)[1])
+    j.stop = replace(j.stop, enabled=False)
+    assert j.run()["reason"] == "manual_stop"
+    j.limits = _approval(risk_tier="LOSS_LIMIT_20", lambda_ref=.45)[1]
+    j.stop = replace(j.stop, enabled=True)
+    assert j.run()["reason"] == "approval_changed" and not j.b.sent
+
+
+def test_changed_loss_limit_still_latches_a_loss_and_cancels_the_buy():
+    first = _approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90)[1]
+    j = Job(limits=first)
+    j.b.outcome = "working"
+    assert j.run()["reason"] == "order_accepted" and j.b.sent[-1][0].side == "buy"
+    j.b.movement("fee", -90, "USD")
+    j.limits = _approval(risk_tier="LOSS_LIMIT_20", lambda_ref=.45)[1]
+    sent = len(j.b.sent)
+    result = j.run()
+    assert result["cumulative_locked"] and result["reason"] == "cancel_accepted" and len(j.b.sent) == sent
+    j.limits = first
+    for _ in range(3):
+        assert j.run()["cumulative_locked"]
+    assert all(order.side == "sell" for order, _ in j.b.sent[sent:])
+
+
+@pytest.mark.parametrize("tier,reference,floor", [
+    ("BALANCED_COMPOUNDING", .65, 1500), ("LOSS_LIMIT_15", .35, 1000), ("LOSS_LIMIT_20", .45, 1000),
+    ("LOSS_LIMIT_25", .55, 1000), ("LOSS_LIMIT_30", .65, 1000),
+    ("LOSS_LIMIT_35", .75, 1000), ("LOSS_LIMIT_40", .90, 1000),
+])
+def test_daily_loss_clears_only_on_roll_maximum_waits_for_month_and_can_end(tier, reference, floor):
+    _, limits = _approval(START - timedelta(hours=1), max_daily_turnover_usd="2000", no_trade_band_bps=25,
+                          risk_tier=tier, lambda_ref=reference, trend=dict(TREND, shy_floor_bps=floor))
+    j = Job(limits=limits)
     j.finish()
     b = j.b
+    signal = j.j.head().signal
+    assert signal["risk_tier"] == tier and signal["book"]["choice"] == "full"
+    assert signal["scaling"]["state"]["lambda_index"] == round(reference * 20)
+    assert b.sent and b.positions and all(order.side == "buy" for order, _ in b.sent)
+    assert ("DBMF" in b.positions) == (reference < .90)
     b.tick(NEXT)
     b.movement("fee", -20, "USD")
     assert j.run()["daily_locked"]
@@ -295,7 +333,9 @@ def test_daily_loss_clears_only_on_roll_maximum_waits_for_month_and_can_end():
     lower = j.run()
     assert lower["schedule"]["step"] == 2 and not lower["cumulative_locked"]
     assert D(lower["schedule"]["floor"]) == -90
-    assert j.j.head().signal["risk_tier"] == "CAPITAL_PRESERVATION"
+    assert j.j.head().signal["risk_tier"] == limits.lower_limits.risk_tier
+    assert j.j.head().signal["scaling"]["state"]["lambda_index"] == 7 <= round(reference * 20)
+    assert lower["schedule"]["dd_eff_current"] == .15
     b.movement("fee", -40, "USD")
     count = len(b.sent)
     ended = j.finish()

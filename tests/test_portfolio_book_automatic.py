@@ -7,7 +7,7 @@ import random
 import pytest
 
 from portfolio_book_support import (
-    DAY, NOW, SCALING, SPEC, TABLE9, _approval, _book, _document, _snapshot, initial_signal, limits_for,
+    DAY, NOW, SCALING, SPEC, TABLE9, TREND, _approval, _book, _document, _snapshot, initial_signal, limits_for,
 )
 from quant_platform_kit.portfolio_book.automatic import mandatory, monthly, select_book, sized
 from quant_platform_kit.portfolio_book.plan import PilotScalingState, V2Weights, _transfer, build_pilot_planner
@@ -22,16 +22,29 @@ def _plan(core, *, full=None, fallback=False, off=False, book=None, limits=None)
     )
 
 
-def test_every_shy_basis_point():
+@pytest.mark.parametrize("bps_floor", [1000, 1500])
+def test_every_shy_basis_point(bps_floor):
+    floor = D(bps_floor) / 10000
     for bps in range(10001):
         shy = D(bps) / 10000
         original = {"SHY": shy, "SCHD": 1 - shy}
-        reference, result, debit = _transfer(original, original, False)
-        assert debit == D(min(1000, max(0, bps - 1500))) / 10000
+        reference, result, debit = _transfer(original, original, False, floor)
+        assert debit == D(min(1000, max(0, bps - bps_floor))) / 10000
         assert result == reference and result.get("DBMF", 0) == debit
-        assert result["SHY"] == shy - debit >= min(shy, D(".15"))
+        assert result["SHY"] == shy - debit >= min(shy, floor)
         assert sum(result.values()) == 1 and result["SCHD"] == 1 - shy
         assert original == {"SHY": shy, "SCHD": 1 - shy}
+
+
+@pytest.mark.parametrize("bps,expected", [(1000, ".06"), (1500, ".01")])
+def test_signed_floor_in_both_planners(bps, expected):
+    _, terms = _approval(risk_tier="LOSS_LIMIT_40", lambda_ref=.90, trend=dict(TREND, shy_floor_bps=bps))
+    core = {"SHY": D(".16"), "SCHD": D(".84")}
+    for step in (terms, terms.lower_limits):
+        plan = _plan(core, limits=step)
+        assert plan.is_valid and plan.targets == {"SHY": D(bps) / 10000, "DBMF": D(expected), "SCHD": D(".84")}
+        targets, eligible, proof = select_book(core, core, sized(_book(), step, None), step, False, None)
+        assert eligible and proof["choice"] == "full" and targets == plan.targets
 
 
 @pytest.mark.parametrize("qqq", ["QNDX", "QQQM"])
