@@ -49,6 +49,7 @@
 ## Architecture decisions
 
 - [ADR 0001 — Recording architectural decisions](adr/0001-record-architecture-decisions.md)
+- [ADR 0002 — Merging combo strategies into the domain packages](adr/0002-combo-merge-into-strategy-packages.md)
 - [ADR 0003 — Staging dependency pins](adr/0003-shared-qpk-pin-mechanism.md)
 - [ADR 0004 — Sharing the platform strategy loader](adr/0004-strategy-loader-unification.md)
 - [ADR 0005 — Research isolation and authorization](adr/0005-research-control-plane.md)
