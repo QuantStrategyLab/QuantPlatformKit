@@ -113,6 +113,26 @@ def test_wrong_settings_touch_nothing(rig, monkeypatch, key, value):
     assert not rig.connected
 
 
+@pytest.mark.parametrize("fault", ["minimum", "lower_label", "named_lower", "mismatched_floor", "named_floor"])
+def test_invalid_step_down_refused_before_the_broker(rig, fault):
+    data = json.loads(rig.store.data["limits"])
+    lower = data["lower_limits"]
+    if fault == "minimum":
+        data.update(risk_tier="CAPITAL_PRESERVATION", lambda_ref=.35)
+    elif fault == "lower_label":
+        lower["risk_tier"] = "LOSS_LIMIT_15"
+    elif fault == "named_lower":
+        data["risk_tier"] = "LOSS_LIMIT_30"
+    else:
+        lower["trend"]["shy_floor_bps"] = 1000
+        if fault == "mismatched_floor":
+            data["risk_tier"], lower["risk_tier"] = "LOSS_LIMIT_30", "LOSS_LIMIT_15"
+        else:
+            data["trend"]["shy_floor_bps"] = 1000
+    rig.store.data["limits"] = json.dumps(data)
+    assert rig.launch()["reason"] == "approval_invalid" and not rig.connected
+
+
 def test_refusals_before_the_broker(rig):
     rig.store.data.update(documents("other"))
     assert rig.launch()["reason"] == "approval_invalid"

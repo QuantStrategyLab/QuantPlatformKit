@@ -8,7 +8,7 @@ broker-day coverage and quote sources before supplying these facts.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Context, Decimal, Inexact, ROUND_CEILING, localcontext
 import json
@@ -16,6 +16,7 @@ from types import MappingProxyType
 
 from quant_platform_kit.common.jsonio import _reject_duplicate_keys, _reject_non_finite_constant
 from quant_platform_kit.common.models import OrderIntent
+from quant_platform_kit.risk._loss_limits import _lambda_ref, _lower, _valid_trend
 from quant_platform_kit.risk._pilot_execution_universe import (
     parse_execution_universe,
     parse_substitution_table,
@@ -116,11 +117,6 @@ class PilotExecutionLimits:
         return floor if self.books and floor is not None else -self.cap_record.max_loss
 
 
-def _valid_trend(value: object) -> bool:
-    terms = {"symbol": "DBMF", "base_bps": 1000, "max_bps": 1000, "shy_floor_bps": 1500}
-    return isinstance(value, Mapping) and value == terms and all(type(value[k]) is type(v) for k, v in terms.items())
-
-
 def _require(condition: bool, code: str = _APPROVAL) -> None:
     if not condition:
         raise PilotLimitError(code)
@@ -157,21 +153,6 @@ def permits(limits: PilotExecutionLimits, now: datetime, *, reduction: bool) -> 
     return _valid_at(cap, now) or bool(reduction and cap.lower and cap.signed_at <= now)
 
 
-def _lower(data, cap, binding, spec, now):
-    if not cap.lower:
-        _require("lower_limits" not in data and "books" not in data)
-        return
-    books = data["books"] = _names(data["books"])
-    _require(books in ({"full"}, {"full", "simplified"}))
-    if cap.step == 2:
-        _require("lower_limits" not in data and data["risk_tier"] == "CAPITAL_PRESERVATION")
-        return
-    raw = data.pop("lower_limits")
-    _require(data["risk_tier"] != "CAPITAL_PRESERVATION" and isinstance(raw, dict))
-    second = replace(cap, step=2, max_capital=cap.lower[0], max_loss=cap.lower[1])
-    data["lower_limits"] = _parse_limits(raw, binding, second, spec, now)
-
-
 def parse_pilot_execution_limits(
     raw: str, *, binding: PilotCapBinding, cap_record: PilotCapRecord,
     spec: V2PolicySpec, now: datetime,
@@ -197,7 +178,7 @@ def parse_pilot_execution_limits(
 def _products(data, spec, capital):
     symbols = data["allowed_symbols"] = _names(data["allowed_symbols"])
     if "trend" in data:
-        _require(_valid_trend(data["trend"]) and {"DBMF", "SHY"} <= symbols)
+        _require(_valid_trend(data["trend"], data["risk_tier"]) and {"DBMF", "SHY"} <= symbols)
         data["trend"] = MappingProxyType(data["trend"])
     table = data["substitution_table"] = parse_substitution_table(
         data["substitution_table"], data["substitution_digest"], spec, trend="trend" in data,
@@ -235,9 +216,8 @@ def _identity(data, binding, cap_record, spec):
         "max_loss_reapproval", "stop_recovery", "fuse_source", "calendar_version",
     ):
         _require(_text(data[key]))
-    tier = spec.spec["risk_tiers"][data["risk_tier"]]
     data["lambda_ref"] = _positive(data["lambda_ref"])
-    _require(data["lambda_ref"] == exact_decimal(tier["lambda_ref"], "lambda_ref"))
+    _require(data["lambda_ref"] == _lambda_ref(spec, data["risk_tier"]))
 
 
 def _parse_limits(data, binding, cap_record, spec, now):
@@ -513,7 +493,7 @@ def evaluate_symbol_exposure(
         _require(order.account_id in (None, facts.account_id), "ACCOUNT_MISMATCH")
         _require(order.symbol in limits.allowed_symbols, _SYMBOL)
         if order.symbol == "DBMF" and order.side == "buy":
-            _require(_valid_trend(limits.trend), _APPROVAL)
+            _require(_valid_trend(limits.trend, limits.risk_tier), _APPROVAL)
         quote = facts.quotes.get(order.symbol)
         bound = order_notional_bound(order, quote=quote, execution_price_upper_bound=execution_price_upper_bound)
         with localcontext(_CONTEXT):

@@ -92,5 +92,5 @@ def build_v2_simplified_target_weights(
 
     _add(bucket_a_symbol if regime_risk_on else cash_proxy, (1.0 - bucket_b_weight) * lambda_value)
     _add(bucket_b_symbol, bucket_b_weight * lambda_value)
-    _add(cash_proxy, 1.0 - lambda_value)
+    _add(cash_proxy, round(1.0 - lambda_value, 12))
     return {symbol: weights[symbol] for symbol in sorted(weights)}

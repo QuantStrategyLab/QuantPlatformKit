@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -26,6 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from quant_platform_kit.common.jsonio import canonical_json_bytes, strict_json_loads
+from quant_platform_kit.risk._loss_limits import EXPECTED_TIER_DD_BUDGETS, LOSS_LIMIT_BUDGETS, _V2_RISK_TIERS
 from quant_platform_kit.risk.capital_scaling import (
     BLOCK_LENGTHS,
     BUCKET_D_MAX_WEIGHT,
@@ -167,12 +168,6 @@ def _build_policy(spec: Mapping[str, Any]) -> tuple[V2RegimePolicy, str, float]:
     return policy, bucket_b_symbol, bucket_b_weight
 
 
-_V2_RISK_TIERS = ("CAPITAL_PRESERVATION", "BALANCED_COMPOUNDING", "GROWTH_COMPOUNDING")
-_EXPECTED_TIER_DD_BUDGETS: dict[str, Decimal] = {
-    "CAPITAL_PRESERVATION": Decimal("0.15"),
-    "BALANCED_COMPOUNDING": Decimal("0.30"),
-    "GROWTH_COMPOUNDING": Decimal("0.50"),
-}
 _SMOOTHING_MODES = frozenset({"net_deposits", "mean_63_sessions"})
 _BLOCK_KEY_SET = frozenset(str(b) for b in BLOCK_LENGTHS)
 _EXPECTED_RECHECK_TRIGGERS = frozenset(
@@ -344,9 +339,9 @@ def _validate_risk_tiers_and_scaling(
     for tier_name in _V2_RISK_TIERS:
         tier = _require_mapping(tiers.get(tier_name), f"risk_tiers.{tier_name}")
         dd_budget = _require_finite(tier.get("dd_budget"), f"risk_tiers.{tier_name}.dd_budget")
-        if Decimal(str(dd_budget)) != _EXPECTED_TIER_DD_BUDGETS[tier_name]:
+        if Decimal(str(dd_budget)) != EXPECTED_TIER_DD_BUDGETS[tier_name]:
             raise V2PolicySpecError(
-                f"risk_tiers.{tier_name}.dd_budget must be {_EXPECTED_TIER_DD_BUDGETS[tier_name]}"
+                f"risk_tiers.{tier_name}.dd_budget must be {EXPECTED_TIER_DD_BUDGETS[tier_name]}"
             )
         lambda_ref = _require_finite(tier.get("lambda_ref"), f"risk_tiers.{tier_name}.lambda_ref")
         selected = curve.select(dd_budget)
@@ -492,7 +487,10 @@ class V2PolicySpec:
             raise V2PolicySpecError("clock_started must remain false until V2-S2 authorization")
 
     def capital_scaling_config(self, tier_name: str) -> CapitalScalingConfig:
-        """Return the validated OD-12 CapitalScalingConfig for a named risk tier."""
+        """Named tiers scale with deposits. A loss limit is the user's own budget and never does."""
+        if tier_name in LOSS_LIMIT_BUDGETS and self.tier_scaling_configs:
+            base = self.tier_scaling_configs["CAPITAL_PRESERVATION"]
+            return replace(base, dd_budget=LOSS_LIMIT_BUDGETS[tier_name], k=0.0)
         if tier_name not in self.tier_scaling_configs:
             raise V2PolicySpecError(f"unknown or unconfigured risk tier: {tier_name!r}")
         return self.tier_scaling_configs[tier_name]

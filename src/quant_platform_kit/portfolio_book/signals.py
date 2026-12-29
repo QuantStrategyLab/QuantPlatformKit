@@ -70,7 +70,7 @@ def _weights(
         return V2Weights({}, {}, True, ())
     cash = spec.policy.cash_proxy
     full = {s: fraction * float(w) for s, w in target.target_weights.items()}
-    full[cash] = full.get(cash, 0.0) + (1.0 - fraction)
+    full[cash] = full.get(cash, 0.0) + round(1.0 - fraction, 12)  # 1 - 0.9 is not 0.1
     full = {s: w for s, w in sorted(full.items()) if w > 0.0}
     if snapshot.sizing_nav is not None:
         return V2Weights(full, full, True, ())

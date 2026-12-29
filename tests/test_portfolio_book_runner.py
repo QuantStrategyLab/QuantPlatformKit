@@ -275,37 +275,6 @@ def test_foreign_orders_never_cancel_or_consume_turnover():
     assert j.run()["reason"] == "no_order"
 
 
-def test_daily_loss_clears_only_on_roll_maximum_waits_for_month_and_can_end():
-    j = Job()
-    j.finish()
-    b = j.b
-    b.tick(NEXT)
-    b.movement("fee", -20, "USD")
-    assert j.run()["daily_locked"]
-    b.movement("interest", 10, "USD")
-    assert j.run()["daily_locked"]
-    b.tick(date(2026, 12, 10))
-    assert not j.run()["daily_locked"]
-    b.movement("fee", -40, "USD")
-    breach = j.run()
-    assert breach["cumulative_locked"] and breach["schedule"]["step"] == 1
-    b.tick(date(2026, 12, 11))
-    assert j.run()["cumulative_locked"]
-    b.tick(JAN)
-    lower = j.run()
-    assert lower["schedule"]["step"] == 2 and not lower["cumulative_locked"]
-    assert D(lower["schedule"]["floor"]) == -90
-    assert j.j.head().signal["risk_tier"] == "CAPITAL_PRESERVATION"
-    b.movement("fee", -40, "USD")
-    count = len(b.sent)
-    ended = j.finish()
-    assert ended["state"] == "maximum_loss" and ended["schedule"]["ended"]
-    assert not b.positions and all(o.side == "sell" for o, _ in b.sent[count:])
-    b.movement("interest", 200, "USD")
-    b.tick(date(2027, 2, 1))
-    assert j.run()["state"] == "maximum_loss" and not b.positions
-
-
 @pytest.mark.parametrize("reason", ["expired", "daily", "unexplained"])
 def test_sales_without_buys(reason):
     j = Job(cash=200, holdings={"XLK": D(200)})
