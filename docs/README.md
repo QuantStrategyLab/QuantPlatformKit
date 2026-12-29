@@ -33,6 +33,7 @@
 - [Read-only IBKR order and fill observations](ibkr-order-outcomes.md)
 - [Pending orders and journal watermarks](pending-order-evidence-v1.md)
 - [Portfolio book for API brokers: evidence, account journal and recovery](portfolio-book.md)
+- [Portfolio job: settings, deployment and access rights](portfolio-job.md)
 
 ## Reporting and research
 
