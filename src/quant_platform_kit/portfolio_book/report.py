@@ -12,7 +12,7 @@ import requests
 
 from quant_platform_kit.common.jsonio import strict_json_loads
 
-from .job import _require, now, secret
+from .job import _require, secret
 
 
 @dataclass(frozen=True)
