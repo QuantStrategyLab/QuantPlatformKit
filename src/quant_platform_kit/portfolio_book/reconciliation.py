@@ -48,7 +48,8 @@ def _index(history, since, previous):
     return rows
 
 
-def _check_orders(state, orders, fills, capabilities):
+def _check_fills(state, orders, fills, capabilities):
+    """Return the executed shares of each order."""
     quantities = {}
     for key, fill in fills.items():
         old = state.fills.get(key)
@@ -59,6 +60,11 @@ def _check_orders(state, orders, fills, capabilities):
         if fill.fee is None and capabilities.fee_at == "fill":
             raise ValueError
         _add(quantities, fill.order_id, fill.quantity)
+    return quantities
+
+
+def _check_orders(state, orders, fills, capabilities):
+    quantities = _check_fills(state, orders, fills, capabilities)
     for key, row in orders.items():
         old = state.orders.get(key)
         if old:
@@ -86,6 +92,20 @@ def _identify(state, tag, attempt, echoes, closed, claimed, day, zone):
                     and r.at.astimezone(zone).date() == day), default=None)
 
 
+def _answered(state, attempt, row, final):
+    """Check the broker's order against the attempt. Return whether its status is known."""
+    if row.status == "unknown":
+        if final:
+            raise ValueError
+        return False
+    if (row.order.symbol, row.order.side) != (attempt.order.symbol, attempt.order.side):
+        raise ValueError
+    whole = row.order == attempt.order and row.status == "filled" and row.filled == 1
+    if attempt.broker_id and attempt.smoke and whole:
+        state.tested = True
+    return True
+
+
 def _match(state, echoes, closed, start):
     zone = start.tzinfo
     claimed = {a.broker_id for a in state.attempts.values() if a.broker_id}
@@ -101,14 +121,7 @@ def _match(state, echoes, closed, start):
             pending |= not a.absent
             continue
         claimed.add(key)
-        if row.status == "unknown":
-            if final:
-                raise ValueError
-            pending = True
-        elif (row.order.symbol, row.order.side) != (a.order.symbol, a.order.side):
-            raise ValueError
-        elif a.broker_id and a.smoke and row.order == a.order and row.status == "filled" and row.filled == 1:
-            state.tested = True
+        pending |= not _answered(state, a, row, final)
     return pending
 
 
@@ -178,13 +191,8 @@ def _early(state, rows, zone):
     return totals
 
 
-def _movements(state, rows):
-    # While a difference is outstanding, replay even backdated postings.
-    # Keep just totals for the portion already in opening cash.
-    past = _summary(r for r in rows.values() if r.at < state.since)
-    delta = _summary(r for k, r in rows.items() if k not in state.movements)
-    if any(rows[key] != old for key, old in state.movements.items()):
-        raise ValueError
+def _refold(state, past, delta):
+    """Replace the postings already in opening cash by what the broker lists for the same days now."""
     for kind, amounts in state.folded.items():
         for currency, amount in amounts.items():
             if abs(past.get(kind, {}).get(currency, ZERO)) < abs(amount):
@@ -195,6 +203,25 @@ def _movements(state, rows):
         for currency, amount in amounts.items():
             _add(state.opening_cash, currency, amount)
     state.folded = past
+
+
+def _count(state, kind, currency, amount):
+    if kind in {"dividend", "tax", "interest"}:
+        _add(state.income, currency, amount)
+    elif kind == "fee":
+        _add(state.fees, currency, -amount)
+    elif kind in {"deposit", "withdrawal", "conversion"}:
+        _add(state.flows, currency, amount)
+
+
+def _movements(state, rows):
+    # While a difference is outstanding, replay even backdated postings.
+    # Keep just totals for the portion already in opening cash.
+    past = _summary(r for r in rows.values() if r.at < state.since)
+    delta = _summary(r for k, r in rows.items() if k not in state.movements)
+    if any(rows[key] != old for key, old in state.movements.items()):
+        raise ValueError
+    _refold(state, past, delta)
     state.movements = {k: r for k, r in rows.items() if r.at >= state.since}
     new = {}
     for bucket, amounts in delta.items():
@@ -204,12 +231,7 @@ def _movements(state, rows):
             if symbol and state.risk and (shares := balances(state)[1].get(symbol)):
                 h = state.risk.history
                 h["income"] = str(Decimal(h.get("income", "0")) + amount * Decimal(h.get("units", "1")) / shares)
-            if kind in {"dividend", "tax", "interest"}:
-                _add(state.income, currency, amount)
-            elif kind == "fee":
-                _add(state.fees, currency, -amount)
-            elif kind in {"deposit", "withdrawal", "conversion"}:
-                _add(state.flows, currency, amount)
+            _count(state, kind, currency, amount)
     return new
 
 
@@ -245,24 +267,17 @@ def _arriving(state, positions, held, start):
     return False
 
 
-def _settle(state, gaps, positions, held, marks, day, pending):
-    changes = held.copy()
-    for symbol, n in positions.items():
-        _add(changes, symbol, -n)
-    known = not pending and marks is not None
-    splits = _splits(state, positions, changes, marks) if known else {}
-    joint = bool(changes and gaps)
-    mature = {k: g.amount for k, g in gaps.items() if k in state.gaps
-              and state.gaps[k].day < day and state.gaps[k].amount == g.amount}
-    same = changes == state.share_gap and mature.keys() == gaps.keys() == state.gaps.keys()
-    since = min((g.day for g in state.gaps.values()), default=day)
-    state.gaps, state.share_gap = gaps, changes
-    if pending or (changes and not known) or (joint and not same):
-        return splits, None
-    booked = since, mature.copy(), changes if joint else {}, state.credits.copy()
+def _mature(state, gaps, day):
+    """The cash differences that did not change since an earlier day."""
+    return {k: g.amount for k, g in gaps.items() if k in state.gaps
+            and state.gaps[k].day < day and state.gaps[k].amount == g.amount}
+
+
+def _adjust(state, mature, changes, joint, marks, day):
+    """Move proved differences into the opening balances."""
     for key, amount in mature.items():
         _add(state.opening_cash, key, amount)
-        del gaps[key]
+        del state.gaps[key]
     for symbol, delta in changes.items():
         _add(state.opening_positions, symbol, delta)
         _add(mature if joint else state.flows, marks[symbol].currency, delta * marks[symbol].last_close)
@@ -270,12 +285,30 @@ def _settle(state, gaps, positions, held, marks, day, pending):
     for key, amount in mature.items():
         _add(state.credits if amount > 0 else state.losses, key, abs(amount))
         state.adjusted = day
+
+
+def _settle(state, gaps, positions, held, marks, day, pending):
+    changes = held.copy()
+    for symbol, n in positions.items():
+        _add(changes, symbol, -n)
+    known = not pending and marks is not None
+    splits = _splits(state, positions, changes, marks) if known else {}
+    joint = bool(changes and gaps)
+    mature = _mature(state, gaps, day)
+    same = changes == state.share_gap and mature.keys() == gaps.keys() == state.gaps.keys()
+    since = min((g.day for g in state.gaps.values()), default=day)
+    state.gaps, state.share_gap = gaps, changes
+    if pending or (changes and not known) or (joint and not same):
+        return splits, None
+    booked = since, mature.copy(), changes if joint else {}, state.credits.copy()
+    _adjust(state, mature, changes, joint, marks, day)
     if known:
         state.prices = {s: marks[s].price for s in held if s in marks}
     return splits, booked
 
 
-def _fold(state, start, rows):
+def _fold_start(state, start):
+    """The first day that an open order, a missing fee or an unanswered attempt still needs."""
     blocked = [r.at for r in state.orders.values() if r.status not in FINAL]
     blocked.extend(state.orders[f.order_id].at for f in state.fills.values() if f.fee is None)
     for attempt in state.attempts.values():
@@ -285,9 +318,11 @@ def _fold(state, start, rows):
     if blocked:
         earliest = min(blocked).astimezone(start.tzinfo)
         start = min(start, earliest.replace(hour=0, minute=0, second=0, microsecond=0))
-    crosses = any(state.orders[f.order_id].at < start <= f.at for f in state.fills.values())
-    if state.gaps or state.since >= start or crosses:
-        return
+    return start
+
+
+def _drop(state, start):
+    """Add the rows before the start to the opening balances and forget them."""
     for key, fill in list(state.fills.items()):
         if fill.at < start:
             _trade(state, fill, state.opening_cash, state.opening_positions)
@@ -298,6 +333,14 @@ def _fold(state, start, rows):
         if row.at < start:
             _add(state.opening_cash, row.currency, row.amount)
             del state.movements[key]
+
+
+def _fold(state, start, rows):
+    start = _fold_start(state, start)
+    crosses = any(state.orders[f.order_id].at < start <= f.at for f in state.fills.values())
+    if state.gaps or state.since >= start or crosses:
+        return
+    _drop(state, start)
     if state.adjusted and start.date() - state.adjusted > REVERSIBLE:
         for currency, amount in state.credits.items():
             _add(state.flows, currency, amount)
@@ -333,13 +376,8 @@ def _read(state, broker):
     return account, *(replace(h, rows=tuple(sorted(h.rows, key=lambda r: r.id))) for h in histories)
 
 
-def _book(state, evidence, caps, start, marks):
-    account, history, executions, movements = evidence
-    orders = _index(history, state.since, state.orders)
-    fills = _index(executions, state.since, state.fills)
-    rows = _index(movements, state.movement_since or state.since, state.movements)
-    _check_orders(state, orders, fills, caps)
-    held = {key: row.quantity for key, row in account.positions.items() if row.quantity}
+def _charges(state, orders, fills, zone):
+    """Book new fees. Return the changes of known fills, and those from before the last booked difference."""
     new, late = {}, {}
     for key, fill in fills.items():
         old = state.fills.get(key)
@@ -348,8 +386,19 @@ def _book(state, evidence, caps, start, marks):
         _add(state.fees, currency, change)
         if old and change:
             _add(new, (currency, change < 0), abs(change))
-            if state.adjusted and fill.at.astimezone(start.tzinfo).date() < state.adjusted:
+            if state.adjusted and fill.at.astimezone(zone).date() < state.adjusted:
                 _add(late, (currency, change < 0), abs(change))
+    return new, late
+
+
+def _book(state, evidence, caps, start, marks):
+    account, history, executions, movements = evidence
+    orders = _index(history, state.since, state.orders)
+    fills = _index(executions, state.since, state.fills)
+    rows = _index(movements, state.movement_since or state.since, state.movements)
+    _check_orders(state, orders, fills, caps)
+    held = {key: row.quantity for key, row in account.positions.items() if row.quantity}
+    new, late = _charges(state, orders, fills, start.tzinfo)
     state.orders, state.fills = orders, fills
     for sign, amounts in _early(state, rows.values(), start.tzinfo).items():
         for currency, amount in amounts.items():

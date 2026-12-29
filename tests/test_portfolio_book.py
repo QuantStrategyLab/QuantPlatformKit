@@ -330,39 +330,34 @@ def test_step_and_aware_time():
 
 def random_event(b, j, rng, event):
     held = int(b.positions.get(STOCK, 0))
-    if event == 0:
-        b.movement("deposit", rng.randrange(1, 80))
-    elif event == 1:
-        b.movement("withdrawal", -rng.randrange(1, 50))
-    elif event == 2:
-        b.movement("conversion", -3)
-        b.movement("conversion", 4, ALT)
-    elif event == 3:
-        b.movement("dividend", "1.37", ALT)
-        b.movement("tax", "-0.15", ALT)
-    elif event == 4:
-        b.movement("fee", "-0.09")
-    elif event == 5:
-        b.transfer(rng.randint(-held, 4))
-    elif event == 6 and held:
-        b.split("0.5" if held % 2 == 0 and held > 30 else 2)
-    elif event == 7:
-        b.movement("interest", "0.52")
-    else:
-        side = "sell" if held and event in (8, 9, 10) else "buy"
-        size = rng.randint(1, held) if side == "sell" else rng.randint(1, 6)
-        size = held if event == 9 and held else size
-        tag = f"order-{b.day.date()}" if event >= 10 else None
-        if tag:
-            reserve(j, b, size, side, tag)
-        key = b.place(side, size, tag)
-        if size > 1 and rng.choice([True, False]):
-            b.execute(key, 1)
-            check_truth(read(j, b).state, b)
-            size -= 1
-        fee = None if event == 11 else "0.03"
-        trade = b.execute(key, size, fee)
-        return trade if fee is None else None
+    simple = {0: lambda: b.movement("deposit", rng.randrange(1, 80)),
+              1: lambda: b.movement("withdrawal", -rng.randrange(1, 50)),
+              2: lambda: (b.movement("conversion", -3), b.movement("conversion", 4, ALT)),
+              3: lambda: (b.movement("dividend", "1.37", ALT), b.movement("tax", "-0.15", ALT)),
+              4: lambda: b.movement("fee", "-0.09"), 5: lambda: b.transfer(rng.randint(-held, 4)),
+              6: held and (lambda: b.split("0.5" if held % 2 == 0 and held > 30 else 2)),
+              7: lambda: b.movement("interest", "0.52")}
+    if action := simple.get(event):
+        action()
+        return None
+    return random_order(b, j, rng, event, held)
+
+
+def random_order(b, j, rng, event, held):
+    side = "sell" if held and event in (8, 9, 10) else "buy"
+    size = rng.randint(1, held) if side == "sell" else rng.randint(1, 6)
+    size = held if event == 9 and held else size
+    tag = f"order-{b.day.date()}" if event >= 10 else None
+    if tag:
+        reserve(j, b, size, side, tag)
+    key = b.place(side, size, tag)
+    if size > 1 and rng.choice([True, False]):
+        b.execute(key, 1)
+        check_truth(read(j, b).state, b)
+        size -= 1
+    fee = None if event == 11 else "0.03"
+    trade = b.execute(key, size, fee)
+    return trade if fee is None else None
 
 
 def crash_and_recover(j, b, rng, status="exact"):

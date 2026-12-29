@@ -495,33 +495,39 @@ class _Call:
         self.save()
         return ("cancel_" if cancel else "order_") + answer.status
 
+    def tend(self, now):
+        a = self.working[0]
+        row = self.state.orders[a.matched]
+        urgent = a.order.side == "buy" and (self.locked or self.expired or not schedule.allowed(self.state.risk, a.order))
+        if (self.cfg.lane != "shadow" and a.cancel != "accepted" and row.filled < row.order.quantity
+                and (urgent or now >= self.cutoff or now - row.at >= timedelta(minutes=self.cfg.cancel_minutes))):
+            return self.dispatch(a)
+        return "working"
+
+    def choose(self, snapshot):
+        previous = self.state.signal
+        if self.signal.initial_build == "pending":
+            same_month = self.days[-2].month == self.day.month
+            self.signal = replace(self.signal, initial_build=self.day.isoformat() if same_month else None)
+            self.state.signal = self.signal.encode()
+        self.checkpoint = Checkpoint(self.signal, self.key)
+        selected = self.select(snapshot)
+        if previous != self.state.signal:
+            self.save()
+        return selected
+
     def act(self, snapshot):
         cfg, caps, now = self.cfg, self.broker.capabilities, self.now()
         if cfg.lane != "shadow" and (not self.batch or cfg.lane not in ("paper", "live")
                                      or caps.simulated_account is not (cfg.lane == "paper")):
             return "manual_stop"
         if self.working:
-            a = self.working[0]
-            row = self.state.orders[a.matched]
-            urgent = a.order.side == "buy" and (self.locked or self.expired or not schedule.allowed(self.state.risk, a.order))
-            if (cfg.lane != "shadow" and a.cancel != "accepted" and row.filled < row.order.quantity
-                    and (urgent or now >= self.cutoff or now - row.at >= timedelta(minutes=cfg.cancel_minutes))):
-                return self.dispatch(a)
-            return "working"
+            return self.tend(now)
         if self.wait or self.errors:
             return self.wait or next(iter(self.errors.values()))
         if now >= self.cutoff:
             return "window_closed"
-        previous = self.state.signal
-        if self.signal.initial_build == "pending":
-            build = self.day.isoformat() if self.days[-2].month == self.day.month else None
-            self.signal = replace(self.signal, initial_build=build)
-            self.state.signal = self.signal.encode()
-        self.checkpoint = Checkpoint(self.signal, self.key)
-        selected = self.select(snapshot)
-        if previous != self.state.signal:
-            self.save()
-        if not selected:
+        if not (selected := self.choose(snapshot)):
             return "no_order"
         self.selected, intent = selected
         order = Order(intent.symbol, intent.side, D(intent.quantity), D(str(intent.limit_price)), intent.order_type)

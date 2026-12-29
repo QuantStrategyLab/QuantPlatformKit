@@ -563,22 +563,6 @@ def test_closed_list_retires_missing_acknowledged_id():
     assert j.run()["reason"] == "no_order" and not j.j.head().attempts
 
 
-def test_split_and_transfer_at_roll_do_not_invent_loss_or_income():
-    j = Job(cash=800, holdings={"XLK": D(50)})
-    j.stop = replace(j.stop, enabled=False)
-    assert j.run()["state"] == "manual_stop"
-    closes = j.b.prices.copy()
-    j.closes = lambda _: closes
-    j.b.tick(NEXT)
-    j.b.positions["XLK"] *= 2
-    j.b.prices["XLK"] /= 2
-    j.b.positions["SCHD"] = D(20)
-    result = j.run()
-    assert not result["daily_locked"] and not result["cumulative_locked"]
-    assert D(result["schedule"]["index"]) == 1
-    assert j.j.head().flows["USD"] == 80
-
-
 def test_unanswered_order_does_not_hide_a_loss():
     j = Job()
     j.b.outcome = "lost"

@@ -49,36 +49,39 @@ class Cloud:
         if step == "execute":
             assert "--wait" in args and args[-1].startswith("--args=-m,scripts.start_portfolio,")
             step = args[-1].split(",")[-1]
-        if step == "deploy":
-            self.installed = args
-        if step == "pause":
-            assert args[4] == "timer"
-            if self.fail == len(self.calls) + 1:
-                self.record(step)  # Simulate a failure before the pause takes effect.
-            self.state = "PAUSED"
-        if step in ("create", "update"):
-            assert self.seed and self.item["cron"] in args and "America/New_York" in args
-            assert "--max-retry-attempts=0" in args and "example-invoker" in args
-            assert "https://run.googleapis.com/v2/projects/example/locations/region/jobs/sample:run" in args
-            if step == "create":
-                assert self.state is None
-                self.state = "ENABLED"
-        if step == "resume":
-            assert self.state == "PAUSED"
-            self.state = "ENABLED"
-        if step == "provision":
-            assert not self.seed
-            self.seed = True
+        getattr(self, "on_" + step.replace("-", "_"), lambda args: None)(args)
         self.record(step)
-        if step == "cat-file":
-            return b"commit"
-        if step == "artifacts":
-            return ("sha256:" + "e" * 64).encode()
-        if step == "list":
-            return json.dumps([dict(name="jobs/timer", state=self.state)] if self.state else [])
-        if step == "executions":
-            return json.dumps(self.executions)
-        return b""
+        answers = {"cat-file": lambda: b"commit", "artifacts": lambda: ("sha256:" + "e" * 64).encode(),
+                   "list": lambda: json.dumps([dict(name="jobs/timer", state=self.state)] if self.state else []),
+                   "executions": lambda: json.dumps(self.executions)}
+        return answers.get(step, lambda: b"")()
+
+    def on_deploy(self, args):
+        self.installed = args
+
+    def on_pause(self, args):
+        assert args[4] == "timer"
+        if self.fail == len(self.calls) + 1:
+            self.record("pause")  # Simulate a failure before the pause takes effect.
+        self.state = "PAUSED"
+
+    def on_update(self, args):
+        assert self.seed and self.item["cron"] in args and "America/New_York" in args
+        assert "--max-retry-attempts=0" in args and "example-invoker" in args
+        assert "https://run.googleapis.com/v2/projects/example/locations/region/jobs/sample:run" in args
+
+    def on_create(self, args):
+        self.on_update(args)
+        assert self.state is None
+        self.state = "ENABLED"
+
+    def on_resume(self, args):
+        assert self.state == "PAUSED"
+        self.state = "ENABLED"
+
+    def on_provision(self, args):
+        assert not self.seed
+        self.seed = True
 
 
 @pytest.fixture
