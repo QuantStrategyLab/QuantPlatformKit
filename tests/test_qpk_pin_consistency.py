@@ -358,7 +358,6 @@ override-dependencies = [
                 "[project]\n"
                 "dependencies = [\n"
                 f'  "quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}",\n'
-                f'  "cn-equity-strategies @ git+https://github.com/QuantStrategyLab/CnEquityStrategies.git@{STALE}",\n'
                 "]\n",
                 encoding="utf-8",
             )
@@ -368,18 +367,16 @@ override-dependencies = [
                     root,
                     {
                         "QuantStrategies": TARGET,
-                        "CnEquityStrategies": TARGET,
                     },
                 )
             )
             updated = root.joinpath("pyproject.toml").read_text(encoding="utf-8")
 
-        self.assertEqual(2, updated.count(TARGET))
+        self.assertEqual(1, updated.count(TARGET))
         self.assertNotIn(STALE, updated)
 
     def test_qsl_strategy_map_and_test_contract_update_together(self) -> None:
         heads = {
-            "CnEquityStrategies": "1" * 40,
             "QuantStrategies": "3" * 40,
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -387,14 +384,14 @@ override-dependencies = [
             root.joinpath("qsl.toml").write_text(
                 "[qsl.requires]\n"
                 f'quant_platform_kit = "{STALE}"\n'
-                f'cn_equity_strategies = "{STALE}"\n',
+                f'quant_strategies = "{STALE}"\n',
                 encoding="utf-8",
             )
             root.joinpath("tests").mkdir()
             contract = root / "tests" / "test_qsl_metadata.py"
             contract.write_text(
                 f'assert requires["quant_platform_kit"] == "{STALE}"\n'
-                f'assert requires["cn_equity_strategies"] == "{STALE}"\n',
+                f'assert requires["quant_strategies"] == "{STALE}"\n',
                 encoding="utf-8",
             )
 
@@ -409,20 +406,18 @@ override-dependencies = [
             qsl = root.joinpath("qsl.toml").read_text(encoding="utf-8")
             test_contract = contract.read_text(encoding="utf-8")
 
-        self.assertIn(f'cn_equity_strategies = "{heads["CnEquityStrategies"]}"', qsl)
+        self.assertIn(f'quant_strategies = "{heads["QuantStrategies"]}"', qsl)
         self.assertIn(TARGET, test_contract)
-        self.assertIn(heads["CnEquityStrategies"], test_contract)
+        self.assertIn(heads["QuantStrategies"], test_contract)
 
     def test_aggregate_bundle_updates_qpk_and_all_strategy_heads(self) -> None:
         strategy_heads = {
-            "CnEquityStrategies": "1" * 40,
             "QuantStrategies": "3" * 40,
         }
         manifest = "\n".join(
             [
                 "# source of truth",
                 f"quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@{STALE}",
-                f"cn-equity-strategies @ git+https://github.com/QuantStrategyLab/CnEquityStrategies.git@{STALE}",
                 f"quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@{STALE}",
                 "",
             ]

@@ -615,10 +615,10 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
                     "platform": "offline",
                     "status": "ok",
                     "external_cash_flow_interval": LiveEquityTests._interval(
-                        "2026-09-07T00:00:00Z", "2026-09-08T00:00:00Z", 200, 100
+                        "2026-09-08T00:00:00Z", "2026-09-09T00:00:00Z", 200, 100
                     ),
                 },
-                domain="cn_equity",
+                domain="us_equity",
                 stream_id=stream_id,
             )
             monitor.record_execution(
@@ -627,17 +627,17 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
                     "platform": "offline",
                     "status": "ok",
                     "external_cash_flow_interval": LiveEquityTests._interval(
-                        "2026-09-08T00:00:00Z", "2026-09-09T00:00:00Z", 202
+                        "2026-09-09T00:00:00Z", "2026-09-10T00:00:00Z", 202
                     ),
                 },
-                domain="cn_equity",
+                domain="us_equity",
                 stream_id=stream_id,
             )
 
             series = ReturnCollector(store=store).collect_from_live_runs(
-                "cn_equity", stream_id=stream_id
+                "us_equity", stream_id=stream_id
             )["interval_case"]
-            self.assertEqual(list(series.index), [pd.Timestamp("2026-09-09")])
+            self.assertEqual(list(series.index), [pd.Timestamp("2026-09-10")])
             self.assertAlmostEqual(float(series.iloc[0]), 0.01)
 
     def test_stream_identity_prefers_explicit_value_and_then_platform(self) -> None:
@@ -772,40 +772,40 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         stream = "offline-account"
         rows = [
             {
-                "recorded_at": "2026-09-07T20:00:00Z",
+                "recorded_at": "2026-09-14T20:00:00Z",
                 "total_equity": 100.0,
                 "external_cash_flow": 0.0,
                 "strategy_profile": bridge,
                 "lifecycle_stream_id": stream,
             },
             {
-                "recorded_at": "2026-09-08T20:00:00Z",
+                "recorded_at": "2026-09-15T20:00:00Z",
                 "total_equity": 200.0,
                 "strategy_profile": bridge,
                 "lifecycle_stream_id": stream,
             },
             {
-                "recorded_at": "2026-09-09T20:00:00Z",
+                "recorded_at": "2026-09-16T20:00:00Z",
                 "total_equity": 200.0,
                 "external_cash_flow": 0.0,
                 "strategy_profile": bridge,
                 "lifecycle_stream_id": stream,
             },
             {
-                "recorded_at": "2026-09-10T20:00:00Z",
+                "recorded_at": "2026-09-17T20:00:00Z",
                 "total_equity": 202.0,
                 "external_cash_flow": 0.0,
                 "strategy_profile": bridge,
                 "lifecycle_stream_id": stream,
             },
             {
-                "recorded_at": "2026-09-08T20:00:00Z",
+                "recorded_at": "2026-09-15T20:00:00Z",
                 "total_equity": 100.0,
                 "strategy_profile": empty,
                 "lifecycle_stream_id": stream,
             },
             {
-                "recorded_at": "2026-09-09T20:00:00Z",
+                "recorded_at": "2026-09-16T20:00:00Z",
                 "total_equity": 200.0,
                 "strategy_profile": empty,
                 "lifecycle_stream_id": stream,
@@ -819,24 +819,24 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             pd.DataFrame(
-                {"as_of": ["2026-09-07"], bridge: [0.01], empty: [0.01]}
+                {"as_of": ["2026-09-14"], bridge: [0.01], empty: [0.01]}
             ).to_csv(root / "portfolio_and_tracker_returns.csv", index=False)
             collector = ReturnCollector(
-                artifact_roots={"cn_equity": root},
+                artifact_roots={"us_equity": root},
                 projects_root=root,
                 store=Store(),
             )
-            outcome = collector.collect_from_live_runs_result("cn_equity", stream_id=stream)
-            collected = collector.collect("cn_equity", live_stream_id=stream)
+            outcome = collector.collect_from_live_runs_result("us_equity", stream_id=stream)
+            collected = collector.collect("us_equity", live_stream_id=stream)
 
         self.assertIn("truncated_after_invalid_cash_flow", outcome.incomplete_by_profile[bridge])
-        self.assertEqual(list(outcome.series_by_profile[bridge].index), [pd.Timestamp("2026-09-10")])
+        self.assertEqual(list(outcome.series_by_profile[bridge].index), [pd.Timestamp("2026-09-17")])
         self.assertNotIn(empty, outcome.series_by_profile)
         self.assertIn("invalid_cash_flow", outcome.incomplete_by_profile[empty])
 
         bridge_series = collected[bridge]
-        self.assertEqual(list(bridge_series.index), [pd.Timestamp("2026-09-10")])
-        self.assertNotIn(pd.Timestamp("2026-09-07"), list(bridge_series.index))
+        self.assertEqual(list(bridge_series.index), [pd.Timestamp("2026-09-17")])
+        self.assertNotIn(pd.Timestamp("2026-09-14"), list(bridge_series.index))
         self.assertAlmostEqual(float(bridge_series.iloc[0]), 202.0 / 200.0 - 1.0)
         self.assertEqual(bridge_series.attrs["observation_status"], "truncated_after_invalid_cash_flow")
 
@@ -859,22 +859,24 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
             return row
 
         rows = [
-            live_row("2026-09-07T20:00:00Z", 100.0, gap_profile, None),
-            live_row("2026-09-08T20:00:00Z", 200.0, gap_profile, 0.0),
-            live_row("2026-09-10T20:00:00Z", 202.0, gap_profile, 0.0),
+            live_row("2026-09-14T20:00:00Z", 100.0, gap_profile, None),
+            live_row("2026-09-15T20:00:00Z", 200.0, gap_profile, 0.0),
+            live_row("2026-09-17T20:00:00Z", 202.0, gap_profile, 0.0),
             live_row("2025-12-29T20:00:00Z", 100.0, calendar_profile, None),
             live_row("2025-12-30T20:00:00Z", 200.0, calendar_profile, 0.0),
             live_row("2025-12-31T20:00:00Z", 202.0, calendar_profile, 0.0),
         ]
 
-        class SplitStore:
+        class ProfileStore:
+            def __init__(self, profile: str) -> None:
+                self.profile = profile
+
             def list_live_run_records(self, domain: str) -> list[dict[str, object]]:
-                profile = gap_profile if domain == "cn_equity" else calendar_profile
-                return [row for row in rows if row["strategy_profile"] == profile]
+                return [row for row in rows if row["strategy_profile"] == self.profile]
 
         gap_result = live_run_records_to_return_series_result(
             [row for row in rows if row["strategy_profile"] == gap_profile],
-            domain="cn_equity",
+            domain="us_equity",
         )
         self.assertEqual(gap_result.status, "incomplete_observation_gap")
         self.assertIn("no_contiguous_session_pair", gap_result.detail)
@@ -890,37 +892,27 @@ class ReturnCollectorLiveRunTests(unittest.TestCase):
         self.assertIn("invalid_cash_flow", calendar_result.detail)
         self.assertTrue(calendar_result.series.empty)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cn_root = root / "cn_equity"
-            us_root = root / "us"
-            cn_root.mkdir()
-            us_root.mkdir()
-            pd.DataFrame({"as_of": ["2026-09-06"], gap_profile: [0.01]}).to_csv(
-                cn_root / "portfolio_and_tracker_returns.csv", index=False
-            )
-            pd.DataFrame({"as_of": ["2025-12-28"], calendar_profile: [0.01]}).to_csv(
-                us_root / "portfolio_and_tracker_returns.csv", index=False
-            )
-            collector = ReturnCollector(
-                artifact_roots={"cn_equity": cn_root, "us_equity": us_root},
-                projects_root=root,
-                store=SplitStore(),
-            )
-            cn_outcome = collector.collect_from_live_runs_result("cn_equity", stream_id=stream)
-            us_outcome = collector.collect_from_live_runs_result("us_equity", stream_id=stream)
-            cn_collected = collector.collect("cn_equity", live_stream_id=stream)
-            us_collected = collector.collect("us_equity", live_stream_id=stream)
+        for profile, csv_day, reason in (
+            (gap_profile, "2026-09-13", "no_contiguous_session_pair"),
+            (calendar_profile, "2025-12-28", "coverage_exceeded"),
+        ):
+            with self.subTest(profile), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pd.DataFrame({"as_of": [csv_day], profile: [0.01]}).to_csv(
+                    root / "portfolio_and_tracker_returns.csv", index=False
+                )
+                collector = ReturnCollector(
+                    artifact_roots={"us_equity": root},
+                    projects_root=root,
+                    store=ProfileStore(profile),
+                )
+                outcome = collector.collect_from_live_runs_result("us_equity", stream_id=stream)
+                collected = collector.collect("us_equity", live_stream_id=stream)
 
-        self.assertIn("no_contiguous_session_pair", cn_outcome.incomplete_by_profile[gap_profile])
-        self.assertIn("invalid_cash_flow", cn_outcome.incomplete_by_profile[gap_profile])
-        self.assertNotIn(gap_profile, cn_outcome.series_by_profile)
-        self.assertNotIn(gap_profile, cn_collected)
-
-        self.assertIn("coverage_exceeded", us_outcome.incomplete_by_profile[calendar_profile])
-        self.assertIn("invalid_cash_flow", us_outcome.incomplete_by_profile[calendar_profile])
-        self.assertNotIn(calendar_profile, us_outcome.series_by_profile)
-        self.assertNotIn(calendar_profile, us_collected)
+                self.assertIn(reason, outcome.incomplete_by_profile[profile])
+                self.assertIn("invalid_cash_flow", outcome.incomplete_by_profile[profile])
+                self.assertNotIn(profile, outcome.series_by_profile)
+                self.assertNotIn(profile, collected)
 
     def test_missing_us_trading_day_does_not_become_single_day_return(self) -> None:
         result = live_run_records_to_return_series_result(

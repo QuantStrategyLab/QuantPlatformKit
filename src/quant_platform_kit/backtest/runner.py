@@ -1,8 +1,7 @@
 """Backtest runner protocol and result types.
 
-BacktestRunner is the single protocol that every strategy domain
-(UsEquity, CnEquity) implements to plug into the
-backtest orchestration system.
+BacktestRunner is the single protocol that a strategy domain implements to
+plug into the backtest orchestration system.
 """
 
 from __future__ import annotations

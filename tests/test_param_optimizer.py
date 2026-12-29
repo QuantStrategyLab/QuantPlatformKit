@@ -471,7 +471,7 @@ class ParamOptimizerRunnerRegistrationTests(unittest.TestCase):
 
         with patch("importlib.import_module", side_effect=_raise):
             with self.assertRaisesRegex(RuntimeError, "Unable to register BacktestRunner"):
-                _auto_register_runner(orchestrator, "cn_equity")
+                _auto_register_runner(orchestrator, "us_equity")
 
     def test_auto_register_runner_falls_back_to_legacy_us_equity_module(self) -> None:
         orchestrator = BacktestOrchestrator()

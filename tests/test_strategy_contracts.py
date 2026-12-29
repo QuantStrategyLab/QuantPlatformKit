@@ -6,7 +6,6 @@ import unittest
 
 from quant_platform_kit.common.models import PortfolioSnapshot, Position
 from quant_platform_kit.common.strategies import (
-    CN_EQUITY_DOMAIN,
     PlatformStrategyPolicy,
     StrategyComponentDefinition,
     StrategyDefinition,
@@ -20,7 +19,6 @@ from quant_platform_kit.common.strategies import (
     resolve_platform_strategy_definition,
 )
 from quant_platform_kit.common.execution_translation import (
-    ValueTargetPortfolioInputs,
     build_value_target_execution_runtime_plan,
     build_value_target_portfolio_inputs_from_account_state,
     build_value_target_portfolio_inputs_from_snapshot,
@@ -70,6 +68,8 @@ from quant_platform_kit.common.strategy_contracts import (
     validate_strategy_runtime_adapter,
     validate_strategy_runtime_policy,
 )
+
+OTHER_DOMAIN = "other_equity"
 
 
 class StrategyContractMigrationTests(unittest.TestCase):
@@ -189,16 +189,16 @@ class StrategyContractMigrationTests(unittest.TestCase):
 
         self._install_module(module_name, evaluate=evaluate)
         definition = StrategyDefinition(
-            profile="cn_industry_etf_rotation",
-            domain=CN_EQUITY_DOMAIN,
-            supported_platforms=frozenset({"qmt"}),
+            profile="other_market_rotation",
+            domain=OTHER_DOMAIN,
+            supported_platforms=frozenset({"other_broker"}),
             components=(
                 StrategyComponentDefinition(name="core", module_path=module_name),
             ),
             required_inputs=frozenset({"artifacts"}),
         )
         metadata = StrategyMetadata(
-            canonical_profile="cn_industry_etf_rotation",
+            canonical_profile="other_market_rotation",
             display_name="Industry ETF Rotation",
             description="legacy fallback manifest",
         )
@@ -207,7 +207,7 @@ class StrategyContractMigrationTests(unittest.TestCase):
             load_strategy_entrypoint(
                 definition,
                 metadata=metadata,
-                platform_id="qmt",
+                platform_id="other_broker",
                 available_inputs={"market_data"},
             )
 

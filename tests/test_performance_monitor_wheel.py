@@ -41,22 +41,22 @@ for name in ("numpy", "pandas"):
 
 recorder = monitor.PerformanceMonitor(store=store)
 assert recorder.record("synthetic_profile", None, {"status": "dry_run"},
-                       domain="cn_equity", stream_id="synthetic-stream")["ok"]
+                       domain="us_equity", stream_id="synthetic-stream")["ok"]
 assert recorder.record_execution("synthetic_profile", {"status": "dry_run"},
-                                 domain="cn_equity", stream_id="synthetic-stream")["ok"]
-records = list(store.list_live_run_records("cn_equity", strategy_profile="synthetic_profile",
+                                 domain="us_equity", stream_id="synthetic-stream")["ok"]
+records = list(store.list_live_run_records("us_equity", strategy_profile="synthetic_profile",
                                          stream_id="synthetic-stream"))
 assert len(records) == 2, records
 assert {record.get("record_kind", "decision") for record in records} == {"decision", "execution"}
 assert all(record["execution_result"] == {"status": "dry_run"} for record in records)
-assert monitor.infer_strategy_domain("cn_synthetic") == "cn_equity"
+assert monitor.infer_strategy_domain("synthetic") == "us_equity"
 assert monitor.resolve_monitor_source_revision("synthetic-revision") == "synthetic-revision"
 monitor.try_record_platform_execution("synthetic_profile", {})
 assert recorder.record("", None) == {"ok": False, "skipped": "empty_profile"}
 for name in ("numpy", "pandas"):
     assert name not in sys.modules, name
 try:
-    monitor.run_monitor("cn_equity", store=store)
+    monitor.run_monitor("us_equity", store=store)
 except ModuleNotFoundError as exc:
     assert exc.name == "pandas", exc
 else:
@@ -75,7 +75,7 @@ assert monitor.run_monitor.__kwdefaults__["windows"] == DEFAULT_WINDOWS
 
 class SyntheticCollector:
     def collect(self, domain):
-        assert domain == "cn_equity"
+        assert domain == "us_equity"
         return {"synthetic_profile": pd.Series(
             [0.01, -0.02], index=pd.to_datetime(["2026-01-01", "2026-01-02"]))}
 
@@ -84,7 +84,7 @@ class SyntheticCollector:
 
 
 snapshots = monitor.run_monitor(
-    "cn_equity", collector=SyntheticCollector(), store=store, windows=(2,),
+    "us_equity", collector=SyntheticCollector(), store=store, windows=(2,),
     min_observations=2, source_revision="synthetic-revision")
 assert len(snapshots) == 1
 snapshot = snapshots[0]
@@ -96,7 +96,7 @@ benchmark_cagr = (1.005 * 0.99) ** (252.0 / 2) - 1
 assert abs(metrics.excess_cagr - (metrics.cagr - benchmark_cagr)) < 1e-12
 assert snapshot.latest_return == -0.02
 assert snapshot.source_revision == "synthetic-revision"
-loaded = store.load_latest_snapshot("cn_equity", "synthetic_profile")
+loaded = store.load_latest_snapshot("us_equity", "synthetic_profile")
 assert loaded is not None
 assert loaded.windows[2].to_dict() == metrics.to_dict()
 assert loaded.latest_return == snapshot.latest_return

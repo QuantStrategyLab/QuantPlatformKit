@@ -1,8 +1,6 @@
 """Unified artifact helpers: hashing, JSON I/O, manifest building.
 
-Previously duplicated across QuantResearch,
-CnEquitySnapshotPipelines, and MarketSignalSources.  New code should import
-from here.
+Pipelines import these helpers from here rather than redefining them.
 """
 
 from __future__ import annotations

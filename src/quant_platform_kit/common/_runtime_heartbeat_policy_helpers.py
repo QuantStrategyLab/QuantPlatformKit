@@ -30,22 +30,19 @@ DUE_REASON_CALENDAR_UNRESOLVED = "calendar_unresolved"
 _LATEST_DUE_AT_KEY = "_heartbeat_latest_due_at"
 _MARKET_DEFAULTS = {
     "US": ("NYSE", "America/New_York"),
-    "CN": ("SSE", "Asia/Shanghai"),
     "SG": ("XSES", "Asia/Singapore"),
 }
 _TIMEZONE_MARKETS = {
     "America/New_York": "US",
-    "Asia/Shanghai": "CN",
     "Asia/Singapore": "SG",
 }
 _PLATFORM_MARKETS = {
     "schwab": "US",
     "firstrade": "US",
-    "qmt": "CN",
 }
 
 
-_ACCOUNT_SCOPE_MARKETS = frozenset({"US", "CN"})
+_ACCOUNT_SCOPE_MARKETS = frozenset({"US"})
 
 
 def _account_scope_declares_market(account_scope: str, scheduler_timezone: str) -> bool:

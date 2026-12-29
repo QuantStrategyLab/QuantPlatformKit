@@ -1,7 +1,7 @@
 """Unified risk gate — hard checks before any StrategyDecision is returned.
 
-Consolidates the lightweight gate from CnEquityStrategies entrypoints with
-optional RiskEngine integration and circuit-breaker diagnostics (task 8 prep).
+Combines the lightweight gate with optional RiskEngine integration and
+circuit-breaker diagnostics.
 """
 
 from __future__ import annotations

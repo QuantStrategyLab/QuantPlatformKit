@@ -21,7 +21,6 @@ EXECUTION_RECEIPT_SCHEMA_VERSION = "qsl_execution_receipt.v1"
 
 _PLATFORM_ALIASES = {
     "alpaca": "alpaca",
-    "binance": "binance",
     "charles-schwab": "schwab",
     "charles_schwab": "schwab",
     "firstrade": "firstrade",
@@ -29,7 +28,6 @@ _PLATFORM_ALIASES = {
     "interactive-brokers": "ibkr",
     "interactive_brokers": "ibkr",
     "longbridge": "longbridge",
-    "qmt": "qmt",
     "schwab": "schwab",
 }
 EXECUTION_RECEIPT_OUTCOMES = frozenset(

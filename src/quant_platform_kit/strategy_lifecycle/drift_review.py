@@ -34,7 +34,7 @@ def _critical_drifts(domain: str) -> list[dict[str, Any]]:
 
 
 def review_critical_drifts(domain, observations, *, roles, revision, reviewer=review_material):
-    if domain not in {"cn_equity", "us_equity"} or not revision:
+    if domain != "us_equity" or not revision:
         raise ValueError("caller identity required")
     results = []
     for item in observations:

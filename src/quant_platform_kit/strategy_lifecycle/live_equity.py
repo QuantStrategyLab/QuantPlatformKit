@@ -10,10 +10,6 @@ from typing import Any
 
 import pandas as pd
 
-from quant_platform_kit.common.cn_equity_calendar import (
-    CN_EQUITY_HOLIDAYS,
-    is_cn_equity_trading_day,
-)
 from quant_platform_kit.strategy_lifecycle.contracts import (
     IntervalReturnCoverage,
     LiveReturnSeriesResult,
@@ -48,10 +44,6 @@ _EXTERNAL_CASH_FLOW_INTERVAL_FIELDS = frozenset(
 )
 _EXTERNAL_CASH_FLOW_INTERVAL_BASIS = "checkpoint_quantities_sampled_prices"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
-
-# CN equity holiday coverage follows the in-repo calendar module's documented
-# bounded holiday table. Callers may supply verified session holidays.
-_CN_EQUITY_HOLIDAY_COVERAGE = (date(2023, 1, 1), date(2026, 12, 31))
 
 # Natural-day continuity when no domain contract is supplied. Callers with a
 # market domain should pass resolve_return_observation_contract(domain).
@@ -100,10 +92,6 @@ def _as_calendar_date(value: Any) -> date | None:
         return None
 
 
-def _date_in_coverage(value: date, coverage: tuple[date, date]) -> bool:
-    return coverage[0] <= value <= coverage[1]
-
-
 def is_expected_observation_session(
     value: Any,
     contract: ReturnObservationContract,
@@ -115,10 +103,6 @@ def is_expected_observation_session(
     calendar_id = contract.calendar_id
     if calendar_id == "CRYPTO_NATURAL_DAY":
         return True
-    if calendar_id == "XSHG":
-        if not _date_in_coverage(day, _CN_EQUITY_HOLIDAY_COVERAGE):
-            return False
-        return is_cn_equity_trading_day(day, holidays=CN_EQUITY_HOLIDAYS)
     if calendar_id == "XNYS":
         if day.weekday() >= 5:
             return False
@@ -136,8 +120,6 @@ def next_expected_observation_session(
         return None
     probe = day + timedelta(days=1)
     for _ in range(370):
-        if contract.calendar_id == "XSHG" and probe > _CN_EQUITY_HOLIDAY_COVERAGE[1]:
-            return None
         if is_expected_observation_session(probe, contract):
             return probe
         probe += timedelta(days=1)

@@ -315,7 +315,7 @@ class BacktestOrchestratorTests(unittest.TestCase):
 
     def test_run_raises_without_runner(self) -> None:
         with self.assertRaises(ValueError):
-            self.orchestrator.run("test_strat", domain="cn_equity", params={})
+            self.orchestrator.run("test_strat", domain="other_equity", params={})
 
     def test_walk_forward_runs_each_window(self) -> None:
         windows = [

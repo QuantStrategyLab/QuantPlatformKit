@@ -28,7 +28,7 @@ def _registry() -> dict:
             },
             {
                 "profile": "candidate",
-                "domain": "cn_equity",
+                "domain": "other_equity",
                 "lifecycle_stage": "live_candidate",
                 "automation_lane": "promotion_review",
                 "max_autonomy": "human_review_required",

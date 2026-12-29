@@ -22,7 +22,7 @@ IDENTITY = {
     "validator_revision": "strict-validator-v1",
 }
 OWNER = {
-    "repository": "QuantStrategyLab/CnEquityStrategies",
+    "repository": "QuantStrategyLab/QuantStrategies",
     "issue_number": 123,
     "watcher_issue_key": "watcher-key-123",
 }
@@ -225,9 +225,9 @@ def test_owner_change_isolated_and_code_revision_does_not_reuse_exact_ticket(tmp
 
 @pytest.mark.parametrize("owner", [
     {"repository": "invalid", "issue_number": 1, "watcher_issue_key": "abcdefgh"},
-    {"repository": "QuantStrategyLab/CnEquityStrategies", "issue_number": True, "watcher_issue_key": "abcdefgh"},
-    {"repository": "QuantStrategyLab/CnEquityStrategies", "issue_number": 1, "watcher_issue_key": "short"},
-    {"repository": "QuantStrategyLab/CnEquityStrategies", "issue_number": 1, "watcher_issue_key": "bad key!"},
+    {"repository": "QuantStrategyLab/QuantStrategies", "issue_number": True, "watcher_issue_key": "abcdefgh"},
+    {"repository": "QuantStrategyLab/QuantStrategies", "issue_number": 1, "watcher_issue_key": "short"},
+    {"repository": "QuantStrategyLab/QuantStrategies", "issue_number": 1, "watcher_issue_key": "bad key!"},
 ])
 def test_invalid_research_owner_rejects_before_ai(tmp_path, owner):
     optimize = Mock()
@@ -404,7 +404,7 @@ def test_invalid_or_stale_input_and_missing_bindings_reject_before_ai(tmp_path, 
 
 def test_wrong_proposal_target_never_reaches_gate_or_shadow(tmp_path):
     gates, shadow = Mock(), Mock()
-    result = invoke(tmp_path, optimize=Mock(return_value=replace(_proposal(), domain="cn_equity")),
+    result = invoke(tmp_path, optimize=Mock(return_value=replace(_proposal(), domain="other_equity")),
                     enforce_backtest_gates=gates, record_shadow=shadow)
     assert result["status"] == "parked"
     gates.assert_not_called()

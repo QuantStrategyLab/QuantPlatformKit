@@ -399,10 +399,6 @@ def _auto_register_runner(orchestrator: BacktestOrchestrator, domain: str) -> No
             "quant_research.lifecycle.backtest_wrapper",
             "strategy_lifecycle.backtest_wrapper",
         ),
-        "cn_equity": (
-            "cn_equity_snapshot_pipelines.strategy_lifecycle.backtest_wrapper",
-            "strategy_lifecycle.backtest_wrapper",
-        ),
     }
 
     module_paths = adapter_map.get(domain)

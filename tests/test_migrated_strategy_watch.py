@@ -250,7 +250,7 @@ class StrategyWatchTest(unittest.TestCase):
     def test_strategy_watch_registry_resolves_known_domains_and_fails_closed(self) -> None:
         self.assertEqual(
             {item.domain for item in STRATEGY_WATCH_REGISTRY},
-            {"cn_equity", "us_equity"},
+            {"us_equity"},
         )
         self.assertEqual(resolve_strategy_watch_repository("us_equity"), "QuantStrategyLab/QuantStrategies")
         self.assertEqual(resolve_strategy_watch_repository("unknown"), "")

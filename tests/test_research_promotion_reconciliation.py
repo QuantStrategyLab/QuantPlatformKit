@@ -181,7 +181,7 @@ def test_reconciliation_failure_or_waiting_preserves_local_ticket(tmp_path, brok
     elif broken == "waiting":
         remote = local.to_dict()
     elif broken == "domain":
-        remote["domain"] = "cn_equity"
+        remote["domain"] = "other_equity"
     elif broken == "profile":
         remote["strategy_profile"] = "other_strategy"
     elif broken == "confirmation":
@@ -237,7 +237,7 @@ def test_cycle_isolates_bad_and_other_domain_tickets_and_skips_research_for_pend
     directory = tmp_path / "research_promotion_tickets"
     cycle.save_research_promotion_ticket(local, directory / "02-own.json")
     other = deepcopy(local)
-    other.ticket_id, other.domain = "rpt_other", "cn_equity"
+    other.ticket_id, other.domain = "rpt_other", "other_equity"
     cycle.save_research_promotion_ticket(other, directory / "01-other.json")
     (directory / "00-broken.json").write_text("not json", encoding="utf-8")
     pull = Mock(return_value=remote_decision(local, decision) if decision else local.to_dict())

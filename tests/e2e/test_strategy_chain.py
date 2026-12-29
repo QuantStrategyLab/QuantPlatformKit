@@ -75,8 +75,8 @@ class StrategyCatalogE2ETest(unittest.TestCase):
             ),
             "e2e_dca": StrategyDefinition(
                 profile="e2e_dca",
-                domain="cn_equity",
-                supported_platforms=frozenset({"qmt"}),
+                domain="other_equity",
+                supported_platforms=frozenset({"other_broker"}),
                 target_mode="value",
             ),
         }
