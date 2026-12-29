@@ -1,163 +1,95 @@
 # QuantPlatformKit
 
-[Specification index](docs/README.md) — architecture topics, development-standard overview and historical compatibility.
+QuantPlatformKit is the shared Python library for one software-managed portfolio.
+Strategies supply decisions. Broker services use this library to check them,
+record execution state, reconcile orders and report account facts.
 
-> Investing involves risk. This project does not provide investment advice and is for education, research, and engineering review only.
+## Status
 
-## What this repository is
+Cloud schedulers trigger services. Operators see state in the web console
+and Telegram. Older broker services still report daily balances and positions
+for the digest. Their strategy schedules are paused.
 
-QuantPlatformKit is a QuantStrategyLab shared runtime library. It provides shared contracts, broker adapters, strategy loaders, notification utilities, and runtime helpers used by platform repositories.
+## What this is
 
-It supports the system but does not decide which strategy should be live. Strategy eligibility remains in the strategy and snapshot repositories; broker execution remains in the platform repositories.
+- **Core** uses frozen monthly fund allocation rules called V2 in the code.
+- **Intraday** takes long or short Nasdaq 100 exposure through leveraged ETFs.
+  It has a fixed small share and closes positions each evening.
+- **Trend** holds one trend-following fund at a fixed small share.
 
-## Design boundary
+Each part can be off, in shadow (records only), in paper (a broker practice
+account) or live. A deterministic gate decides whether an action may proceed.
+AI reviews are advisory.
 
-- Keep contracts stable and versioned where downstream repositories depend on them.
-- Prefer backward-compatible changes unless a coordinated migration is planned.
-- Keep secrets and environment-specific settings outside the shared library code.
-- Document changes that affect multiple platforms or strategy packages.
+## What this is not
 
-## QSL architecture role
-
-- **Layer**: `core`.
-- **Responsibility**: shared runtime contracts and platform adapters.
-- **Owns**: stable contracts, broker adapters, runtime helpers, notifications, risk utilities.
-- **Consumes**: platforms, strategies, pipelines, lifecycle tooling.
-- **Must not**: decide which strategy is live or store environment-specific secrets.
-
-## Repository layout
-
-- `src/`: library and runtime code.
-- `tests/`: unit, contract, and regression tests.
-- `docs/`: runbooks, design notes, evidence, and integration contracts.
-- `.github/workflows/`: CI, scheduled jobs, release, or deployment workflows.
+The library is not a trading service. Never turn research results, plugin
+output, a review or a schedule into trading permission. Keep stop, pause,
+loss, identity and reconciliation checks in the execution path. Never retry
+an uncertain submission without reconciling it.
 
 ## Quick start
 
+Use Python 3.11 for development. Package metadata declares Python 3.10 or later.
+From the repository root, in a virtual environment, run
+
 ```bash
-python -m pip install -e .
-python -m pytest -q
+python -m pip install -e ".[dev]"
+ruff check .
+PYTHONPATH=src python scripts/check_common_facade_imports.py
+LIFECYCLE_SOURCE_REVISION="$(git rev-parse HEAD)" PYTHONPATH=src python -m pytest -q tests
 ```
+
+The monitor tests need a source revision. CI supplies `GITHUB_SHA`. The
+local command uses the checked-out commit. The wheel test installs the
+research dependencies in a separate environment.
+
+The library runs inside its consumers. To check the packaged core policy
+locally without a service, broker connection or credentials, run
+
+```bash
+python - <<'PY'
+from quant_platform_kit.risk import load_v2_policy
+
+spec = load_v2_policy()
+spec.require_frozen()
+spec.require_clock_stopped()
+print(spec.status, spec.bucket_b_symbol)
+PY
+```
+
+Use `quant-strategy-spec --help` for local specification validation and
+`quant-lifecycle --help` for lifecycle commands. Some lifecycle commands
+write records or send alerts. Check their scope before running them.
 
 ## Configuration
 
-Set these environment variables before running `scripts/sync_strategy_config.py`. Missing values stop the command before cloud access.
+Consumers pin a Git revision. `QPK_PIN` identifies a candidate for downstream
+updates. Each consumer selects its installed revision through its own pins.
+Test imports and behavior before advancing them.
 
-| Variable | Purpose | Required | Default |
-|---|---|---|---|
-| `IBKR_GCP_PROJECT_ID` | IBKR Cloud Run and Scheduler project | For IBKR sync | none |
-| `IBKR_SCHEDULER_SERVICE_ACCOUNT` | IBKR Scheduler OIDC identity | For IBKR sync | none |
-| `SCHWAB_GCP_PROJECT_ID` | Schwab Cloud Run and Scheduler project | For Schwab sync | none |
-| `SCHWAB_SCHEDULER_SERVICE_ACCOUNT` | Schwab Scheduler OIDC identity | For Schwab sync | none |
-| `LONGBRIDGE_GCP_PROJECT_ID` | LongBridge Cloud Run and Scheduler project | For LongBridge sync | none |
-| `LONGBRIDGE_SCHEDULER_SERVICE_ACCOUNT` | LongBridge Scheduler OIDC identity | For LongBridge sync | none |
+Keep account bindings, storage locations and credentials in protected
+configuration. Never put them in examples, logs or test fixtures.
 
-## Strategy lifecycle CLI
+## Architecture
 
-`quant-lifecycle` provides the shared lifecycle entrypoint for strategy monitoring, drift detection, optimization, updates, and dashboards.
-Production schedules should live in domain repositories and call this CLI or the underlying
-`quant_platform_kit.strategy_lifecycle` modules directly.
+See the [architecture](docs/ARCHITECTURE.md) and [contract index](docs/README.md).
 
-```bash
-quant-lifecycle monitor --domain us_equity
-quant-lifecycle drift --domain us_equity
-quant-lifecycle autopilot --domain us_equity --dry-run
-quant-lifecycle evidence --file path/to/evidence.json
-quant-lifecycle dashboard --format all
-```
+## Repository layout
 
-## Cloud provider abstraction
-
-QuantPlatformKit includes a cloud provider abstraction layer at `quant_platform_kit.cloud`. It defines protocol interfaces for common cloud services — secret management, object storage, document databases, compute discovery, and deployment context — so that platform code can be written without hard-wiring to a specific cloud provider.
-
-**Supported providers:**
-
-| Provider | Env var | Description |
-|----------|---------|-------------|
-| **Google Cloud** (default) | `QSL_CLOUD_PROVIDER=gcp` | Uses GCP Secret Manager, Cloud Storage, Firestore — original behavior, no config change needed. |
-| **Local filesystem** | `QSL_CLOUD_PROVIDER=local` | Reads secrets and stores data under `~/.qsl/`. No cloud credentials required — ideal for development and testing. |
-| **Environment variables** | `QSL_CLOUD_PROVIDER=env` | Reads secrets from environment variables; uses local filesystem for object/document storage. Suitable for CI. |
-
-**Usage:**
-
-```python
-from quant_platform_kit.cloud import (
-    get_secret_store,      # SecretStore (read-only)
-    get_secret_store_rw,   # SecretStoreReadWrite (for token rotation)
-    get_object_store,      # ObjectStore (GCS or local)
-    get_document_store,    # DocumentStore (Firestore or JSON files)
-    get_compute_discovery, # ComputeDiscovery (GCE or env var)
-    get_deployment_context,# DeploymentContext (Cloud Run or local mock)
-)
-
-# Read a secret — works identically with GCP, env var, or ~/.qsl/secrets/
-secret = get_secret_store().get_secret("my-api-key")
-
-# Read/write objects — URI format is provider-neutral
-data = get_object_store().read_text("gs://bucket/path/to/data.json")
-get_object_store().write_text("gs://bucket/path/to/output.json", '{"key": "value"}')
-```
-
-To switch provider, set `QSL_CLOUD_PROVIDER` before importing the library:
-
-```bash
-export QSL_CLOUD_PROVIDER=local  # use ~/.qsl/ for all cloud operations
-python your_script.py
-```
-
-For token-rotation scenarios (e.g. LongPort or Schwab OAuth refresh), use the read-write store:
-
-```python
-from quant_platform_kit.cloud import get_secret_store_rw
-rw = get_secret_store_rw()
-rw.update_secret("my-token", "new-token-value")
-```
-
-## Useful docs
-- [`docs/strategy-lifecycle-policy.md`](docs/strategy-lifecycle-policy.md)
-- [`docs/paper-execution-command-consumer.md`](docs/paper-execution-command-consumer.md)
-- [`docs/strategy-portfolio-action-matrix.md`](docs/strategy-portfolio-action-matrix.md)
-- [`docs/evidence-package-template.md`](docs/evidence-package-template.md)
-
-- [`docs/platform-notification-outcomes.md`](docs/platform-notification-outcomes.md)
-- [`docs/platform-notification-outcomes.md`](docs/platform-notification-outcomes.md)
-- [`docs/platform-repo-boundaries.md`](docs/platform-repo-boundaries.md)
-- [`docs/platform-repo-boundaries.md`](docs/platform-repo-boundaries.md)
-- [`docs/quantconnect.md`](docs/quantconnect.md)
-- [`docs/strategy-plugin-runtime-contract.md`](docs/strategy-plugin-runtime-contract.md)
-- [`docs/strategy-plugin-runtime-contract.md`](docs/strategy-plugin-runtime-contract.md)
-- [`docs/us-equity-cross-platform-strategy-spec.md`](docs/us-equity-cross-platform-strategy-spec.md)
-
-## Schwab reporting snapshots
-
-The Schwab reader preserves `metadata.broker_stock_inventory` from its existing
-account response before strategy-symbol filtering. It records field presence,
-native row count and bounded stock-reporting fields; missing or malformed data
-remains unknown, while an explicit valid empty list can establish an empty stock
-scope. Strategy positions, balances and the original response digest are unchanged.
-Consumers adopt this optional metadata through an explicitly pinned QPK revision
-and project it using the same snapshot time, without an additional broker read.
-
-## Community and security
-
-- See [CONTRIBUTING.md](CONTRIBUTING.md) for pull request scope, local verification, and documentation expectations.
-- Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for maintainer and contributor conduct.
-- Report credential, automation, broker, exchange, or cloud-resource vulnerabilities through [SECURITY.md](SECURITY.md); do not open public issues for secrets or live-execution risk.
+- [Python package](src/quant_platform_kit/) contains shared contracts and adapters.
+- [Schemas](schemas/) and [packaged schemas](src/quant_platform_kit/schemas/) define interchange formats.
+- [Scripts](scripts/) support validation and dependency pins.
+- [Tests](tests/) cover contracts and integrations.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). AI assistants and maintainers follow [AGENTS.md](AGENTS.md).
+Read [Contributing](CONTRIBUTING.md) and the [repository rules](AGENTS.md).
 
-## v1 migration
+## Security
 
-`quant_platform_kit.strategy_contracts` was removed in v1. Import strategy contracts from `quant_platform_kit.common.strategy_contracts`, execution translation from `quant_platform_kit.common.execution_translation`, and runtime inputs from `quant_platform_kit.common.runtime_inputs`. No compatibility facade is provided.
-
-### AI task-service upgrade
-
-The local 2.0 migration uses the generic task interface for lifecycle AI calls and distinguishes API tasks from persistent assistants. See the [migration note](docs/ai-service/task-service-v2.md) for route configuration, approved client artifacts, original-task recovery and research authority boundaries. That note describes an unpublished, undeployed local migration baseline; it is not a current deployment readback.
-
-Display/notification naming configuration: [display names](docs/display-names.md).
+Use the [security policy](SECURITY.md) for private disclosure.
 
 ## License
 
-See [LICENSE](LICENSE).
+[MIT](LICENSE)

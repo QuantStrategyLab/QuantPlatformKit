@@ -20,8 +20,9 @@ Documentation follows the [QuantStrategyLab documentation style guide](https://g
 
 ## Local Verification
 
-Run the main verification command before opening a pull request:
+Use the [development installation](README.md#quick-start) and run the local checks before opening a pull request.
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+ruff check .
+LIFECYCLE_SOURCE_REVISION="$(git rev-parse HEAD)" PYTHONPATH=src python -m pytest -q tests
 ```

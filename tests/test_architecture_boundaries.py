@@ -24,7 +24,6 @@ FORBIDDEN_EDGE_PACKAGES: tuple[str, ...] = (
     "quant_platform_kit.ibkr",
     "quant_platform_kit.longbridge",
     "quant_platform_kit.schwab",
-    "quant_platform_kit.quantconnect",
     "quant_platform_kit.cloud",
     "quant_platform_kit.notifications",
 )
@@ -47,10 +46,6 @@ FORBIDDEN_TARGETS: tuple[str, ...] = FORBIDDEN_EDGE_PACKAGES + FORBIDDEN_EXTERNA
 LEGACY_EDGE_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
         (
-            "src/quant_platform_kit/common/automation_setup.py",
-            "quant_platform_kit.notifications._redaction",
-        ),
-        (
             "src/quant_platform_kit/common/execution_commands.py",
             "quant_platform_kit.cloud",
         ),
@@ -69,10 +64,6 @@ LEGACY_EDGE_IMPORTS: frozenset[tuple[str, str]] = frozenset(
         (
             "src/quant_platform_kit/common/operational_notification_localization.py",
             "quant_platform_kit.notifications.presentation",
-        ),
-        (
-            "src/quant_platform_kit/common/platform_runner/app.py",
-            "quant_platform_kit.cloud",
         ),
         (
             "src/quant_platform_kit/common/platform_runner/monitor.py",

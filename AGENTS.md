@@ -20,7 +20,7 @@ to consumers through pinned Git refs and `QPK_PIN`.
   helpers.
 - `docs/` — specification index at `docs/README.md`, ADRs and topic documents.
 - `schemas/` — published JSON schemas.
-- `scripts/` — pin, consistency and drift tooling.
+- `scripts/` — pin, consistency and validation tooling.
 - `tests/` — unit, contract and end-to-end tests.
 
 ## Local checks

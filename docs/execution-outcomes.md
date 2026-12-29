@@ -1,12 +1,14 @@
-# Immutable Execution Outcomes
+# Execution claims and outcomes
 
-`ExecutionMarkerStore` separates execution deduplication claims from terminal execution outcomes:
+[ExecutionMarkerStore](../src/quant_platform_kit/common/_execution_state_store.py)
+keeps claims and outcomes in separate namespaces.
 
-- `execution_markers/`: written atomically with create-only semantics before execution; serves as the sole deduplication authority and is never overwritten.
-- `execution_outcomes/`: written with the same create-only semantics after an execution cycle finishes; leaves existing records untouched and returns `False`.
+- Call `claim_marker` before execution. Only a successful create establishes
+  the claim. The default namespace is `execution_markers`.
+- Call `record_outcome` for the result. The default namespace is
+  `execution_outcomes`. A duplicate create returns false and leaves the
+  original outcome intact.
 
-This design works across GCS, S3, and local backends. Runtime service accounts require only create and read object permissions rather than delete or full object-management privileges to update markers. Platform callers should call `record_outcome` after acquiring a claim instead of overwriting claims via `record_marker`.
-
-`record_marker` remains for legacy callers that have not adopted pre-execution claims; new execution paths must use claim + outcome separation.
-
-For physical-account exclusivity, use `claim_account_owner` (`v1/account-owner/{broker}/{account_id}`, no TTL). See [account-owner-fence-ops.md](./account-owner-fence-ops.md) for handoff steps and shared durable URI rules.
+A claim without an outcome can indicate interrupted execution. Reconcile
+before taking further action. Never overwrite a claim to report success.
+For account-level exclusivity, see [account ownership](account-owner-fence-ops.md).

@@ -24,7 +24,7 @@ The terminal states are `filled`, `cancelled`, and `rejected`.  Event objects
 are create-only and strictly sequenced, so a stale concurrent worker cannot
 overwrite a later broker outcome.
 
-## Storage and rollout
+## Storage
 
 Set a dedicated per-platform `*_EXECUTION_COMMAND_CLOUD_URI` to use a cloud
 object store with `create_text` support.  The local `*_EXECUTION_COMMAND_DIR`
@@ -34,16 +34,15 @@ leave the consumer disabled.
 
 Adapters must first use this contract in paper mode, look up broker orders by
 the command identity before any recovery, and prove reconciliation behavior.
-No live adapter is enabled by this module.  That staged migration remains
-tracked in QuantPlatformKit issue #342.
+No live adapter is enabled by this module.
 
 For the reusable, broker-free paper consumer and the platform reconciliation
 boundary, see [paper execution-command consumer](paper-execution-command-consumer.md).
 
 ## Reduce-only emergency path
 
-`RuntimeCommandGateMode.REDUCING` permits only a broker operation whose
-exposure reduction has been proven by the platform.  For long-only cash
+`RuntimeCommandGateMode.REDUCING` requires proof of reduced exposure
+for a new order.  For long-only cash
 equities, adapters must validate every proposed sell with
 `validate_long_only_reduce_only_order()` immediately after refreshing broker
 positions.  The validation requires an allowed symbol, a positive sell
