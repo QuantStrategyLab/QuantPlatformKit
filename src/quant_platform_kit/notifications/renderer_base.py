@@ -550,89 +550,6 @@ def resolve_execution(source: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # ──────────────────────────────────────────────────────────────────────
-#  8.5. Structured dashboard generation (Phase 3)
-# ──────────────────────────────────────────────────────────────────────
-
-
-def _safe_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def format_dashboard_from_sources(
-    portfolio: Mapping[str, Any],
-    execution: Mapping[str, Any],
-    *,
-    translator: Callable[..., str],
-    format_money: Callable[[float], str] | None = None,
-    format_shares: Callable[..., str] | None = None,
-) -> list[str]:
-    """Generate dashboard lines from structured portfolio + execution data.
-
-    Follows the Firstrade pattern: account overview → holdings table,
-    all generated from typed fields rather than raw text parsing.
-
-    *format_money* and *format_shares* allow the caller to inject
-    platform-specific formatting (e.g. ``${:,.2f}``, unit labels).
-    When omitted, plain ``${:,.2f}`` / ``{} shares`` defaults are used.
-    """
-    _fmt_money = format_money or (lambda v: f"${v:,.2f}")
-    _fmt_shares = format_shares or (lambda v, **_: f"{v} shares")
-
-    lines = [translator("account_overview_title")]
-    cash_only_execution = bool(execution.get("cash_only_execution", portfolio.get("cash_only_execution", True)))
-    total_equity = _safe_float(portfolio.get("total_equity"))
-    if total_equity is not None:
-        total_assets_label = "total_assets" if cash_only_execution else "total_assets_margin"
-        lines.append(f"  - {translator(total_assets_label)}: {_fmt_money(total_equity)}")
-    buying_power = _safe_float(portfolio.get("liquid_cash"))
-    if buying_power is None:
-        buying_power = _safe_float(portfolio.get("buying_power"))
-    if buying_power is not None:
-        buying_power_label = "buying_power" if cash_only_execution else "buying_power_margin"
-        lines.append(f"  - {translator(buying_power_label)}: {_fmt_money(buying_power)}")
-    reserved_cash = _safe_float(execution.get("reserved_cash"))
-    if reserved_cash is not None:
-        lines.append(f"  - {translator('reserved_cash')}: {_fmt_money(reserved_cash)}")
-    investable_cash = _safe_float(execution.get("investable_cash"))
-    if investable_cash is not None:
-        lines.append(f"  - {translator('investable_cash')}: {_fmt_money(investable_cash)}")
-
-    market_values = {
-        str(symbol).upper(): float(value or 0.0)
-        for symbol, value in dict(portfolio.get("market_values") or {}).items()
-    }
-    quantities = {
-        str(symbol).upper(): value
-        for symbol, value in dict(portfolio.get("quantities") or {}).items()
-    }
-    portfolio_rows = tuple(portfolio.get("portfolio_rows") or ())
-    symbols: list[str] = []
-    for row in portfolio_rows:
-        if isinstance(row, (list, tuple)):
-            symbols.extend(str(symbol).upper() for symbol in row)
-        elif row:
-            symbols.append(str(row).upper())
-    if not symbols:
-        symbols = sorted(market_values)
-    if symbols:
-        lines.append(translator("holdings_title"))
-        for symbol in symbols:
-            lines.append(
-                "  - "
-                + translator(
-                    "holding_line",
-                    symbol=symbol,
-                    market_value=_fmt_money(market_values.get(symbol, 0.0)),
-                    quantity=_fmt_shares(quantities.get(symbol, 0), translator=translator),
-                )
-            )
-    return lines
-
-
-# ──────────────────────────────────────────────────────────────────────
 #  i18n key aliases (Phase 2 — non-breaking key-name unification)
 # ──────────────────────────────────────────────────────────────────────
 
@@ -685,8 +602,6 @@ __all__ = [
     "compact_dashboard_lines",
     # adapter
     "resolve_execution",
-    # dashboard generation (Phase 3)
-    "format_dashboard_from_sources",
     # i18n key aliases (Phase 2)
     "resolve_i18n_key",
 ]
