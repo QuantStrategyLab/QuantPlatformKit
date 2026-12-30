@@ -82,7 +82,6 @@ max-complexity = 15
 "src/quant_platform_kit/strategy_lifecycle/_contracts_observation.py" = ["C901"]
 "src/quant_platform_kit/strategy_lifecycle/_contracts_research_cost.py" = ["B", "C901", "F401"]
 "src/quant_platform_kit/strategy_lifecycle/_contracts_research_ledger.py" = ["C901", "F401"]
-"src/quant_platform_kit/strategy_lifecycle/ai_patch.py" = ["B", "C901"]
 "src/quant_platform_kit/strategy_lifecycle/ai_provider.py" = ["C901"]
 "src/quant_platform_kit/strategy_lifecycle/ai_reviewer.py" = ["C901"]
 "src/quant_platform_kit/strategy_lifecycle/backtest_orchestrator.py" = ["B", "C901"]

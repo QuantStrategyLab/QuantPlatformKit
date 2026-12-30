@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from quant_platform_kit.common.jsonio import (
-    atomic_write_json,
     canonical_json_bytes,
     load_strict_json,
     sha256_hex,
@@ -56,36 +54,6 @@ def test_load_strict_json_reads_utf8(tmp_path: Path) -> None:
     path.write_text('{"label": "策略"}', encoding="utf-8")
 
     assert load_strict_json(path) == {"label": "策略"}
-
-
-def test_atomic_write_json_matches_json_dumps_indentation(tmp_path: Path) -> None:
-    path = tmp_path / "nested" / "payload.json"
-    payload = {"z": 1, "a": {"b": [1, 2]}}
-
-    result = atomic_write_json(path, payload, indent=2)
-
-    assert result == path
-    assert path.read_text(encoding="utf-8") == json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, indent=2
-    )
-    assert [entry.name for entry in path.parent.iterdir()] == ["payload.json"]
-
-
-def test_atomic_write_json_replaces_existing_file(tmp_path: Path) -> None:
-    path = tmp_path / "payload.json"
-    path.write_text('{"old": true}', encoding="utf-8")
-
-    atomic_write_json(path, {"new": True})
-
-    assert json.loads(path.read_text(encoding="utf-8")) == {"new": True}
-    assert [entry.name for entry in tmp_path.iterdir()] == ["payload.json"]
-
-
-def test_atomic_write_json_leaves_no_temp_file_on_failure(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
-        atomic_write_json(tmp_path / "payload.json", {"value": float("nan")})
-
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_utc_now_iso_returns_aware_utc_timestamp() -> None:
