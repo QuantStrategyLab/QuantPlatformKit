@@ -31,7 +31,7 @@ from .broker import Broker, Order
 from .journal import Amounts, Attempt, Journal, Risk, State
 from .models import PilotChild, PilotSnapshot
 from .plan import scaling_decision
-from .pricing import limit_price
+from .pricing import _StartBlocked, _quote_error, limit_price
 from .reconciliation import ZERO, Mark, _add, _book, _differences, _fold, _index, _movements, _read, _trade, balances
 from .signal_inputs import sessions
 from .signals import Checkpoint
@@ -163,17 +163,6 @@ def _observe(risk, limits, basis, now, currency, pending, day):
     return risk, loss, decision
 
 
-def _quote_error(q, limits, now):
-    if not q or q.halted or q.source not in limits.allowed_quote_sources or not 0 < q.bid <= q.ask:
-        return "quote_invalid"
-    try:
-        _age(now, q.at, limits.max_quote_age_seconds, "quote_age")
-    except PilotLimitError as exc:
-        return exc.code
-    if (q.ask - q.bid) * 10000 > (q.ask + q.bid) * limits.max_half_spread_bps:
-        return "spread"
-
-
 class _Call:
     def __init__(self, journal, broker, limits, cfg, now, closes, key, stop, halt):
         self.journal, self.broker, self.cfg = journal, broker, cfg
@@ -217,7 +206,10 @@ class _Call:
         self.observed, self.errors, self.prices = now, {}, {}
         for s in self.symbols:
             q = self.raw.get(s)
-            if error := _quote_error(q, self.limits, now):
+            opening = self.state.risk is None and s in self.held
+            if error := _quote_error(q, self.limits, now, opening=opening):
+                if opening:
+                    raise _StartBlocked("unavailable")
                 if s in self.limits.allowed_symbols:
                     self.errors[s] = error if self.raw else "unavailable"
                 if s in self.last:
@@ -240,8 +232,13 @@ class _Call:
             self.days = sessions(self.days[0])[:-1] + self.days
         if state.risk:
             state.risk.guard = guard.dump()
-        else:
+        self.read()
+        if state.risk is None:
             first = next(d for d in self.days if d >= opening)
+            marks = self.closes(first) if first < self.day else self.prices
+            opened = state.opening_cash.get(self.currency, ZERO) + _value(state.opening_positions, marks)
+            if any(abs(value - nav) * 100 > nav for value in (opened, self.cash.total + _value(self.held, self.prices))):
+                raise _StartBlocked("amount_mismatch")
             state.signal = signal_state.fresh_start(first, limits, self.key).encode()
             state.risk = Risk(first, nav, nav, limits.max_daily_loss_usd, guard.dump(), schedule.initial(limits), terms)
 
@@ -555,7 +552,6 @@ class _Call:
             return "session_closed"
         self.cutoff = self.window.market_close - timedelta(minutes=cfg.cutoff_minutes)
         self.initialize()
-        self.read()
         self.book()
         self.roll()
         snapshot = self.snapshot()
@@ -574,6 +570,8 @@ def run(journal: Journal, broker: Broker, limits: PilotExecutionLimits, settings
     call = _Call(journal, broker, limits, settings, now, closes, history_key, read_stop, read_halt)
     try:
         reason = call.execute()
+    except _StartBlocked as exc:
+        return dict(state="blocked", reason=exc.code, lane=settings.lane)
     except PilotLimitError as exc:
         reason = exc.code
     except SessionGuardRejected:

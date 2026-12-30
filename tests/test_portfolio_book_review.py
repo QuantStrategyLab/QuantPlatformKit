@@ -211,6 +211,7 @@ def test_hidden_buy_across_open():
 def test_unrelated_postings_do_not_erase_booked_differences():
     j = stopped()
     b = j.b
+    assert j.run()["state"] == "manual_stop"
     b.movement("deposit", 40, "USD", visible=False)
     j.run()
     b.tick(NEXT)
@@ -229,6 +230,7 @@ def test_unrelated_postings_do_not_erase_booked_differences():
 def test_opposite_late_records_that_arrive_together():
     j = stopped()
     b = j.b
+    assert j.run()["state"] == "manual_stop"
     rows = [b.movement("deposit", 12, "USD", visible=False)]
     j.run()
     b.tick(NEXT)
@@ -313,6 +315,7 @@ def test_split_and_trend_total_return(event):
                                  dict(ask=D(7))])
 def test_outside_uses_close(monkeypatch, bad):
     j = stopped(cash=790, holdings={"OTHER": D(30)}, prices=dict.fromkeys(approval().allowed_symbols, D(4)) | {"OTHER": D(7)})
+    assert j.run()["state"] == "manual_stop"
     quote = j.b.quotes
 
     def read(symbols):
@@ -398,7 +401,9 @@ def test_only_same_loss_terms_can_renew():
 
 
 def test_zero_opening_resumes():
-    j = Job()
+    j = stopped()
+    assert j.run()["state"] == "manual_stop"
+    j.stop = replace(j.stop, enabled=True)
     b = j.b
     b.movement("withdrawal", -1000, "USD")
     b.cash["USD"] = D(0)
@@ -496,6 +501,7 @@ def test_unlisted_trade_books_only_net_value():
 def test_zero_opening_preserves_absolute_loss():
     j = stopped()
     b = j.b
+    assert j.run()["state"] == "manual_stop"
     b.movement("withdrawal", -1000, "USD")
     b.cash["USD"] = D(0)
     j.run()
