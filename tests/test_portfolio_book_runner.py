@@ -279,6 +279,9 @@ def test_foreign_orders_never_cancel_or_consume_turnover():
 def test_sales_without_buys(reason):
     j = Job(cash=200, holdings={"XLK": D(200)})
     b = j.b
+    j.stop = replace(j.stop, enabled=False)
+    assert j.run()["state"] == "manual_stop"
+    j.stop = replace(j.stop, enabled=True)
     if reason == "expired":
         j.limits = replace(j.limits, cap_record=replace(j.limits.cap_record, valid_until=b.now))
     elif reason == "daily":
@@ -495,7 +498,7 @@ def test_unanswered_cancel_is_tried_again(monkeypatch):
 @pytest.mark.parametrize("quote", [None, {"halted": True}, {"bid": D(0)}, {"source": "other"}])
 def test_other_holding_without_a_good_quote_does_not_hold_up_the_book(monkeypatch, quote):
     prices = dict.fromkeys(approval().allowed_symbols, D(4)) | {"OTHER": D(7)}
-    j = Job(holdings={"OTHER": D(3)}, prices=prices)
+    j = Job(cash=979, holdings={"OTHER": D(3)}, prices=prices)
     quotes = j.b.quotes
 
     def read(symbols):
@@ -503,6 +506,13 @@ def test_other_holding_without_a_good_quote_does_not_hold_up_the_book(monkeypatc
         other = rows.pop("OTHER")
         return rows if quote is None else rows | {"OTHER": replace(other, **quote)}
 
+    with monkeypatch.context() as mp:
+        mp.setattr(j.b, "quotes", read)
+        assert j.run() == dict(state="blocked", reason="unavailable", lane="paper")
+        assert j.j.head().sequence == 0
+    j.stop = replace(j.stop, enabled=False)
+    assert j.run()["state"] == "manual_stop"
+    j.stop = replace(j.stop, enabled=True)
     monkeypatch.setattr(j.b, "quotes", read)
     result = j.finish()
     assert len(j.b.sent) > 5 and result["values"]["OTHER"] == "21"

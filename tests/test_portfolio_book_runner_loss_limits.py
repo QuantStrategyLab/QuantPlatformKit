@@ -6,7 +6,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from portfolio_book_market import Job, START, offline
+from portfolio_book_market import Job, START, offline, runner
 from portfolio_book_support import TREND, _approval
 
 NEXT = date(2026, 12, 9)
@@ -16,6 +16,86 @@ JAN = date(2027, 1, 4)
 @pytest.fixture(autouse=True)
 def market(monkeypatch):
     offline(monkeypatch)
+
+
+@pytest.mark.parametrize("lane,amount", [
+    ("shadow", "100"), ("paper", "5000"), ("live", "989.99"), ("shadow", "1010.01"),
+])
+def test_start_refuses_amount_outside_one_percent(monkeypatch, lane, amount):
+    j = Job(cash=amount)
+    j.cfg = runner.Settings(lane)
+    monkeypatch.setattr(runner, "fetch_runtime_control_config", lambda **kwargs: None)
+    before = j.j.store.data.copy()
+    assert j.run() == dict(state="blocked", reason="amount_mismatch", lane=lane)
+    assert j.j.store.data == before and not j.b.sent
+
+
+@pytest.mark.parametrize("cash", [790, 810])
+def test_start_accepts_exactly_one_percent_and_keeps_signed_basis(cash):
+    j = Job(cash=cash, holdings={"XLK": D(50)})
+    j.cfg = runner.Settings("shadow")
+    assert j.run()["state"] == "ready"
+    risk = j.j.head().risk
+    assert risk.initial_nav_usd == risk.day_start_nav_usd == D(1000)
+
+
+def test_start_rechecks_the_account_until_it_matches_then_allows_deposits():
+    j = Job()
+    j.cfg = runner.Settings("shadow")
+    opening = j.j.head()
+    j.b.cash["USD"] = D(100)
+    for _ in range(2):
+        assert j.run()["reason"] == "amount_mismatch"
+        assert j.j.head() == opening and opening.risk is None and opening.signal is None
+        j.b.tick()
+    j.b.cash["USD"] = D(1000)
+    result = j.run()
+    assert result["reason"] == "shadow" and j.j.head().signal
+    assert not result["cumulative_locked"] and not result["daily_locked"] and not result["schedule"]["ended"]
+    j.b.movement("deposit", 2000, "USD")
+    assert j.run()["state"] == "ready" and j.j.head().flows == {"USD": 2000}
+
+
+@pytest.mark.parametrize("event", ["deposit", "rise", "split", "dividend"])
+def test_an_opening_outside_the_amount_never_starts(event):
+    j = Job(cash=100, holdings={"QLD": D(10 if event == "split" else 20)})
+    j.cfg = runner.Settings("shadow")
+    b = j.b
+    b.prices["QLD"] = D(80 if event == "split" else 40)
+    closes = b.prices.copy()
+    j.closes = lambda day: closes
+    before = j.j.head()
+    assert j.run()["reason"] == "amount_mismatch"
+    b.tick(NEXT)
+    if event == "rise":
+        b.prices["QLD"] = D(45)
+    else:
+        b.positions["QLD"], b.prices["QLD"] = D(20), D(40)
+        if event == "dividend":
+            b.movement("dividend", 2, "USD")
+        b.movement("deposit", 98 if event == "dividend" else 100, "USD")
+    for _ in range(2):
+        assert j.run() == dict(state="blocked", reason="amount_mismatch", lane="shadow")
+        assert j.j.head() == before and not b.sent
+        b.tick()
+
+
+@pytest.mark.parametrize("bid", [None, D("NaN")])
+def test_start_requires_a_quote_even_with_a_previous_close(monkeypatch, bid):
+    j = Job(cash=800, holdings={"XLK": D(50)})
+    opening = j.j.head()
+    quotes = j.b.quotes
+
+    def read(symbols):
+        rows = quotes(symbols)
+        quote = rows.pop("XLK")
+        if bid is not None:
+            rows["XLK"] = replace(quote, bid=bid)
+        return rows
+
+    monkeypatch.setattr(j.b, "quotes", read)
+    assert j.run() == dict(state="blocked", reason="unavailable", lane="paper")
+    assert j.j.head() == opening and not j.b.sent
 
 
 def test_changed_loss_limit_with_same_dollar_limits_requires_a_new_run():
