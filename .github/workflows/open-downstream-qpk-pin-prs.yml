@@ -120,11 +120,26 @@ jobs:
           commit-message: "chore(deps): reconcile coherent QSL pin bundle"
           title: "chore(deps): reconcile coherent QSL pin bundle"
           body: |
-            Reconciles the aggregate QSL dependency bundle only after every strategy
-            package on `main` pins the staged `QPK_PIN`.
+            ## AI assistance
 
-            The consumer phase validates each broker dependency closure before
-            opening its downstream PR.
+            None: written by the scheduled pin workflow of this repository.
+
+            ## What changed
+
+            Reconciles `qsl-pins.txt` and `constraints.txt` with the strategy package on `main`.
+
+            ## How verified
+
+            The workflow writes the bundle only after every strategy package on `main`
+            pins the staged `QPK_PIN`. The checks of this repository run on it.
+
+            ## Why
+
+            Keeps the aggregate dependency bundle coherent with the released packages.
+
+            ## Risk
+
+            Dependency pins only. Revert this pull request to return to the previous bundle.
           branch: auto/qsl-pin-bundle
           delete-branch: true
           base: main
