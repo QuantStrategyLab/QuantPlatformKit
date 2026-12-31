@@ -2,4 +2,4 @@
 # Source of truth: qsl-pins.txt (mirrored by update-qpk-pin.yml on every push to QPK main).
 
 quant-platform-kit @ git+https://github.com/QuantStrategyLab/QuantPlatformKit.git@115da9ff6f3d95fd7eca890408119ed0a3ad9b03
-quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@67ff52e6886a3a08260499212c1c2b38aab3e6e8
+quant-strategies @ git+https://github.com/QuantStrategyLab/QuantStrategies.git@2a42ecd30fba7a72133e3eb5deae83814ae90b76
