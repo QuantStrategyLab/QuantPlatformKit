@@ -45,6 +45,7 @@ if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
 
 from check_qpk_pin_consistency import find_dep_files, get_qpk_pin_sha
+from pin_pr_body import downstream_pr_body
 
 
 QSL_QPK_REQUIREMENT_RE = re.compile(
@@ -664,18 +665,6 @@ def create_branch_commit_and_pr(
     ).stdout.strip()
     if existing:
         return f"{repo.name}: updated existing PR {existing}"
-    body = "\n".join(
-        [
-            "## Summary",
-            f"- 自动将 QPK pin 对齐到 `{qpk_sha[:12]}`",
-            "- 若仓库使用 `uv.lock`，同步刷新 lockfile",
-            "",
-            "## Test plan",
-            "- [ ] Repo CI 转绿",
-            "",
-            "🤖 Generated with Claude Code",
-        ]
-    )
     result = run(
         [
             "gh",
@@ -690,7 +679,7 @@ def create_branch_commit_and_pr(
             "--title",
             f"chore(deps): align QPK pin to {qpk_sha[:12]}",
             "--body",
-            body,
+            downstream_pr_body(qpk_sha),
         ],
         cwd=repo_dir,
         env=env,
