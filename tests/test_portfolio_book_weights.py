@@ -15,7 +15,7 @@ def frozen_spec():
 
 def test_whole_share_deviation_matches_documented_formula() -> None:
     prices = {"QLD": 105.0, "SCHD": 28.0, "SHY": 82.0}
-    weights = {"QLD": 0.455, "SCHD": 0.195, "SHY": 0.35}
+    weights = {"QLD": 0.2275, "SCHD": 0.0975, "SHY": 0.675}
     shares = {symbol: int((1500.0 * weight) // prices[symbol]) for symbol, weight in weights.items()}
     invested = sum(shares[symbol] * prices[symbol] for symbol in weights)
     idle = max(0.0, 1500.0 - invested) / 1500.0
@@ -64,7 +64,7 @@ def test_simplified_target_weights_merge_cash_proxy(frozen_spec) -> None:
         lambda_eff=0.65,
     )
     assert risk_on == pytest.approx(
-        {"QLD": 0.455, "SCHD": 0.195, "SHY": 0.35}
+        {"QLD": 0.2275, "SCHD": 0.0975, "SHY": 0.675}
     )
 
     risk_off = build_v2_simplified_target_weights(
@@ -72,7 +72,7 @@ def test_simplified_target_weights_merge_cash_proxy(frozen_spec) -> None:
         regime_risk_on=False,
         lambda_eff=0.65,
     )
-    assert risk_off == pytest.approx({"SCHD": 0.195, "SHY": 0.805})
+    assert risk_off == pytest.approx({"SCHD": 0.0975, "SHY": 0.9025})
 
     assert build_v2_simplified_target_weights(
         spec=frozen_spec,

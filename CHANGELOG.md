@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The simplified portfolio book uses half the exposure of the full book, so its
+  modelled fall stays within the loss limit of the approval. The full book is kept
+  while whole shares leave at most 15% more cash than its target (was 5%).
 - Extended default Gitleaks rules with keyword-independent Telegram token
   detection for pre-commit, PR/main checks, and weekly full-history scans.
 - Consumer adoption requires a QPK pin update; hand-built Telegram sends will

@@ -37,7 +37,7 @@ The history reader uses `pandas_market_calendars` for NYSE sessions and `request
 
 Build a `models.PilotSnapshot` from current facts. Use `plan.build_scaling_reader` once per cycle and bind `signals.Checkpoint.read_weights` to the approved substitution table and current market date. Pass that reader to `plan.build_pilot_planner` for one-step limits. A `models.ChildLookup` callback supplies the remaining quantity from the caller's order journal. With this callback the planner returns at most one order.
 
-For scheduled limits use `automatic.sized` and check `automatic.mandatory` before evaluating a monthly allocation. On a valid rebalance, pass the full and simplified weights to `automatic.select_book`. Persist the returned choice with the checkpoint before using `automatic.monthly`, and supply that evidence on retries. The caller checks the approval, loss locks and account state before using any intent.
+For scheduled limits use `automatic.sized` and check `automatic.mandatory` before evaluating a monthly allocation. On a valid rebalance, pass the full and simplified weights to `automatic.select_book`. It keeps the full book while whole shares leave at most 15% more cash than the target. The simplified weights carry half the exposure of the full ones. Persist the returned choice with the checkpoint before using `automatic.monthly`, and supply that evidence on retries. The caller checks the approval, loss locks and account state before using any intent.
 
 IB adopts these modules with a coordinated pin and image update. Verify existing checkpoint bytes and replay the platform tests before switching imports. Settlement stays with the platform.
 

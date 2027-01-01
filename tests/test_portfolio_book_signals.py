@@ -107,8 +107,8 @@ def test_non_rebalance_hold_survives_equity_recovery_at_month_open(monkeypatch):
 
 # Exact outputs of the original paper service on the synthetic price history.
 RISK_ON = {"QLD": 0.15924999999999997, "QQQ": 0.0455, "SHY": 0.35}
-SIMPLE = {True: {"QLD": 0.45499999999999996, "SCHD": 0.195, "SHY": 0.35},
-          False: {"SCHD": 0.195, "SHY": 0.8049999999999999}}
+SIMPLE = {True: {"QLD": 0.22749999999999998, "SCHD": 0.0975, "SHY": 0.675},
+          False: {"SCHD": 0.0975, "SHY": 0.9025000000000001}}
 
 
 @pytest.mark.parametrize("prior,close,regime", [

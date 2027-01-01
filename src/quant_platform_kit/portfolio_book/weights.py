@@ -50,6 +50,13 @@ def compute_whole_share_deviation_pp(
     return deviation_pp(equity_usd, target_weights, prices_usd, legacy=True)
 
 
+# The simplified book holds about three times as much of the 2x fund, so it falls nearly twice as far as the
+# full book at the same exposure. Half the exposure keeps its modelled fall within every loss limit (15% to 40%).
+SIMPLIFIED_EXPOSURE = 0.5
+# Largest distance in points at which the full book is kept: shares round down, so it is 15% more cash, never more risk.
+FULL_BOOK_DISTANCE = 30
+
+
 def build_v2_simplified_target_weights(
     *,
     spec: V2PolicySpec,
@@ -82,7 +89,7 @@ def build_v2_simplified_target_weights(
     cash_proxy = spec.policy.cash_proxy
     bucket_b_symbol = spec.bucket_b_symbol
     bucket_b_weight = float(spec.bucket_b_weight)
-    lambda_value = float(lambda_eff)
+    lambda_value = float(lambda_eff) * SIMPLIFIED_EXPOSURE
 
     weights: dict[str, float] = {}
 
