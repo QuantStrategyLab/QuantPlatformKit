@@ -217,9 +217,9 @@ def test_fallback_uses_snapshot_nav_and_asks_and_keeps_pilot_limits(monkeypatch)
     _history(monkeypatch)
     old = initial_signal(SIGNAL)
     state = _advance(old, OPEN.date(), 1000, ending_equity_usd=1100)
-    snapshot = _book(1000, 16)
-    assert not _read(state, _book(1100, 16)).used_simplified_fallback
-    assert not _read(state, _book(1000, 15.5)).used_simplified_fallback
+    snapshot = _book(1000, 55)
+    assert not _read(state, _book(1100, 55)).used_simplified_fallback
+    assert not _read(state, _book(1000, 45)).used_simplified_fallback
     assert _read(state, snapshot).effective_target_weights == SIMPLE[True]
     plan = _plan(state, snapshot)
     assert plan.targets == {TABLE[s]: Decimal(str(v)) for s, v in SIMPLE[True].items()}
@@ -227,10 +227,10 @@ def test_fallback_uses_snapshot_nav_and_asks_and_keeps_pilot_limits(monkeypatch)
 
 
 @pytest.mark.parametrize("spy_close, expected_symbols", [
-    (110.0, {"QLD", "SCHD", "SHY"}),
-    (80.0, {"SCHD", "SHY"}),
+    (110.0, {"GLDM", "QLD", "QNDX", "SCHD", "SHY", "SPYM"}),
+    (80.0, {"GLDM", "IEF", "SCHD", "SHY"}),
 ])
-def test_simplified_fallback_plans_under_2000_real_etf_prices_within_signed_caps(
+def test_full_book_is_kept_at_2000_usd_and_real_etf_prices_within_signed_caps(
     monkeypatch, spy_close, expected_symbols,
 ):
     _history(monkeypatch, close=spy_close)
@@ -286,7 +286,7 @@ def test_simplified_fallback_plans_under_2000_real_etf_prices_within_signed_caps
     snapshot = replace(base_snapshot, risk=replace(base_snapshot.risk, exposure=exposure))
     scaling = scaling_decision(state.scaling)
     weights = _read(state, snapshot)
-    assert weights.used_simplified_fallback is True
+    assert weights.used_simplified_fallback is False
     plan = build_pilot_planner(lambda *_: weights)(SIGNAL, snapshot, limits, scaling)
     assert plan.is_valid and not plan.reason_codes
     assert set(plan.targets) == expected_symbols
@@ -301,7 +301,7 @@ PRICES = dict(GLDM=68.20, SPYM=79.62, QNDX=22.73, QLD=77.10, SCHD=34.19, XLK=168
 
 def test_core_alone_selects_fallback(monkeypatch):
     _history(monkeypatch)
-    state = _advance(initial_signal(SIGNAL, 2000), OPEN.date(), 2000, ending_equity_usd=2000)
+    state = _advance(initial_signal(SIGNAL, 1000), OPEN.date(), 1000, ending_equity_usd=1000)
     scaling = scaling_decision(state.scaling)
     limits = limits_for(data=_document())
     for cents, fallback in ((79.62, False), (79.63, True)):
@@ -312,7 +312,7 @@ def test_core_alone_selects_fallback(monkeypatch):
             for s, value in (PRICES | {"SPYM": cents}).items():
                 quotes[s] = replace(quotes[s], ask=Decimal(str(value)), bid=Decimal(str(value)) - Decimal(".01"))
             book = replace(snapshot, risk=replace(snapshot.risk, exposure=replace(
-                exposure, quotes=quotes, nav_usd=Decimal(2000),
+                exposure, quotes=quotes, nav_usd=Decimal(1000),
             )))
             weights = checkpoint_weights(state, book, scaling, TABLE9, KEY)
             assert weights.used_simplified_fallback is fallback

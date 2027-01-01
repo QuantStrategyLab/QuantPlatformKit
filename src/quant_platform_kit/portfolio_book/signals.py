@@ -15,7 +15,7 @@ from .models import PilotSnapshot
 from .plan import V2Weights, scaling_decision, signal_prices
 from .signal_inputs import signal_date_for
 from .signal_state import SignalError, SignalState, portfolio
-from .weights import build_v2_simplified_target_weights, compute_whole_share_deviation_pp
+from .weights import FULL_BOOK_DISTANCE, build_v2_simplified_target_weights, compute_whole_share_deviation_pp
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ def _weights(
         deviation = compute_whole_share_deviation_pp(nav, full, prices)
     except ValueError:
         return V2Weights(full, {}, False, ("WHOLE_SHARE_DEVIATION_FAILED",))
-    if deviation <= spec.spec["whole_share_representability"]["max_deviation_pct_points"]:
+    if deviation <= FULL_BOOK_DISTANCE:
         return V2Weights(full, full, True, ())
     try:
         effective = build_v2_simplified_target_weights(spec=spec, regime_risk_on=regime, lambda_eff=fraction)
