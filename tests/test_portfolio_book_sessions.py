@@ -282,6 +282,29 @@ def test_late_answer_across_the_rollover_keeps_the_new_day_without_buys():
     assert not j.run()["daily_locked"]
 
 
+def test_lock_survives_the_catch_up_over_several_days():
+    j = configured(START.replace(year=2027, month=4, day=28))
+    b, currency = j.b, j.cfg.currency
+    b.outcome = "lost"
+    assert j.run()["state"] == "waiting_for_broker"
+    monday = date(2027, 5, 3)
+    b.instant = START.replace(year=2027, month=5, day=3)
+    b.movement("fee", -j.limits.max_daily_loss_usd, currency)
+    assert j.run()["daily_locked"]
+    b.movement("interest", j.limits.max_daily_loss_usd, currency)
+    b.outcome = "filled"
+    history = b.orders
+    b.orders = lambda since: replace(history(since), closed_through=date(2027, 4, 30))
+    for _ in range(2):
+        b.tick()
+        assert j.run()["daily_locked"] and len(b.sent) == 1
+        risk = j.j.head().risk
+        assert risk.trade_date == risk.daily_latched_on == monday
+    b.orders = history
+    b.tick(date(2027, 5, 4))
+    assert not j.run()["daily_locked"]
+
+
 @pytest.mark.parametrize("fold", [0, 1])
 def test_fills_in_the_repeated_hour_stay_reconciled(fold):
     sunday = START.replace(year=2027, month=11, day=7, hour=1, minute=15, fold=fold)
