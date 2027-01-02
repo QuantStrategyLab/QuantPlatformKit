@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -201,9 +202,49 @@ class USEquity23x5Tests(unittest.TestCase):
         self.assertEqual(fall.effective_trade_date, date(2026, 11, 2))
 
 
+class USEquityWeekendTests(unittest.TestCase):
+    def decide(self, *at, profile=MarketProfileId.US_EQUITY_WEEKEND, holidays=None):
+        return evaluate_market_session(profile, datetime(*at, tzinfo=ET), is_trading_day=us_calendar(holidays))
+
+    def test_weekend_window_is_limit_only_and_belongs_to_the_next_trading_day(self) -> None:
+        for at in ((2027, 1, 8, 20, 0), (2027, 1, 9, 12, 0), (2027, 1, 10, 19, 59)):
+            with self.subTest(at=at):
+                decision = self.decide(*at)
+                self.assertEqual(decision.phase, MarketPhase.WEEKEND)
+                self.assertTrue(decision.is_open)
+                self.assertEqual(decision.effective_trade_date, date(2027, 1, 11))
+                self.assertFalse(decision.allow_market_orders)
+                self.assertTrue(decision.require_limit_orders)
+                closed = self.decide(*at, profile=MarketProfileId.US_EQUITY_23X5)
+                self.assertFalse(closed.is_open)
+                self.assertEqual(closed.reason, "weekend_closed")
+
+    def test_other_hours_match_the_23x5_sessions(self) -> None:
+        for at in ((2027, 1, 8, 19, 59), (2027, 1, 10, 20, 0), (2027, 1, 10, 21, 0),
+                   (2027, 1, 11, 10, 0), (2027, 1, 11, 20, 30)):
+            with self.subTest(at=at):
+                decision = self.decide(*at)
+                expected = self.decide(*at, profile=MarketProfileId.US_EQUITY_23X5)
+                self.assertEqual(decision, replace(expected, profile=MarketProfileId.US_EQUITY_WEEKEND))
+
+    def test_holidays_next_to_the_weekend_keep_it_open(self) -> None:
+        holidays = {date(2027, 1, 15), date(2027, 1, 18)}
+        for at in ((2027, 1, 15, 20, 0), (2027, 1, 17, 12, 0)):
+            with self.subTest(at=at):
+                decision = self.decide(*at, holidays=holidays)
+                self.assertTrue(decision.is_open)
+                self.assertEqual(decision.effective_trade_date, date(2027, 1, 19))
+        self.assertFalse(self.decide(2027, 1, 15, 12, 0, holidays=holidays).is_open)
+
+    def test_a_calendar_without_trading_days_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            evaluate_market_session(MarketProfileId.US_EQUITY_WEEKEND, datetime(2027, 1, 9, tzinfo=ET),
+                                    is_trading_day=lambda day: False)
+
+
 class MarketContractTests(unittest.TestCase):
     def test_only_supported_exchange_profiles_have_session_policies(self) -> None:
-        self.assertEqual({p.value for p in MarketProfileId}, {"us_equity_23x5", "cme_futures_23x5"})
+        self.assertEqual({p.value for p in MarketProfileId}, {"us_equity_23x5", "us_equity_weekend", "cme_futures_23x5"})
         for domain in ("hk_equity", "crypto"):
             with self.subTest(domain=domain), self.assertRaisesRegex(ValueError, "unsupported"):
                 resolve_return_observation_contract(domain)
