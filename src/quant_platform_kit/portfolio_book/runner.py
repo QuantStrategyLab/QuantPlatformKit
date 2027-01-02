@@ -90,6 +90,13 @@ def _public(order):
     return dict(symbol=order.symbol, side=order.side, quantity=str(order.quantity), limit=str(order.limit))
 
 
+def _unlock(risk, day):
+    """End the lock of an earlier day. A lock of the current day survives the catch-up over older days."""
+    if risk.daily_latched_on and risk.daily_latched_on >= day:
+        return risk
+    return replace(risk, daily_latched_at=None, daily_latched_on=None)
+
+
 def _history(risk, limits, basis, now, *, close=False):
     if risk.day_start_nav_usd:
         return schedule.observe(risk, limits, basis, risk.trade_date, now, close=close)
@@ -247,8 +254,7 @@ class _Call:
             basis = _close(state, prior, self.day_of, c, self.cash.total, self.prior, self.closes(prior))
             risk = _history(risk, limits, basis, self.observed, close=True)
             risk = replace(risk, trade_date=day, day_start_nav_usd=basis.nav)
-            if risk.daily_latched_on != day:
-                risk = replace(risk, daily_latched_at=None, daily_latched_on=None)
+            risk = _unlock(risk, day)
             risk.history["previous_session"] = prior.isoformat()
             if day == self.day:
                 risk = _observe(risk, limits, self.basis(risk), self.observed, c, self.pending, day)[0]
