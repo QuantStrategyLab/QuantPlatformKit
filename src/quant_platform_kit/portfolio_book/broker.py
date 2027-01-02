@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Generic, Literal, Protocol, TypeVar
 
 T = TypeVar("T")
+REGULAR = frozenset({"regular"})
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class Capabilities:
     simulated_account: bool
     # Largest charge per fill that can already be in the cash before the broker lists it.
     max_pending_fee: Decimal = Decimal(0)
+    supported_sessions: frozenset[str] = REGULAR
 
 
 @dataclass(frozen=True)
