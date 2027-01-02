@@ -12,13 +12,14 @@ from zoneinfo import ZoneInfo
 from quant_platform_kit.cloud.gcp_provider import GcpObjectStore, GcpSecretStore
 from quant_platform_kit.common.jsonio import strict_json_loads
 from quant_platform_kit.markets.sessions import resolve_market_session
-from quant_platform_kit.risk.pilot_execution_limits import parse_pilot_execution_limits
+from quant_platform_kit.risk.pilot_execution_limits import PilotLimitError, parse_pilot_execution_limits
 from quant_platform_kit.risk.pilot_live_cap import parse_pilot_cap_record
 from quant_platform_kit.risk.v2_policy import load_v2_policy
 
 from . import runner
 from .journal import Journal, State
 from .reconciliation import FINAL
+from .sessions import REGULAR, extended_window, regular_calendar
 
 
 @dataclass(frozen=True)
@@ -134,9 +135,22 @@ def provision(journal, broker):
 
 
 def _observe(platform, cfg, adapter, store, at):
-    window, error = resolve_market_session(calendar_name=adapter.calendar, timezone_name=adapter.timezone, now=at)
-    if not window or not window.is_open_at(now()):
-        return dict(state="blocked", reason="calendar_unavailable" if error else "session_closed", lane=cfg.lane)
+    try:
+        settings = runner.Settings(cfg.lane, adapter.currency, adapter.calendar, adapter.timezone,
+                                   enabled_sessions=getattr(adapter, "enabled_sessions", REGULAR))
+    except ValueError:
+        return dict(state="blocked", reason="invalid_sessions", lane=cfg.lane)
+    try:
+        if settings.enabled_sessions == REGULAR:
+            window, error = resolve_market_session(calendar_name=settings.calendar, timezone_name=settings.timezone, now=at)
+            if error:
+                raise PilotLimitError("calendar_unavailable")
+        else:
+            _, window = extended_window(at, settings.enabled_sessions, regular_calendar(settings.calendar))
+        if not window or not window.is_open_at(now()):
+            raise PilotLimitError("session_closed")
+    except PilotLimitError as exc:
+        return dict(state="blocked", reason=exc.code, lane=cfg.lane)
     try:
         limits = _approval(platform, cfg, store)
     except Exception:
@@ -144,7 +158,7 @@ def _observe(platform, cfg, adapter, store, at):
     journal = cfg.journal(store)
     state = journal.head()
     broker = _Reader(platform.connect(cfg, adapter, state), state, limits.allowed_symbols)
-    return runner.run(journal, broker, limits, runner.Settings(cfg.lane, adapter.currency, adapter.calendar, adapter.timezone),
+    return runner.run(journal, broker, limits, settings,
                       now=now, closes=lambda day: platform.closes(broker.broker, day, sorted(broker.symbols)),
                       history_key=secret(cfg.history_secret),
                       read_stop=lambda: _permit(store, cfg.stop, broker.capabilities.simulated_account),

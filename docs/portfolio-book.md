@@ -29,6 +29,12 @@ status = run(
 
 The result uses fixed state and reason codes with decimal amounts as strings. `broker_reconciliation` is `exact`, `mismatch` or `unknown`. A cash-only mismatch permits verified reductions. After a lost append race the result contains only `state`, `reason` and `lane`. Retry on the normal schedule after `waiting_for_broker`. The fixed states `manual_stop`, `approval_expired` and `maximum_loss` distinguish operator action from ordinary retries. Inspect the reason for sales after expiry or a loss lock. The holdings and cash describe the broker read preceding any write. Order identifiers and raw broker responses stay out of the result.
 
+## US trading sessions
+
+The job reads `enabled_sessions` from the parsed adapter settings. It defaults to `frozenset({"regular"})` in `runner.Settings`. Choose a nonempty subset of `overnight`, `pre_market`, `regular`, `post_market` and `weekend`. The adapter must declare each supported session in `Capabilities.supported_sessions`, even for Shadow. No adapter currently declares more than regular hours. Only limit orders are allowed. The cutoff applies separately to each session.
+
+With overnight or weekend enabled, the next trade day starts at 20:00 New York time on the preceding trading day. The adapter must supply timestamped fills, closed order history and settled cash on that basis, including holidays. Use only regular closes for valuation at the close and for month-end signals. If an order is still unanswered when the new trade day starts, buys stay locked for that whole trade day. On a rebalancing day this skips the rebalancing, as a daily loss does. Start a new run to change the setting.
+
 ## Decisions
 
 Import the decision modules directly. Use `signal_state.fresh_start` at registration and `signal_state.advance` for a session roll. Supply the previous completed session, opening NAV, cumulative flow and ending equity from reconciled evidence. For a scheduled account, also supply the risk history and active limits. The caller owns storage, version checks and the account lease. Read the exact stored text with `signal_state.parse_signal` and write `SignalState.dump(registration)` without reformatting it.
