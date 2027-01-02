@@ -1,9 +1,9 @@
-"""Calendar-aware multi-market session policy (US 23x5 and CME futures)."""
+"""Calendar-aware multi-market session policy (US 23x5, US weekend venues and CME futures)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from enum import Enum
 from zoneinfo import ZoneInfo
@@ -21,6 +21,7 @@ class MarketProfileId(str, Enum):
     """Supported market session policy profiles."""
 
     US_EQUITY_23X5 = "us_equity_23x5"
+    US_EQUITY_WEEKEND = "us_equity_weekend"  # 23x5 plus a broker's weekend venue
     CME_FUTURES_23X5 = "cme_futures_23x5"
 
 
@@ -31,6 +32,7 @@ class MarketPhase(str, Enum):
     PRE_MARKET = "pre_market"
     REGULAR = "regular"
     POST_MARKET = "post_market"
+    WEEKEND = "weekend"
     MAINTENANCE_HALT = "maintenance_halt"
     CLOSED = "closed"
 
@@ -114,6 +116,39 @@ def _evaluate_us_equity_23x5(
         allow_cancel_only=False,
         timezone=US_EQUITY_TIMEZONE,
         reason=res.reason,
+    )
+
+
+def _evaluate_us_equity_weekend(
+    now: datetime,
+    is_trading_day: Callable[[date], bool],
+    early_close_by_date: Callable[[date], time | None] | None,
+) -> MarketSessionDecision:
+    """Add the weekend venue session, Friday 20:00 to Sunday 20:00 ET, to the 23x5 sessions.
+
+    The venue also opens next to a Friday or Monday holiday. Fills belong to
+    the next trading day, and only limit orders are accepted. Exchanges stay
+    closed, so weekend prices never form an official close.
+    """
+    local = now.astimezone(ZoneInfo(US_EQUITY_TIMEZONE))
+    day, clock = local.date(), local.time()
+    opens = time(20)
+    if not (day.weekday() == 5 or day.weekday() == 4 and clock >= opens or day.weekday() == 6 and clock < opens):
+        decision = _evaluate_us_equity_23x5(now, is_trading_day, early_close_by_date)
+        return replace(decision, profile=MarketProfileId.US_EQUITY_WEEKEND)
+    monday = day + timedelta(days=7 - day.weekday())
+    trade_date = next((d for d in (monday + timedelta(days=i) for i in range(7)) if is_trading_day(d)), None)
+    if trade_date is None:
+        raise ValueError("no trading day within a week after the weekend session")
+    return MarketSessionDecision(
+        profile=MarketProfileId.US_EQUITY_WEEKEND,
+        phase=MarketPhase.WEEKEND,
+        is_open=True,
+        effective_trade_date=trade_date,
+        allow_market_orders=False,
+        require_limit_orders=True,
+        allow_cancel_only=False,
+        timezone=US_EQUITY_TIMEZONE,
     )
 
 
@@ -227,6 +262,8 @@ def evaluate_market_session(
         raise ValueError(f"is_trading_day calendar is required for {profile.value}")
     if profile == MarketProfileId.US_EQUITY_23X5:
         return _evaluate_us_equity_23x5(now, is_trading_day, early_close_by_date)
+    if profile == MarketProfileId.US_EQUITY_WEEKEND:
+        return _evaluate_us_equity_weekend(now, is_trading_day, early_close_by_date)
     if profile == MarketProfileId.CME_FUTURES_23X5:
         return _evaluate_cme_futures_23x5(now, is_trading_day, early_close_by_date)
     raise ValueError(f"Unsupported market profile: {profile!r}")
